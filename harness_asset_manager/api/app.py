@@ -104,7 +104,7 @@ def _project_transfer_provider() -> Callable[[BackendContainer], ProjectTransfer
                 return transfers
             paths = container.paths
             registry = registry_path(paths.state_dir, paths.data_dir, paths.default_data_dir)
-            if registry is None:
+            if registry is None or not native_publication_available():
                 transfers = None
             else:
                 transfers = build_project_transfers(
@@ -201,6 +201,7 @@ def create_app(
         app.state.project_store_lock_workers = CapacityLimiter(1)
     if enable_project_transfers:
         app.state.get_project_transfers = _project_transfer_provider()
+        app.state.get_project_transfers(container)
         app.include_router(project_transfers.router)
     if enable_project_user_imports or enable_project_preference_copies:
         app.state.get_project_effects = _project_effect_provider(
