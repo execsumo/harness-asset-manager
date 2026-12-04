@@ -57,3 +57,9 @@ The strict settings proof checks byte equality outside changed values or inserti
 - `npm run codegen:openapi`, `npm run codegen:check`, and `git diff --check` passed. Comparing the generated schema with the base found only added paths and components.
 - `npm run validate` passed backend lint, typecheck and audit, then stopped at `BootstrapPlannerDecisionTableTests.test_decision_table_skills`. The test expects Cursor to be absent even though the catalog finds `/Applications/Cursor.app` on this host. The same assertion failed from an unmodified archive of `origin/main` at `63d16d6`.
 - The build and remaining frontend checks ran separately. Dependency audit, version and release-target checks, lint, typecheck, coverage and build passed. Vitest passed 627 tests across 100 files.
+
+## Later native discovery verification
+
+On macOS, Codex CLI 0.173.0 advertised a temporary checkout's `.agents/skills` fixture in `codex debug prompt-input`. Claude Code 2.1.336 listed the temporary project skill, subagent, and legacy command in its startup event. Both runs used isolated configuration directories, denied network access, and limited writes to the fixture. Claude stopped before making a model request. The offline run did not expose the effective values of `showTurnDuration` or `spinnerTipsEnabled`; runtime verification of those settings remains open.
+
+Transfer tests independently staged and committed an installed file and its lockfile, then verified both in a fresh clone. A journal with a process-local preview guard only confirms fully published changes after restart. A partially published guarded transaction retains its staged and displaced data and requires explicit resolution.
