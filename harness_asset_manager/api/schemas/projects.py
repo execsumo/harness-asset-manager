@@ -68,7 +68,7 @@ class ProjectWriteSettings(ProjectModel):
 
 class ProjectRecoveryTransaction(ProjectModel):
     transactionId: UUID
-    purpose: Literal["asset_transfer", "copy_preferences", "unknown"]
+    purpose: Literal["asset_transfer", "copy_preferences", "project_asset_edit", "unknown"]
     status: Literal["confirmable", "manual"]
     relativePaths: list[str]
     retainedPath: str

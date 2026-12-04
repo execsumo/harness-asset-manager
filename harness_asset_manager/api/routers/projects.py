@@ -204,7 +204,7 @@ def project_recovery(project_id: UUID, container: BackendContainer = Depends(get
                 if review.state == "complete":
                     continue
                 purpose = review.purpose
-                assert purpose == "asset_transfer" or purpose == "copy_preferences"
+                assert purpose in ("asset_transfer", "copy_preferences", "project_asset_edit")
                 transactions.append(ProjectRecoveryTransaction(
                     transactionId=transaction_id, purpose=purpose,
                     status="confirmable" if review.state == "published" else "manual",
