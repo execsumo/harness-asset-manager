@@ -4,8 +4,12 @@ from typing import cast
 
 from harness_asset_manager.harness import (
     CommandFileBindingProfile,
+    ConfigSubtreeBindingProfile,
+    FileTreeBindingProfile,
+    HarnessDefinition,
     HarnessKernelService,
 )
+from harness_asset_manager.harness.contracts import is_cli_available
 
 from .models import SlashTarget, SlashTargetId
 
@@ -58,18 +62,11 @@ def resolve_slash_targets(
 
 def _is_detected(
     kernel: HarnessKernelService,
-    definition,
+    definition: HarnessDefinition,
     profile: CommandFileBindingProfile,
 ) -> bool:
     """Derive detection from a CLI, app probe, or config present."""
-    import shutil
-
-    from harness_asset_manager.harness.contracts import (
-        ConfigSubtreeBindingProfile,
-        FileTreeBindingProfile,
-    )
-
-    if shutil.which(definition.install_probe, path=kernel.context.env.get("PATH")) is not None:
+    if is_cli_available(definition.install_probe, path=kernel.context.env.get("PATH")):
         return True
     skills_binding = definition.binding_for("skills")
     if isinstance(skills_binding, FileTreeBindingProfile) and skills_binding.availability == "cli_or_app":

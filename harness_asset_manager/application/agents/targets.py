@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-import shutil
-
-from harness_asset_manager.harness import AgentFileBindingProfile, HarnessKernelService
+from harness_asset_manager.harness import (
+    AgentFileBindingProfile,
+    HarnessDefinition,
+    HarnessKernelService,
+)
+from harness_asset_manager.harness.contracts import is_cli_available
 
 from .model import AgentTarget
 
@@ -48,9 +51,9 @@ def target_by_id(targets: tuple[AgentTarget, ...], target_id: str) -> AgentTarge
 
 
 def _is_installed(
-    kernel: HarnessKernelService, definition, profile: AgentFileBindingProfile
+    kernel: HarnessKernelService, definition: HarnessDefinition, profile: AgentFileBindingProfile
 ) -> bool:
-    if shutil.which(definition.install_probe, path=kernel.context.env.get("PATH")) is not None:
+    if is_cli_available(definition.install_probe, path=kernel.context.env.get("PATH")):
         return True
     if profile.availability == "cli_or_app":
         skills_binding = definition.binding_for("skills")
