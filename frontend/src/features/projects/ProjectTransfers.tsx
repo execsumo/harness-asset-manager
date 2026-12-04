@@ -142,6 +142,7 @@ function SourceForm({ inventory, registry, readInventory, reconnect, onClose }: 
   const [destinationSlug, setDestinationSlug] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [saveAsOrigin, setSaveAsOrigin] = useState(false);
+  const [linkExisting, setLinkExisting] = useState(false);
   const [captured, setCaptured] = useState<{ request: TransferRequest; sourceId: string }>();
   const [review, setReview] = useState<typeof captured>();
   const reviewTrigger = useRef<HTMLButtonElement>(null);
@@ -164,6 +165,8 @@ function SourceForm({ inventory, registry, readInventory, reconnect, onClose }: 
     enabled: Boolean(sourceTarget),
   });
   const destination = reconnect?.destination ?? { scope, harness, family, slug: destinationSlug };
+  const canLink = !reconnect && inventory.items.some((asset) =>
+    sameLocator(asset.locator, destination) && asset.localStatus === "unmanaged" && !asset.pin);
   const candidates = sourceInventory.isSuccess && !sourceInventory.data.recoveryRequired && sourceInventory.data.family !== "configs"
     ? sourceInventory.data.items.filter(({ locator, localStatus }) => !sameLocator(locator, destination)
       && localStatus !== "missing" && localStatus !== "invalid" && localStatus !== "collision") : [];
@@ -192,7 +195,10 @@ function SourceForm({ inventory, registry, readInventory, reconnect, onClose }: 
       }
       setCaptured({
         sourceId: result.sourceId,
-        request: { operation: "install", destination, source, revision: result.revision, selectionToken: result.selectionToken, linkExisting: false },
+        request: {
+          operation: "install", destination, source, revision: result.revision, selectionToken: result.selectionToken,
+          linkExisting: canLink && linkExisting,
+        },
       });
     }, "Could not capture the selected source.");
   }
@@ -277,10 +283,23 @@ function SourceForm({ inventory, registry, readInventory, reconnect, onClose }: 
               Use this source for future updates if it matches the pinned revision
             </label>
           </>
-        ) : <label className="project-editor__field">Destination slug
-          <input className="text-input" type="text" value={destinationSlug} maxLength={128} pattern={slugPattern} required
-            onChange={(event) => { setDestinationSlug(event.currentTarget.value); resetSelection(); }} />
-        </label>}
+        ) : <>
+          <label className="project-editor__field">Destination slug
+            <input className="text-input" type="text" value={destinationSlug} maxLength={128} pattern={slugPattern} required
+              onChange={(event) => {
+                setDestinationSlug(event.currentTarget.value);
+                setLinkExisting(false);
+                resetSelection();
+              }} />
+          </label>
+          {canLink ? <label className="project-editor__check">
+            <input type="checkbox" checked={linkExisting} onChange={(event) => {
+              setLinkExisting(event.currentTarget.checked);
+              resetSelection();
+            }} />
+            Link the existing files if they exactly match the captured revision
+          </label> : null}
+        </>}
       </fieldset>
       {currentCapture ? <p role="status">Captured revision <code className="project-path">{currentCapture.request.revision}</code></p> : null}
       {transfer.error ? <ErrorBanner message={transfer.error} /> : null}
@@ -291,7 +310,9 @@ function SourceForm({ inventory, registry, readInventory, reconnect, onClose }: 
             : (transfer.pending ? "Capturing…" : "Capture revision")}
         </button>
         {currentCapture ? <button ref={reviewTrigger} type="button" className={`${button} action-pill--accent`}
-          disabled={transfer.pending} onClick={() => setReview(currentCapture)}>Review install</button> : null}
+          disabled={transfer.pending} onClick={() => setReview(currentCapture)}>
+          {currentCapture.request.linkExisting ? "Review link" : "Review install"}
+        </button> : null}
       </div>
       {review ? <ProjectActionDialog option={review.request} inventory={inventory}
         writer={projectTransferWriter} projects={registry.projects} expectedSourceId={review.sourceId}
