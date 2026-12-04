@@ -128,6 +128,7 @@ class ProjectAsset(ProjectModel):
     pin: RevisionPin | None
     localStatus: Literal["unmanaged", "pinned", "modified", "missing", "invalid", "collision"]
     sourceStatus: Literal["unmapped", "unavailable", "current", "update_available"]
+    sourceMapped: StrictBool | None = None
     availableRevision: Digest | None = None
     reason: str | None = None
     resyncAvailable: StrictBool = Field(default_factory=bool)
