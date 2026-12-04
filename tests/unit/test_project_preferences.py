@@ -18,6 +18,7 @@ from harness_asset_manager.application.projects.filesystem import (
     JournaledPublisher,
     Write,
 )
+from harness_asset_manager.application.projects.git_portability import GitCandidate
 from harness_asset_manager.application.projects.preference_transactions import (
     SETTINGS_PATH,
     PreferenceTransactions,
@@ -27,6 +28,10 @@ from harness_asset_manager.application.projects.preferences import (
     PreferenceLocator,
     PreferencePreview,
     ProjectPreferencesService,
+)
+from harness_asset_manager.application.projects.publication_storage import (
+    PublicationStorage,
+    verify_project_preference_candidate,
 )
 from harness_asset_manager.application.projects.registry import (
     FileIdentity,
@@ -143,19 +148,54 @@ class ProjectPreferencesTests(unittest.TestCase):
         )
         self.user_path.write_bytes(SOURCE)
         self.project_path.write_bytes(DESTINATION)
+        self.kernel = kernel
 
     def journal_for(self, scope: UUID | None, root: Path, root_identity: FileIdentity) -> FixtureJournal:
         self.assertEqual(root, self.home if scope is None else self.checkout)
         self.assertEqual(root_identity, identity(root))
         return self.journals[scope]
 
-    def verify_project(self, scope: UUID, root: Path, path: PurePosixPath, content: bytes) -> None:
-        self.portability_checks.append((scope, root, path, content))
+    def verify_project(self, scope: UUID, root: Path, candidate: GitCandidate) -> None:
+        self.portability_checks.append((scope, root, candidate.path, candidate.content))
         if self.on_verify_project is not None:
             self.on_verify_project()
 
     def preview(self) -> PreferencePreview:
         return self.service.preview(self.project.id, self.user, self.target)
+
+    def test_private_storage_and_git_preflight_allow_only_portable_settings(self) -> None:
+        storage = PublicationStorage(self.base / "state")
+        self.assertEqual(storage.pending(self.project.id, self.checkout, identity(self.checkout)), ())
+        self.assertFalse((self.base / "state" / "project-publication").exists())
+        transactions = PreferenceTransactions(
+            storage.journal_for,
+            verify_project=lambda scope, root, candidate: verify_project_preference_candidate(
+                self.registry, scope, root, candidate,
+            ),
+        )
+        service = ProjectPreferencesService(self.registry, self.kernel, transactions=transactions, audit=self.audit)
+        ignore = self.checkout / ".gitignore"
+        ignore.write_text(".claude/settings.json\n")
+        with self.assertRaises(MutationError) as ignored:
+            service.preview(self.project.id, self.user, self.target)
+        self.assertEqual(ignored.exception.code, "git_not_portable")
+        ignore.unlink()
+        preview = service.preview(self.project.id, self.user, self.target)
+        ignore.write_text(".claude/settings.json\n")
+        with self.assertRaises(MutationError) as refused:
+            service.apply(self.project.id, preview.token)
+        self.assertEqual(refused.exception.status, 409)
+        self.assertEqual(refused.exception.code, "git_not_portable")
+        self.assertEqual(self.project_path.read_bytes(), DESTINATION)
+        self.assertFalse((self.base / "state" / "project-publication").exists())
+        ignore.unlink()
+        preview = service.preview(self.project.id, self.user, self.target)
+        self.assertTrue(service.apply(self.project.id, preview.token).changed)
+        self.assertEqual(self.project_path.read_bytes(), PATCHED)
+        self.assertEqual(storage.pending(self.project.id, self.checkout, identity(self.checkout)), ())
+        scopes = self.base / "state" / "project-publication"
+        self.assertEqual([path.name for path in scopes.iterdir()], [self.project.id.hex])
+        self.assertEqual(stat.S_IMODE((scopes / self.project.id.hex).stat().st_mode), 0o700)
 
     def test_both_directions_preserve_every_unselected_byte_and_redact_outputs(self) -> None:
         for source, source_path, target, target_path in (
@@ -202,7 +242,7 @@ class ProjectPreferencesTests(unittest.TestCase):
                     self.assertNotIn("TOKEN", repr(payload))
                 self.assertNotIn(preview.token, self.audit.path.read_text())
                 self.assertNotIn(str(self.base), self.audit.path.read_text())
-        self.assertEqual(self.portability_checks, [(self.project.id, self.checkout, SETTINGS_PATH, PATCHED)] * 2)
+        self.assertEqual(self.portability_checks, [(self.project.id, self.checkout, SETTINGS_PATH, PATCHED)] * 3)
         self.assertNotIn(b"source-fixture-private", self.portability_checks[0][3])
 
     def test_unselected_allowlisted_key_preserves_its_bytes(self) -> None:
@@ -490,7 +530,7 @@ class ProjectPreferencesTests(unittest.TestCase):
         self.assertNotIn("fixture-private", str(error.exception))
         self.assertEqual(self.journal.calls, [])
         self.assertEqual(self.project_path.read_bytes(), DESTINATION)
-        self.assertEqual(self.portability_checks, [(self.project.id, self.checkout, SETTINGS_PATH, PATCHED)] * 3)
+        self.assertEqual(self.portability_checks, [(self.project.id, self.checkout, SETTINGS_PATH, PATCHED)] * 5)
 
     def test_anchor_expiry_and_single_use(self) -> None:
         preview = self.preview()
