@@ -1,6 +1,6 @@
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Navigate, Route, Routes, useMatch } from "react-router-dom";
+import { Navigate, Route, Routes, useMatch, useSearchParams } from "react-router-dom";
 
 import RouteLoadingPanel from "./components/RouteLoadingPanel";
 import { Shell } from "./components/Shell";
@@ -15,9 +15,9 @@ import { getHooksRouteElements } from "./features/hooks/routes";
 import { getMcpRouteElements } from "./features/mcp/routes";
 import { getAgentsRouteElements } from "./features/agents/routes";
 import { getSlashCommandsRouteElements } from "./features/slash-commands/routes";
-import { readProjectInventory, refreshProjectQueries } from "./features/projects/api";
-import { PROJECT_SETTINGS_PATH } from "./features/projects/model";
-import { useProjectWorkspaceMatch } from "./features/projects/navigation";
+import { refreshProjectQueries } from "./features/projects/api";
+import { PROJECT_WORKSPACE_ROUTE } from "./features/projects/model";
+import { PROJECT_PARAM, ProjectContext } from "./features/projects/workspace";
 import { getProjectRouteElements } from "./features/projects/routes";
 import { useCommonCopy } from "./i18n";
 
@@ -32,6 +32,9 @@ const ConfigsPage = lazy(() => import("./features/configs/screens/ConfigsPage"))
 
 export function App() {
   const [queryClient] = useState(createAppQueryClient);
+  const [params] = useSearchParams();
+  const legacyProject = useMatch(PROJECT_WORKSPACE_ROUTE);
+  const projectId = params.get(PROJECT_PARAM) || legacyProject?.params.projectId || null;
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -39,7 +42,9 @@ export function App() {
         <ToastProvider>
           <UiTooltipProvider>
             <HomeDirProvider>
-              <AppContent />
+              <ProjectContext.Provider value={projectId}>
+                <AppContent projectId={projectId} />
+              </ProjectContext.Provider>
             </HomeDirProvider>
           </UiTooltipProvider>
         </ToastProvider>
@@ -48,28 +53,24 @@ export function App() {
   );
 }
 
-function AppContent() {
+function AppContent({ projectId }: { projectId: string | null }) {
   const queryClient = useQueryClient();
   const [refreshPending, setRefreshPending] = useState(false);
   const common = useCommonCopy();
-  const projectWorkspace = useProjectWorkspaceMatch();
-  const projectSettings = useMatch(PROJECT_SETTINGS_PATH);
-  const inProjectArea = Boolean(projectWorkspace || projectSettings);
 
   // Start the shared tag vocabulary with the app rather than after a page's
   // lazy chunk loads, so the first tag bar can render it from cache.
   useEffect(() => {
-    if (!inProjectArea) void prefetchAssetTagVocabulary(queryClient);
-  }, [inProjectArea, queryClient]);
+    void prefetchAssetTagVocabulary(queryClient);
+  }, [queryClient]);
 
   async function handleRefreshData() {
     setRefreshPending(true);
     try {
-      if (inProjectArea) {
-        await refreshProjectQueries(queryClient, projectWorkspace?.params.projectId);
-      } else {
-        await invalidateCapabilityQueries(queryClient);
-      }
+      await Promise.all([
+        invalidateCapabilityQueries(queryClient),
+        refreshProjectQueries(queryClient, projectId ?? undefined),
+      ]);
     } finally {
       setRefreshPending(false);
     }
@@ -77,7 +78,7 @@ function AppContent() {
 
   return (
     <SkillsWorkspaceSessionProvider>
-      <Shell onRefresh={handleRefreshData} refreshPending={refreshPending} inProjectArea={inProjectArea}>
+      <Shell onRefresh={handleRefreshData} refreshPending={refreshPending}>
         <Routes>
           <Route index element={<Navigate to="/overview" replace />} />
 
@@ -147,7 +148,7 @@ function AppContent() {
             }
           />
 
-          {getProjectRouteElements(readProjectInventory)}
+          {getProjectRouteElements()}
           <Route path="*" element={<Navigate to="/overview" replace />} />
         </Routes>
       </Shell>

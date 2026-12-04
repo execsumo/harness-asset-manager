@@ -1,3 +1,4 @@
+import { UserScopeBadge } from "../../projects/UserScopeBadge";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef } from "react";
 import { Download, Power, PowerOff, Upload } from "lucide-react";
@@ -116,6 +117,7 @@ function ConfigsDrawerBody({
   return (
     <>
       <DetailHeader
+        utility={<UserScopeBadge destination />}
         closeLabel={copy.detail.close}
         onClose={onClose}
         title={

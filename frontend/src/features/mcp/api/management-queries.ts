@@ -26,9 +26,10 @@ import { MCP_GC_TIME_MS, MCP_INVENTORY_REFETCH_INTERVAL_MS, MCP_STALE_TIME_MS, m
 export { invalidateMcpQueries } from "./invalidation";
 export { mcpManagementKeys } from "./keys";
 
-export function useMcpInventoryQuery(includeArchived = false) {
+export function useMcpInventoryQuery(includeArchived = false, enabled = true) {
   return useQuery({
     queryKey: [...mcpManagementKeys.inventory(), includeArchived],
+    enabled,
     queryFn: () => fetchMcpInventory(includeArchived),
     refetchInterval: MCP_INVENTORY_REFETCH_INTERVAL_MS,
     ...queryPolicy(MCP_STALE_TIME_MS, MCP_GC_TIME_MS),

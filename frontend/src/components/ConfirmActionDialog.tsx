@@ -12,6 +12,7 @@ interface ConfirmActionDialogProps {
   confirmLabel: string;
   pendingLabel: string;
   isPending: boolean;
+  confirmDisabled?: boolean;
   confirmTone?: "primary" | "danger";
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void | Promise<void>;
@@ -25,6 +26,7 @@ export function ConfirmActionDialog({
   confirmLabel,
   pendingLabel,
   isPending,
+  confirmDisabled = false,
   confirmTone = "danger",
   onOpenChange,
   onConfirm,
@@ -79,7 +81,7 @@ export function ConfirmActionDialog({
             <button
               type="button"
               className={`btn confirm-dialog__button confirm-dialog__button--${confirmTone}`}
-              disabled={isPending}
+              disabled={isPending || confirmDisabled}
               onClick={() => {
                 void onConfirm();
               }}

@@ -1,3 +1,5 @@
+import { useProjectFamilyView } from "../../projects/ProjectWorkspace";
+import { useAssetWorkspace } from "../../projects/workspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -45,6 +47,11 @@ function isSkillsStatusFilter(value: string | null): value is SkillsStatusFilter
 }
 
 export default function SkillsWorkspacePage() {
+  const { projectId } = useAssetWorkspace();
+  return <SkillsWorkspacePageContent key={projectId ?? "user"} />;
+}
+
+function SkillsWorkspacePageContent() {
   const controller = useSkillsWorkspaceController();
   const {
     context,
@@ -391,20 +398,22 @@ export default function SkillsWorkspacePage() {
     ? pendingToggleHarnessesForSkill(pendingToggleKeys, selectedSkillRef)
     : EMPTY_PENDING_TOGGLE_HARNESSES;
 
+  const projectView = useProjectFamilyView("skills", { search: filters.search, status: statusFilter, harness: harnessParam, hasUserMetadataFilter: selectedTags.length > 0 || selectedAgents.length > 0, onClearFilters: clearFilters });
+
   return (
     <>
-      {actionErrorMessage ? <ErrorBanner message={actionErrorMessage} onDismiss={dismissActionError} /> : null}
-      {!actionErrorMessage && hasData && queryErrorMessage ? <ErrorBanner message={queryErrorMessage} /> : null}
+      {projectView.showUser && actionErrorMessage ? <ErrorBanner message={actionErrorMessage} onDismiss={dismissActionError} /> : null}
+      {projectView.showUser && !actionErrorMessage && hasData && queryErrorMessage ? <ErrorBanner message={queryErrorMessage} /> : null}
 
       <div className="page-chrome">
         <PageHeader
           title={statusFilter === "untracked" ? copy.review.title : copy.inUse.title}
           subtitle={
-            statusFilter === "untracked"
+            !projectView.showUser ? undefined : statusFilter === "untracked"
               ? copy.review.subtitle(untrackedCount)
               : copy.inUse.subtitle(managedCount + untrackedCount)
           }
-          actions={
+          actions={!projectView.showUser ? undefined :
             statusFilter === "untracked" ? (
               <button
                 type="button"
@@ -437,7 +446,8 @@ export default function SkillsWorkspacePage() {
             )
           }
         />
-        {hasData ? (
+        {projectView.controls}
+        {hasData || projectView.projectId ? (
           <>
             <FilterBar
               searchValue={filters.search}
@@ -480,30 +490,33 @@ export default function SkillsWorkspacePage() {
         />
       </div>
 
-      {isInitialLoading ? (
+      {projectView.projectChrome}
+      {projectView.showUser && isInitialLoading ? (
         <div className="panel-state"><LoadingSpinner size="md" label={copy.inUse.loading} /></div>
-      ) : controllerStatus === "error" ? (
+      ) : projectView.showUser && controllerStatus === "error" ? (
         <div className="panel-state">{queryErrorMessage || copy.inUse.unableToLoad}</div>
-      ) : isReady && data ? (
-        sortedRows.length > 0 ? (
-          <MatrixView
-            rows={sortedRows}
-            harnessColumns={data.harnessColumns}
-            checkedRefs={checkedRefs}
-            selectedSkillRef={selectedRef}
-            pendingToggleKeys={pendingToggleKeys}
-            onOpenSkill={onOpenSkill}
-            onToggleChecked={toggleChecked}
-            onToggleCell={onToggleCell}
-            onToggleStar={onToggleStar}
-            onManageSkill={(ref) => void onManageSkill(ref)}
-            onToggleAgent={toggleAgentFilter}
-            showAgents={showSkillAgentTags}
-            pendingStructuralActions={pendingStructuralActions}
-            starredFilterActive={selectedTags.some((t) => tagIdentity(t) === "starred")}
-            onToggleStarredFilter={() => toggleTagFilter("starred")}
-          />
-        ) : hasData || hasActiveFilters ? (
+      ) : null}
+      {projectView.rows.length > 0 || (projectView.showUser && isReady && sortedRows.length > 0) ? (
+        <MatrixView
+          rows={projectView.showUser ? sortedRows : []}
+          projectRows={projectView.rows}
+          harnessColumns={data?.harnessColumns ?? []}
+          checkedRefs={checkedRefs}
+          selectedSkillRef={selectedRef}
+          pendingToggleKeys={pendingToggleKeys}
+          onOpenSkill={onOpenSkill}
+          onToggleChecked={toggleChecked}
+          onToggleCell={onToggleCell}
+          onToggleStar={onToggleStar}
+          onManageSkill={(ref) => void onManageSkill(ref)}
+          onToggleAgent={toggleAgentFilter}
+          showAgents={showSkillAgentTags}
+          pendingStructuralActions={pendingStructuralActions}
+          starredFilterActive={selectedTags.some((t) => tagIdentity(t) === "starred")}
+          onToggleStarredFilter={() => toggleTagFilter("starred")}
+        />
+      ) : projectView.showUser && isReady ? (
+        hasData || hasActiveFilters ? (
           <SkillsEmptyState copy={copy.filters} onResetFilters={clearFilters} />
         ) : (
           <div className="empty-panel">
@@ -518,7 +531,9 @@ export default function SkillsWorkspacePage() {
         )
       ) : null}
 
-      {selectedCount > 0 ? (
+      {projectView.empty}
+      {projectView.projectDetail}
+      {projectView.showUser && selectedCount > 0 ? (
         <BulkActionBar
           selectedCount={selectedCount}
           pending={multiSelectPending ?? pendingUntrackedAction}
@@ -580,7 +595,7 @@ export default function SkillsWorkspacePage() {
 
       
       <ConfirmActionDialog
-        open={attachAgentsState !== null}
+        open={projectView.showUser && attachAgentsState !== null}
         onOpenChange={(open) => {
           if (!open) onCancelAttachAgents();
         }}
@@ -605,7 +620,7 @@ export default function SkillsWorkspacePage() {
       />
 
       <ConfirmActionDialog
-        open={archiveDialogOpen}
+        open={projectView.showUser && archiveDialogOpen}
         title="Archive selected skills?"
         description="This removes the selected skills from all harnesses. Their files and tags remain in the library."
         confirmLabel="Archive"
@@ -614,10 +629,10 @@ export default function SkillsWorkspacePage() {
         onOpenChange={setArchiveDialogOpen}
         onConfirm={() => changeSelectedArchive(true)}
       />
-      <CreateSkillDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen} />
+      <CreateSkillDialog open={projectView.showUser && createDialogOpen} onOpenChange={setCreateDialogOpen} />
 
       <SkillDetailModal
-        open={isDesktopDetailOpen || Boolean(selectedSkillRef)}
+        open={projectView.showUser && !projectView.projectDetail && (isDesktopDetailOpen || Boolean(selectedSkillRef))}
         skillRef={selectedSkillRef}
         knownTags={knownTagNames}
         pendingToggleHarnesses={selectedPendingToggleHarnesses}

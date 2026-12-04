@@ -25,9 +25,10 @@ import { PERMISSIONS_GC_TIME_MS, PERMISSIONS_INVENTORY_REFETCH_INTERVAL_MS, PERM
 export { invalidatePermissionsQueries } from "./invalidation";
 export { permissionsManagementKeys } from "./keys";
 
-export function usePermissionsInventoryQuery() {
+export function usePermissionsInventoryQuery(enabled = true) {
   return useQuery({
     queryKey: permissionsManagementKeys.inventory(),
+    enabled,
     queryFn: fetchPermissionsInventory,
     refetchInterval: PERMISSIONS_INVENTORY_REFETCH_INTERVAL_MS,
     ...queryPolicy(PERMISSIONS_STALE_TIME_MS, PERMISSIONS_GC_TIME_MS),

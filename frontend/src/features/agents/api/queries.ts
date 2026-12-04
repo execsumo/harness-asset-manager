@@ -1,3 +1,5 @@
+import { userReadKey } from "../../../api/snapshot";
+import { useUserSnapshot } from "../../projects/workspace";
 import { optimisticTags } from "../../../components/tags/optimistic-tags";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { settleInvalidate } from "../../../lib/query";
@@ -15,17 +17,19 @@ export function useHermesOptionsQuery() {
 }
 
 export function useAgentsInventoryQuery(includeArchived = false) {
+  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: [...agentsKeys.list(), includeArchived],
-    queryFn: () => fetchAgentsInventory(includeArchived),
+    queryKey: userReadKey([...agentsKeys.list(), includeArchived], snapshot),
+    queryFn: ({ signal }) => fetchAgentsInventory(includeArchived, snapshot, signal),
     refetchInterval: AGENTS_LIST_REFETCH_INTERVAL_MS,
   });
 }
 
 export function useAgentDetailQuery(ref: string) {
+  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: agentsKeys.detail(ref),
-    queryFn: () => fetchAgentDetail(ref),
+    queryKey: userReadKey(agentsKeys.detail(ref), snapshot),
+    queryFn: ({ signal }) => fetchAgentDetail(ref, snapshot, signal),
   });
 }
 

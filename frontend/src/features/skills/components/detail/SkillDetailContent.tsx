@@ -1,3 +1,4 @@
+import { UserScopeBadge } from "../../../projects/UserScopeBadge";
 import { tagIdentity } from "../../../../components/tags/tag-identity";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Star } from "lucide-react";
@@ -279,6 +280,7 @@ export function SkillDetailContent({
         chrome={(
           <div className="skill-detail__chrome">
             <DetailHeader
+              utility={<UserScopeBadge destination />}
               title={<h2 id={headingId}>{detail.name}</h2>}
               titleAction={(
                 <button
@@ -314,6 +316,7 @@ export function SkillDetailContent({
         )}
         body={(
           <>
+
             {detail.attentionMessage ? (
               <DetailNote>{detail.attentionMessage}</DetailNote>
             ) : null}

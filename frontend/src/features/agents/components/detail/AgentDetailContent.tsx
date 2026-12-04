@@ -1,3 +1,4 @@
+import { UserScopeBadge } from "../../../projects/UserScopeBadge";
 import { tagIdentity } from "../../../../components/tags/tag-identity";
 import "../../agents.css";
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from "react";
@@ -716,6 +717,7 @@ export function AgentDetailContent({
       <div className="skill-detail-shell__chrome">
         <div className="skill-detail__chrome">
           <DetailHeader
+            utility={<UserScopeBadge destination />}
             title={<h2 id={headingId} className="skill-detail__title">{detail.name}</h2>}
             titleAction={(
               <button

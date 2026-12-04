@@ -1,3 +1,5 @@
+import { userReadKey, userReadPath } from "../../../api/snapshot";
+import { useUserSnapshot } from "../../projects/workspace";
 import { optimisticTags } from "../../../components/tags/optimistic-tags";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { settleInvalidate } from "../../../lib/query";
@@ -12,9 +14,10 @@ export const CONFIGS_KEYS = {
 export const CONFIGS_REFETCH_INTERVAL_MS = 5_000;
 
 export function useConfigsListQuery() {
+  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: CONFIGS_KEYS.list(),
-    queryFn: async () => fetchJson<ConfigsPayload>("/configs/"),
+    queryKey: userReadKey(CONFIGS_KEYS.list(), snapshot),
+    queryFn: ({ signal }) => fetchJson<ConfigsPayload>(userReadPath("/configs/", snapshot), { signal }),
     refetchInterval: CONFIGS_REFETCH_INTERVAL_MS,
   });
 }
@@ -24,8 +27,9 @@ export async function invalidateConfigsQueries(queryClient: QueryClient): Promis
 }
 
 export function useConfigDiffMutation() {
+  const snapshot = useUserSnapshot();
   return useMutation({
-    mutationFn: async (harness: string) => fetchJson<ConfigDiff>(`/configs/${encodeURIComponent(harness)}/diff`),
+    mutationFn: async (harness: string) => fetchJson<ConfigDiff>(userReadPath(`/configs/${encodeURIComponent(harness)}/diff`, snapshot)),
   });
 }
 

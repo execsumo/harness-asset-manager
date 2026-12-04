@@ -1,3 +1,4 @@
+import { userReadPath } from "../../../api/snapshot";
 import { deleteJson, fetchJson, postJson, putJson } from "../../../api/http";
 import type {
   SlashCommandDeleteResponse,
@@ -10,8 +11,8 @@ import type {
   SlashSyncRequest,
 } from "./types";
 
-export async function fetchSlashCommands(includeArchived = false): Promise<SlashCommandListDto> {
-  return fetchJson<SlashCommandListDto>(includeArchived ? "/slash-commands?include_archived=true" : "/slash-commands");
+export async function fetchSlashCommands(includeArchived = false, snapshot = false, signal?: AbortSignal): Promise<SlashCommandListDto> {
+  return fetchJson<SlashCommandListDto>(userReadPath("/slash-commands", snapshot, includeArchived), { signal });
 }
 
 export async function createSlashCommand(
