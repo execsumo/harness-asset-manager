@@ -5,7 +5,7 @@ from typing import Union
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
-from harness_asset_manager.api.deps import get_container
+from harness_asset_manager.api.deps import get_container, get_user_read_container
 from harness_asset_manager.api.schemas.agents import (
     AdoptAgentConflictResponse,
     AdoptAgentRequest,
@@ -76,8 +76,11 @@ def hermes_options(
 
 
 @router.get("", response_model=AgentInventoryResponse)
-def list_agents(include_archived: bool = False, container: BackendContainer = Depends(get_container)) -> AgentInventoryResponse:
-    inventory = container.agents_inventory.build()
+def list_agents(
+    include_archived: bool = False, snapshot: bool = False,
+    container: BackendContainer = Depends(get_user_read_container),
+) -> AgentInventoryResponse:
+    inventory = container.agents_inventory.snapshot() if snapshot else container.agents_inventory.build()
     archive = container.agents_inventory.archive
     archived = archive.load() if archive else set()
     return AgentInventoryResponse(
@@ -215,7 +218,7 @@ def set_agent_tags(
 @router.get("/{agent_ref:path}", response_model=AgentDetailResponse)
 def get_agent(
     agent_ref: str,
-    container: BackendContainer = Depends(get_container),
+    container: BackendContainer = Depends(get_user_read_container),
 ) -> AgentDetailResponse:
     detail = container.agents_inventory.detail(agent_ref)
     if detail is None:

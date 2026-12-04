@@ -1,0 +1,381 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import stat
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from uuid import uuid4
+
+from harness_asset_manager.api.app import create_app
+from harness_asset_manager.application import build_backend_container
+from harness_asset_manager.application.projects.filesystem import JournaledPublisher
+from harness_asset_manager.application.projects.lockfile import (
+    LOCKFILE_NAME,
+    InstallPin,
+    encode_lockfile,
+)
+from harness_asset_manager.application.skills.marketplace import MarketplaceCatalog
+from tests.integration.test_api_token import asgi_request
+from tests.support.fake_home import create_fake_home_spec, seed_skill_package
+from tests.unit.test_project_registry import file_snapshot, git
+
+_SKILL = b"---\nname: demo\ndescription: Demo skill\n---\nProject skill\n"
+_AGENT = b"---\nname: Demo\ndescription: Demo agent\nskills: [demo]\n---\nProject agent\n"
+_COMMAND = b"---\ndescription: Demo command\n---\nProject command\n"
+
+
+def _put(path: Path, content: bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def _tree(root: Path) -> dict[str, tuple[int, object]]:
+    result: dict[str, tuple[int, object]] = {}
+    for path in root.rglob("*"):
+        info = path.lstat()
+        content = os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else None
+        result[str(path.relative_to(root))] = (info.st_mode, content)
+    return result
+
+
+class _ProjectRoutesFixture(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.spec = create_fake_home_spec(root)
+        self.container = build_backend_container(
+            self.spec.env(), marketplace_catalog=MarketplaceCatalog(warm_on_init=False),
+        )
+        self.app = self.make_app()
+
+    def make_app(self, *, transfers=False, preferences=False):
+        return create_app(
+            self.container, allow_remote=True, api_token="fixture-token",
+            enable_project_transfers=transfers, enable_project_preference_copies=preferences,
+        )
+
+    async def request(self, path: str, body=None, *, method="GET", status=200, headers=None, client=("127.0.0.1", 1)):
+        code, _, raw = await asgi_request(
+            self.app, method, path, body=json.dumps(body) if body is not None else None,
+            headers={"Host": "localhost", "Content-Type": "application/json", **(headers or {})}, client=client,
+        )
+        self.assertEqual(code, status, raw)
+        return json.loads(raw)
+
+    async def checkout(self, name: str):
+        root = self.spec.home / name
+        root.mkdir()
+        git(root, "init", "-q")
+        record = await self.request(
+            "/api/projects", {"root": str(root), "name": name, "enabledHarnesses": ["claude", "codex"]},
+            method="POST", status=201,
+        )
+        return root, record["id"], record.get("locationRevision", 0)
+
+
+class ProjectReadBoundaryTests(_ProjectRoutesFixture):
+    async def test_combined_reads_preserve_store_harness_checkout_and_journal_bytes(self) -> None:
+        self.app = self.make_app(transfers=True, preferences=True)
+        root, project, _ = await self.checkout("project")
+        seed_skill_package(self.spec.claude_root, "demo", "demo", body="User skill")
+        _put(self.spec.home / ".claude/agents/demo.md", _AGENT.replace(b"Project agent", b"User agent"))
+        _put(self.spec.home / ".claude/commands/demo.md", _COMMAND.replace(b"Project command", b"User command"))
+        _put(self.spec.home / ".claude/settings.json", b'{"spinnerTipsEnabled":true}\n')
+        _put(root / ".claude/skills/demo/SKILL.md", _SKILL)
+        _put(root / ".claude/agents/demo.md", _AGENT)
+        _put(root / ".claude/commands/other.md", _COMMAND)
+        _put(root / ".claude/settings.json", b'{"showTurnDuration":false,"env":{"FIELD":"fixture"}}\n')
+        await self.request("/api/agents", {
+            "name": "Tracked", "description": "Tracked User agent", "prompt": "stored prompt",
+        }, method="POST")
+        await self.request("/api/agents/tracked/enable", {"harness": "claude"}, method="POST")
+        tracked = self.spec.home / ".claude/agents/tracked.md"
+        self.assertTrue(tracked.is_symlink())
+        tracked.unlink()
+        tracked.write_bytes(_AGENT.replace(b"Project agent", b"Edited User binding"))
+        await self.request("/api/slash-commands", {
+            "name": "baseline", "description": "Managed command", "prompt": "Canonical command.",
+        }, method="POST")
+        for family in ("skills", "agents", "slash_commands"):
+            await self.request(f"/api/settings/auto-adopt/{family}", {"enabled": True}, method="PUT")
+        await self.request("/api/configs/claude/enable", method="POST")
+
+        before = _tree(self.spec.root)
+        skill_rows, agent_rows, command_rows = await asyncio.gather(
+            self.request("/api/skills?snapshot=true"), self.request("/api/agents?snapshot=true"),
+            self.request("/api/slash-commands?snapshot=true"),
+        )
+        skill = next(row for row in skill_rows["rows"] if row["name"] == "demo")
+        self.assertEqual(skill["displayStatus"], "Unmanaged")
+        self.assertIn("User skill", str(await self.request(f"/api/skills/{skill['skillRef']}?snapshot=true")))
+        agent = next(row for row in agent_rows["entries"] if row["ref"] == "claude/demo")
+        self.assertIn("User agent", str(await self.request(f"/api/agents/{agent['ref']}?snapshot=true")))
+        self.assertEqual([item["name"] for item in command_rows["commands"]], ["baseline"])
+        self.assertIn("Canonical command.", str(await self.request("/api/slash-commands/baseline?snapshot=true")))
+        self.assertIn("stored prompt", str(await self.request("/api/agents/tracked?snapshot=true")))
+        self.assertTrue(command_rows["reviewCommands"])
+        await self.request("/api/slash-commands/demo?snapshot=true", status=404)
+        await self.request(f"/api/skills/{skill['skillRef']}/source-status?snapshot=true")
+        configs = await self.request("/api/configs/?snapshot=true")
+        self.assertEqual(configs["claude"]["preferences"], {"spinnerTipsEnabled": True})
+        await self.request("/api/configs/claude/diff?snapshot=true")
+
+        route = f"/api/projects/{project}"
+        await self.request("/api/projects")
+        for family, slug in (("skills", "demo"), ("agents", "demo"), ("slash_commands", "other")):
+            await self.request(f"{route}/inventory/claude/{family}")
+            edited = await self.request(f"{route}/edit/claude/{family}/{slug}")
+            self.assertEqual(edited["locator"]["scope"]["projectId"], project)
+        await self.request(f"{route}/inventory/claude/configs")
+        self.assertEqual(
+            (await self.request(f"{route}/edit/claude/configs"))["values"], {"showTurnDuration": False},
+        )
+        self.assertEqual(_tree(self.spec.root), before)
+
+        # The default APIs still reconcile these same files, with auto-adopt enabled.
+        regular_commands = await self.request("/api/slash-commands")
+        self.assertEqual([item["name"] for item in regular_commands["commands"]], ["baseline", "demo"])
+        regular_skills = await self.request("/api/skills?snapshot=false")
+        self.assertTrue(any(item["displayStatus"] == "Managed" for item in regular_skills["rows"]))
+        await self.request("/api/agents")
+        self.assertTrue(tracked.is_symlink())
+        self.assertIn(b"Edited User binding", (self.spec.agents_root / "tracked.md").read_bytes())
+
+    async def test_user_snapshot_refuses_to_rebuild_on_out_of_band_store_change(self) -> None:
+        self.assertNotIn(self.container.paths.store_source, {"state_dir", "env"})
+        _put(self.container.paths.store_config_path, b'{"path":"fixture-new-location"}\n')
+        before = _tree(self.spec.root)
+        info = await self.request("/api/skills?snapshot=true", status=409)
+        self.assertEqual(info["code"], "stale_preview")
+        self.assertEqual(_tree(self.spec.root), before)
+
+
+@unittest.skipUnless(sys.platform in {"darwin", "linux"}, "requires native guarded publication")
+class ProjectEditRoutesTests(_ProjectRoutesFixture):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.app = self.make_app(transfers=True, preferences=True)
+        self.a, self.a_id, self.generation = await self.checkout("a")
+        self.b, self.b_id, _ = await self.checkout("b")
+
+    def route(self, target, *, project=None) -> str:
+        return f"/api/projects/{project or self.a_id}/edit/{target}"
+
+    async def save(self, target, content, expected, *, status=200, project=None, **extra):
+        return await self.request(
+            self.route(target, project=project),
+            {"content": content, "expectedDigest": expected, **extra}, method="PUT", status=status,
+        )
+
+    async def test_skill_edit_is_scoped_and_preserves_package_bytes_modes_and_pin(self) -> None:
+        relative = ".claude/skills/demo/SKILL.md"
+        a_doc = _put(self.a / relative, _SKILL)
+        _put(self.b / relative, _SKILL)
+        seed_skill_package(self.spec.claude_root, "demo", "demo")
+        seed_skill_package(self.spec.skills_store_root, "demo", "demo")
+        support = _put(a_doc.parent / "extras/support.bin", b"\x00\xff")
+        support.chmod(0o711)
+        support.parent.chmod(0o700)
+        a_doc.chmod(0o640)
+        (a_doc.parent / "empty").mkdir()
+        pin = InstallPin("claude", "skills", "demo", uuid4(), "sha256:" + "1" * 64, "sha256:" + "2" * 64)
+        pin_bytes = encode_lockfile([pin])
+        lock = _put(self.a / LOCKFILE_NAME, pin_bytes)
+        target = "claude/skills/demo"
+
+        a = await self.request(self.route(target))
+        b = await self.request(self.route(target, project=self.b_id))
+        self.assertEqual(a["relativePath"], relative)
+        self.assertEqual(a["content"], b["content"])
+        self.assertNotEqual(a["digest"], b["digest"])
+        err = await self.save(target, "Changed\n", a["digest"], status=409, project=self.b_id)
+        self.assertEqual(err["code"], "stale_preview")
+
+        support.write_bytes(b"\x00\xfe")
+        self.assertEqual((await self.save(target, "Changed\n", a["digest"], status=409))["code"], "stale_preview")
+        a = await self.request(self.route(target))
+        support.chmod(0o751)  # Both modes are executable, so a revision digest alone misses this.
+        await self.save(target, "Changed\n", a["digest"], status=409)
+        a = await self.request(self.route(target))
+
+        user_before = _tree(self.spec.xdg_data_home), _tree(self.spec.home / ".claude")
+        b_before = _tree(self.b)
+        package_before = _tree(a_doc.parent)
+        saved = await self.save(target, _SKILL.decode().replace("Project skill", "Changed"), a["digest"])
+        self.assertNotEqual(saved["digest"], a["digest"])
+        self.assertEqual(saved, await self.request(self.route(target)))
+        package_before["SKILL.md"] = (stat.S_IFREG | 0o640, saved["content"].encode())
+        self.assertEqual(_tree(a_doc.parent), package_before)
+        self.assertEqual(lock.read_bytes(), pin_bytes)
+        self.assertEqual(_tree(self.b), b_before)
+        self.assertEqual((_tree(self.spec.xdg_data_home), _tree(self.spec.home / ".claude")), user_before)
+        self.assertEqual(await self.save(target, saved["content"], saved["digest"]), saved)
+
+    async def test_create_has_canonical_targets_exclusive_generation_and_no_user_agent_effects(self) -> None:
+        asset = "claude/agents/demo"
+        await self.request(self.route(asset), status=404)
+        await self.save(asset, _AGENT.decode(), None, status=422)
+        stale = await self.save(asset, _AGENT.decode(), None, expectedLocationRevision=self.generation + 1, status=409)
+        self.assertEqual(stale["code"], "stale_preview")
+        user_agent = _put(self.spec.agents_root / "demo.md", _AGENT.replace(b"Project agent", b"User agent"))
+        user_before = _tree(self.spec.xdg_data_home), _tree(self.spec.home)
+        created = await self.save(asset, _AGENT.decode(), None, expectedLocationRevision=self.generation)
+        self.assertEqual(created["relativePath"], ".claude/agents/demo.md")
+        await self.save(asset, _AGENT.decode(), None, expectedLocationRevision=self.generation, status=409)
+
+        # Editing project agent metadata must not validate or create User dependencies or bindings.
+        update = _AGENT.decode().replace("skills: [demo]", "skills: [missing-skill]\nmcpServers: [project-server]")
+        await self.save(asset, update, created["digest"])
+        self.assertEqual((self.a / created["relativePath"]).read_text(), update)
+        self.assertIn(b"User agent", user_agent.read_bytes())
+        self.assertEqual(_tree(self.spec.xdg_data_home), user_before[0])
+        user_home_after = {k: v for k, v in _tree(self.spec.home).items() if not k.startswith("a/")}
+        self.assertEqual(user_home_after, {k: v for k, v in user_before[1].items() if not k.startswith("a/")})
+
+        for relative, content, path in (
+            ("claude/slash_commands/command", _COMMAND, ".claude/commands/command.md"),
+            ("codex/skills/demo", _SKILL, ".agents/skills/demo/SKILL.md"),
+        ):
+            row = await self.save(relative, content.decode(), None, expectedLocationRevision=self.generation)
+            self.assertEqual(row["relativePath"], path)
+            self.assertEqual((self.a / path).read_bytes(), content)
+        self.assertFalse((self.a / LOCKFILE_NAME).exists())
+        pin = InstallPin("claude", "agents", "reserved", uuid4(), "sha256:" + "1" * 64, "sha256:" + "2" * 64)
+        lockfile = _put(self.a / LOCKFILE_NAME, encode_lockfile([pin]))
+        denied = await self.save(
+            "claude/agents/reserved", _AGENT.decode(), None, expectedLocationRevision=self.generation, status=409,
+        )
+        self.assertEqual(denied["code"], "collision")
+        self.assertEqual(lockfile.read_bytes(), encode_lockfile([pin]))
+        self.assertFalse((self.a / ".claude/agents/reserved.md").exists())
+
+    async def test_unsafe_targets_namespace_git_and_body_refuse_before_writes(self) -> None:
+        _put(self.a / ".claude/commands/occupied.md", _COMMAND)
+        _put(self.a / ".claude/skills/demo/SKILL.md", _SKILL)
+        before = _tree(self.a)
+        revision = {"expectedLocationRevision": self.generation}
+        await self.save("claude/agents/../outside", _AGENT.decode(), None, status=404, **revision)
+        await self.save("claude/agents/a\\b", _AGENT.decode(), None, status=422, **revision)
+        await self.save("codex/agents/demo", _AGENT.decode(), None, status=422, **revision)
+        await self.save("claude/skills/occupied", _SKILL.decode(), None, status=409, **revision)
+        await self.save("claude/skills/other", _SKILL.decode().replace("name: demo", "name: occupied"), None, status=409, **revision)
+        await self.save("claude/slash_commands/demo", _COMMAND.decode(), None, status=409, **revision)
+        await self.save("claude/agents/invalid", "not an agent", None, status=422, **revision)
+        await self.save("claude/agents/oversize", _AGENT.decode() + "é" * 150_000, None, status=422, **revision)
+        await self.save("claude/agents/oversize", "x" * 1_600_000, None, status=413, **revision)
+        self.assertEqual(_tree(self.a), before)
+
+        _put(self.a / ".claude/agents/Demo.md", _AGENT)
+        await self.save("claude/agents/demo", _AGENT.decode(), None, status=409, **revision)
+        hidden = _put(self.b / "outside.md", _AGENT)
+        (self.a / ".claude/agents/symlink.md").symlink_to(hidden)
+        (self.a / ".claude/agents/hardlink.md").hardlink_to(hidden)
+        for unsafe in ("symlink", "hardlink"):
+            await self.request(self.route(f"claude/agents/{unsafe}"), status=422)
+            self.assertEqual(hidden.read_bytes(), _AGENT)
+        _put(self.a / ".gitignore", b".claude/agents/ignored.md\n")
+        error = await self.save("claude/agents/ignored", _AGENT.decode(), None, status=409, **revision)
+        self.assertEqual(error["code"], "git_not_portable")
+        self.assertFalse((self.a / ".claude/agents/ignored.md").exists())
+
+    async def test_simultaneous_exclusive_creates_cannot_overwrite(self) -> None:
+        target = self.route("claude/agents/demo")
+        body = {"expectedDigest": None, "expectedLocationRevision": self.generation}
+
+        async def submit(prompt: str):
+            return await asgi_request(
+                self.app, "PUT", target,
+                headers={"Host": "localhost", "Content-Type": "application/json"},
+                body=json.dumps({**body, "content": _AGENT.decode() + prompt}),
+            )
+
+        results = await asyncio.gather(submit("first"), submit("second"))
+        self.assertEqual(sorted(result[0] for result in results), [200, 409])
+        published = json.loads(next(result[2] for result in results if result[0] == 200))
+        self.assertEqual((self.a / published["relativePath"]).read_text(), published["content"])
+        self.assertEqual(await self.request(target), published)
+
+    async def test_secondary_file_race_during_publication_requires_recovery(self) -> None:
+        primary = _put(self.a / ".claude/skills/demo/SKILL.md", _SKILL)
+        secondary = _put(primary.parent / "notes.txt", b"before")
+        target = "claude/skills/demo"
+        review = await self.request(self.route(target))
+        publish = JournaledPublisher.apply
+
+        def concurrent_edit(journal, *args, **kwargs):
+            secondary.write_bytes(b"racing")
+            return publish(journal, *args, **kwargs)
+
+        with patch.object(JournaledPublisher, "apply", concurrent_edit):
+            error = await self.save(target, "Updated\n", review["digest"], status=409)
+        self.assertEqual(error["code"], "recovery_required")
+        self.assertEqual(primary.read_bytes(), _SKILL)
+        self.assertEqual(secondary.read_bytes(), b"racing")
+        current = await self.request(self.route(target))
+        error = await self.save(target, "Updated\n", current["digest"], status=409)
+        self.assertEqual(error["code"], "recovery_required")
+
+    async def test_preference_edits_patch_only_selected_bytes_and_preserve_other_scopes(self) -> None:
+        original = b'{\r\n "showTurnDuration" : true, "spinnerTipsEnabled": false,\r\n "env":{"LOCAL":"fixture"}\r\n}\r\n'
+        path = _put(self.a / ".claude/settings.json", original)
+        path.chmod(0o640)
+        settings_local = _put(self.a / ".claude/settings.local.json", b'{"showTurnDuration":false}\n')
+        _put(self.spec.home / ".claude/settings.json", original)
+        _put(self.b / ".claude/settings.json", original)
+        preserved = _tree(self.b), _tree(self.spec.home / ".claude"), settings_local.read_bytes()
+        route = self.route("claude/configs")
+        current = await self.request(route)
+        self.assertEqual(current["values"], {"showTurnDuration": True, "spinnerTipsEnabled": False})
+        self.assertNotEqual(current["digest"], (await self.request(self.route("claude/configs", project=self.b_id)))["digest"])
+        for invalid in ({"spinnerTipsEnabled": 1}, {"env": True}, {"showTurnDuration": "false"}):
+            await self.request(route, {"values": invalid, "expectedDigest": current["digest"]}, method="PUT", status=422)
+
+        saved = await self.request(route, {
+            "values": {"showTurnDuration": False}, "expectedDigest": current["digest"],
+        }, method="PUT")
+        self.assertEqual(saved["values"], {"showTurnDuration": False, "spinnerTipsEnabled": False})
+        self.assertEqual(path.read_bytes(), original.replace(b" : true", b" : false"))
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+        self.assertEqual(saved, await self.request(route))
+        self.assertEqual((_tree(self.b), _tree(self.spec.home / ".claude"), settings_local.read_bytes()), preserved)
+        await self.request(route, {
+            "values": {"showTurnDuration": True}, "expectedDigest": current["digest"],
+        }, method="PUT", status=409)
+
+    async def test_preference_create_local_boundary_and_independent_opt_ins(self) -> None:
+        route = self.route("claude/configs")
+        self.assertEqual(await self.request(route), {"values": {}, "digest": None})
+        body = {"values": {"spinnerTipsEnabled": True}, "expectedDigest": None}
+        await self.request(route, body, method="PUT", status=422)
+        await self.request(route, {**body, "expectedLocationRevision": self.generation + 1}, method="PUT", status=409)
+        body["expectedLocationRevision"] = self.generation
+        self.app = self.make_app(transfers=False, preferences=True)
+        await self.save("claude/agents/demo", _AGENT.decode(), None, expectedLocationRevision=self.generation, status=404)
+        self.assertEqual((await self.request(route, body, method="PUT"))["values"], body["values"])
+        self.assertFalse((self.a / ".claude/settings.local.json").exists())
+        self.app = self.make_app(transfers=True, preferences=False)
+        await self.request(route, body, method="PUT", status=404)
+        await self.request(route)
+        for target in ("claude/configs", "claude/agents/demo"):
+            for method in ("GET", "PUT"):
+                await self.request(self.route(target), method=method, client=("100.64.0.1", 42), status=403)
+                await self.request(self.route(target), method=method, headers={"X-Forwarded-For": "127.0.0.1"}, status=403)
+
+    async def test_checkout_replacement_refuses_even_identical_content(self) -> None:
+        path = ".claude/agents/demo.md"
+        _put(self.a / path, _AGENT)
+        review = await self.request(self.route("claude/agents/demo"))
+        moved = self.a.with_suffix(".moved")
+        self.a.rename(moved)
+        self.a.mkdir()
+        git(self.a, "init", "-q")
+        _put(self.a / path, _AGENT)
+        before = file_snapshot(self.a)
+        await self.save("claude/agents/demo", _AGENT.decode() + "Changed", review["digest"], status=409)
+        self.assertEqual(file_snapshot(self.a), before)
+        self.assertEqual((moved / path).read_bytes(), _AGENT)

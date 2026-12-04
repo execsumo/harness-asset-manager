@@ -61,6 +61,20 @@ def get_container(request: Request) -> BackendContainer:
         return reload_app_container(app)
 
 
+def get_snapshot_container(request: Request) -> BackendContainer:
+    """Use the active container without running store migrations during a read."""
+    holder = getattr(request.app.state, "container_holder", None)
+    active: BackendContainer = request.app.state.container
+    if holder is not None and holder[1] is active and active.paths.store_source not in ("env", "state_dir"):
+        if store_config_stamp(active) != holder[0]:
+            raise MutationError("The User store changed. Refresh the active store first.", 409, code="stale_preview")
+    return active
+
+
+def get_user_read_container(request: Request, snapshot: bool = False) -> BackendContainer:
+    return get_snapshot_container(request) if snapshot else get_container(request)
+
+
 def get_frontend_dist(request: Request) -> Path | None:
     return request.app.state.frontend_dist  # type: ignore[no-any-return]
 
