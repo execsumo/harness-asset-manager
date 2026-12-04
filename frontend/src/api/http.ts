@@ -97,7 +97,7 @@ export interface RequestOptions {
 }
 
 interface RequestSpec {
-  method: "GET" | "POST" | "PUT" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   body?: object;
   defaultTimeoutMs: number;
@@ -138,7 +138,7 @@ async function request<T>({ method, path, body, defaultTimeoutMs, options }: Req
   try {
     const hasBody = body !== undefined && body !== null;
     const headers =
-      method === "POST" || method === "PUT"
+      method === "POST" || method === "PUT" || method === "PATCH"
         ? authHeaders({ "Content-Type": "application/json" })
         : authHeaders();
     const init: RequestInit = { method, signal: controller.signal };
@@ -173,6 +173,10 @@ export async function postJson<T>(path: string, body?: object, options?: Request
 
 export async function putJson<T>(path: string, body?: object, options?: RequestOptions): Promise<T> {
   return request<T>({ method: "PUT", path, body, defaultTimeoutMs: WRITE_TIMEOUT_MS, options });
+}
+
+export async function patchJson<T>(path: string, body: object, options?: RequestOptions): Promise<T> {
+  return request<T>({ method: "PATCH", path, body, defaultTimeoutMs: WRITE_TIMEOUT_MS, options });
 }
 
 export async function deleteJson<T>(path: string, options?: RequestOptions): Promise<T> {

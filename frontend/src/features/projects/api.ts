@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
-import { ApiError, authHeaders, deleteJson, fetchJson, postJson, WRITE_TIMEOUT_MS } from "../../api/http";
-import { apiPath } from "../../api/paths";
+import { ApiError, deleteJson, fetchJson, patchJson, postJson } from "../../api/http";
 import { projectKeys, type Project, type ProjectCreate, type ProjectRegistry, type ProjectUpdate } from "./model";
 
 export const PROJECT_REMOTE_MESSAGE = "Projects are available only when connected locally.";
@@ -12,32 +11,6 @@ export function isProjectRemote(error: unknown): boolean {
 
 function projectResource(projectId: string): string {
   return `/projects/${encodeURIComponent(projectId)}`;
-}
-
-// The shared HTTP client does not expose PATCH. Keep this adapter scoped to registry metadata.
-async function updateProject(projectId: string, changes: ProjectUpdate): Promise<Project> {
-  const signal = AbortSignal.timeout(WRITE_TIMEOUT_MS);
-  try {
-    const response = await fetch(apiPath(projectResource(projectId)), {
-      method: "PATCH",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify(changes),
-      signal,
-    });
-    if (response.ok) return (await response.json()) as Project;
-
-    const payload = (await response.json().catch(() => null)) as {
-      code?: string;
-      error?: string;
-      detail?: string | { msg: string }[];
-    } | null;
-    const detail = typeof payload?.detail === "string" ? payload.detail : payload?.detail?.[0]?.msg;
-    throw new ApiError(payload?.error ?? detail ?? "Project update failed.", payload?.code ?? "request_failed", response.status);
-  } catch (error) {
-    if (signal.aborted) throw new ApiError("The server did not respond in time.", "timeout", 0);
-    if (error instanceof TypeError) throw new ApiError("Could not reach the server.", "network_error", 0);
-    throw error;
-  }
 }
 
 export function useProjectRegistry() {
@@ -65,7 +38,7 @@ export function useChangeProjectRegistry() {
   return useMutation({
     mutationFn: async (change: RegistryChange) => {
       if (change.kind === "register") return postJson<Project>("/projects", change.record);
-      if (change.kind === "update") return updateProject(change.projectId, change.changes);
+      if (change.kind === "update") return patchJson<Project>(projectResource(change.projectId), change.changes);
       await deleteJson<void>(projectResource(change.projectId));
     },
     onSuccess: async (_record, change) => {

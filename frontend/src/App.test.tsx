@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
+import projectFixtures from "../../tests/fixtures/projects/mock-responses.json";
 import { createRouteFetchMock, okJson } from "./test/fetch";
 import { mcpInventoryEntry, mcpInventoryPayload } from "./test/fixtures/mcp";
 import { skillsPayload } from "./test/fixtures/skills";
@@ -17,6 +18,7 @@ function stubEmptyApi() {
   fetchMock.mockImplementation(
     createRouteFetchMock(
       [
+        { match: "/api/projects", response: projectFixtures.registry },
         { match: "/api/skills", response: skillsPayload() },
         { match: "/api/mcp/servers", response: mcpInventoryPayload() },
         { match: "/api/settings", response: settingsPayload() },
@@ -61,6 +63,19 @@ describe("App shell", () => {
     expect(screen.getByRole("button", { name: /Marketplace/i })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /^Settings$/i })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /^Activity$/i })).not.toBeInTheDocument();
+  });
+
+  it("opens and refreshes a project workspace without loading User asset queries", async () => {
+    const project = projectFixtures.registry.projects[0];
+    renderApp(`/projects/${project.id}/skills`);
+    expect(await screen.findByRole("heading", { name: project.name })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Overview" })).not.toBeInTheDocument();
+    const requestsBeforeRefresh = fetchMock.mock.calls.filter(([url]) => url === "/api/projects").length;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([url]) => url === "/api/projects")).toHaveLength(requestsBeforeRefresh + 1);
+    });
+    expect(fetchMock.mock.calls.every(([url]) => url === "/api/projects" || url === "/api/health")).toBe(true);
   });
 
   it("renders right-aligned section counts for skills and MCP servers", async () => {

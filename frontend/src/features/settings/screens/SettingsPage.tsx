@@ -4,6 +4,7 @@ import { ErrorBanner } from "../../../components/ErrorBanner";
 import { LoadingSpinner } from "../../../components/LoadingSpinner";
 import { PageHeader } from "../../../components/PageHeader";
 import { ToggleSwitch } from "../../../components/ToggleSwitch";
+import { ManageProjectsLink } from "../../projects/navigation";
 import { useFormatPath } from "../../../lib/paths";
 import { SettingsHarnessMaintenanceMatrix } from "../components/SettingsHarnessMaintenanceMatrix";
 import { useSettingsCopy } from "../i18n";
@@ -25,6 +26,7 @@ export default function SettingsPage() {
         <PageHeader
           title={copy.title}
           subtitle={copy.subtitle}
+          actions={<ManageProjectsLink />}
         />
       </div>
 
