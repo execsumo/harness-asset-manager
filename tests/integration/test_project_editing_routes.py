@@ -143,6 +143,7 @@ class ProjectReadBoundaryTests(_ProjectRoutesFixture):
         await self.request("/api/projects")
         for family, slug in (("skills", "demo"), ("agents", "demo"), ("slash_commands", "other")):
             await self.request(f"{route}/inventory/claude/{family}")
+            await self.request(f"{route}/user-sources/claude/{family}")
             edited = await self.request(f"{route}/edit/claude/{family}/{slug}")
             self.assertEqual(edited["locator"]["scope"]["projectId"], project)
         await self.request(f"{route}/inventory/claude/configs")
@@ -167,6 +168,45 @@ class ProjectReadBoundaryTests(_ProjectRoutesFixture):
         info = await self.request("/api/skills?snapshot=true", status=409)
         self.assertEqual(info["code"], "stale_preview")
         self.assertEqual(_tree(self.spec.root), before)
+
+    async def test_project_browsing_refuses_a_stale_user_store_without_rebuilding(self) -> None:
+        self.app = self.make_app(transfers=True, preferences=True)
+        _, project, _ = await self.checkout("project")
+        route = f"/api/projects/{project}"
+        paths = ("/api/projects", f"{route}/inventory/claude/skills", f"{route}/user-sources/claude/skills")
+        new_store = self.spec.home / "relocated"
+        for path in paths:
+            await self.request(path)
+        await self.request(paths[-1], status=403, headers={"Authorization": "Bearer fixture-token"},
+                           client=("192.0.2.1", 1))
+        _put(self.container.paths.store_config_path, json.dumps({"storeDir": str(new_store)}).encode())
+        before = _tree(self.spec.root)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertEqual((await self.request(path, status=409))["code"], "stale_preview")
+        self.assertEqual(_tree(self.spec.root), before)
+        self.assertFalse(new_store.exists())
+        self.assertIs(self.app.state.container, self.container)
+
+    async def test_project_browsing_rechecks_the_user_store_before_responding(self) -> None:
+        self.app = self.make_app(transfers=True)
+        _, project, _ = await self.checkout("project")
+        provider = self.app.state.get_project_transfers
+        new_store = self.spec.home / "relocated"
+        pointer = self.container.paths.store_config_path
+        after_pointer_change = {}
+
+        def switch_store(container):
+            self.assertIs(container, self.container)
+            _put(pointer, json.dumps({"storeDir": str(new_store)}).encode())
+            after_pointer_change.update(_tree(self.spec.root))
+            return provider(container)
+
+        with patch.object(self.app.state, "get_project_transfers", side_effect=switch_store):
+            response = await self.request(f"/api/projects/{project}/user-sources/claude/skills", status=409)
+        self.assertEqual(response["code"], "stale_preview")
+        self.assertEqual(_tree(self.spec.root), after_pointer_change)
+        self.assertIs(self.app.state.container, self.container)
 
 
 @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "requires native guarded publication")
