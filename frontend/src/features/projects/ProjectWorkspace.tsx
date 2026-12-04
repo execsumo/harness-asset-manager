@@ -7,12 +7,14 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { PageHeader } from "../../components/PageHeader";
 import RouteLoadingPanel from "../../components/RouteLoadingPanel";
 import { StatusBadge } from "../../components/ui/StatusBadge";
+import { actionFitsInventory, type ProjectActions } from "./actions";
 import { isProjectRemote, PROJECT_REMOTE_MESSAGE, useProjectRegistry } from "./api";
+import { ProjectActionPicker } from "./ProjectActions";
 import {
   PROJECT_SETTINGS_PATH, projectFamilies, projectFamilyFromSegment, projectFamilyOrder,
   projectHarnessFromSegment, projectHarnessLabels, projectKeys, projectRootLabels, projectWorkspacePath,
   type ProjectAsset, type ProjectInventory, type ProjectInventoryLocator,
-  type ProjectInventoryReader, type ProjectTarget,
+  type ProjectInventoryReader, type ProjectRegistry, type ProjectTarget,
 } from "./model";
 
 const localLabels = {
@@ -25,7 +27,7 @@ const sourceLabels = {
   update_available: "Update available",
 } satisfies Record<ProjectAsset["sourceStatus"], string>;
 
-export default function ProjectWorkspace({ readInventory }: { readInventory?: ProjectInventoryReader }) {
+export default function ProjectWorkspace({ readInventory, actions }: { readInventory?: ProjectInventoryReader; actions?: ProjectActions }) {
   const params = useParams();
   const registry = useProjectRegistry();
   const family = params.family === undefined ? "skills" : projectFamilyFromSegment(params.family);
@@ -93,7 +95,8 @@ export default function ProjectWorkspace({ readInventory }: { readInventory?: Pr
         ) : !readInventory ? (
           <p role="status">Project inventory is unavailable in this build.</p>
         ) : (
-          <Inventory key={JSON.stringify(projectKeys.inventory(locator))} locator={locator} target={target} readInventory={readInventory} />
+          <Inventory key={JSON.stringify([projectKeys.inventory(locator), project.root])} locator={locator} target={target}
+            readInventory={readInventory} actions={actions} registry={registry.data} />
         )}
       </section>
     </>
@@ -119,10 +122,12 @@ function ProjectReadError({ error, retry, fallback }: { error: unknown; retry: (
   );
 }
 
-function Inventory({ locator, target, readInventory }: {
+function Inventory({ locator, target, readInventory, actions, registry }: {
   locator: ProjectInventoryLocator;
   target: ProjectTarget;
   readInventory: ProjectInventoryReader;
+  actions?: ProjectActions;
+  registry: ProjectRegistry;
 }) {
   const query = useQuery({
     queryKey: projectKeys.inventory(locator),
@@ -142,9 +147,13 @@ function Inventory({ locator, target, readInventory }: {
   }
 
   const inventory = query.data;
+  const options = !inventory.recoveryRequired && actions
+    ? actions.getOptions({ inventory, target, registry }).filter((option) => actionFitsInventory(option, locator, inventory, target, registry)) : [];
   return (
     <>
       {inventory.recoveryRequired ? <ErrorBanner message="This checkout requires recovery before project changes can resume." /> : null}
+      {actions && options.length ? <ProjectActionPicker key={JSON.stringify(options)} options={options} inventory={inventory}
+        projects={registry.projects} writer={actions.writer} /> : null}
       {inventory.family !== "configs" && inventory.issues?.length ? (
         <ul className="project-list" aria-label="Inventory issues">
           {inventory.issues.map(({ relativePath, reason }) => (
