@@ -169,7 +169,7 @@ describe("project workspaces", () => {
 });
 
 describe("project registration", () => {
-  it("registers, edits and unregisters via the Phase A API and restores dialog focus", async () => {
+  it("opens a newly registered checkout and restores dialog focus when managing it", async () => {
     let records: Project[] = [];
     const writes: { path: string; method?: string; body: unknown }[] = [];
     renderProjects("/overview", undefined, async (input, init) => {
@@ -202,6 +202,8 @@ describe("project registration", () => {
     fireEvent.change(editor.getByRole("textbox", { name: "Checkout path" }), { target: { value: projectA.root } });
     fireEvent.click(editor.getByRole("checkbox", { name: "Claude Code" }));
     fireEvent.click(editor.getByRole("button", { name: "Register project" }));
+    expect(await screen.findByRole("heading", { name: "New project" })).toBeVisible();
+    fireEvent.click(screen.getByRole("link", { name: "Manage projects" }));
     const edit = await screen.findByRole("button", { name: "Edit New project" });
 
     fireEvent.click(edit);
@@ -223,7 +225,7 @@ describe("project registration", () => {
     confirmation = within(await screen.findByRole("dialog", { name: "Unregister Renamed?" }));
     fireEvent.click(confirmation.getByRole("button", { name: "Unregister" }));
     expect(await screen.findByRole("heading", { name: "No registered projects" })).toBeVisible();
-    await waitFor(() => expect(addButton).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add project" })).toHaveFocus());
     expect(writes).toEqual([
       { path: "/api/projects", method: "POST", body: { name: "New project", root: projectA.root, enabledHarnesses: ["claude"] } },
       { path: `/api/projects/${projectA.id}`, method: "PATCH", body: { name: "Renamed", enabledHarnesses: [] } },
@@ -249,7 +251,9 @@ describe("project registration", () => {
     fireEvent.change(editor.getByRole("textbox", { name: "Project name" }), { target: { value: "Alias" } });
     fireEvent.change(editor.getByRole("textbox", { name: "Checkout path" }), { target: { value: "/example/project-a-alias" } });
     fireEvent.click(editor.getByRole("button", { name: "Register project" }));
-    expect(await screen.findByRole("link", { name: projectA.name })).toHaveAttribute("href", skillsA);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("link", { name: projectA.name })).toHaveAttribute("href", skillsA);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add project" })).toHaveFocus());
     expect(screen.queryByRole("link", { name: "Alias" })).not.toBeInTheDocument();
   });
 });
