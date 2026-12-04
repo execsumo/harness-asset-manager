@@ -1,34 +1,35 @@
 from __future__ import annotations
 
-import os
+import stat
+import sys
 import unittest
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
-from uuid import uuid4
+from unittest.mock import patch
+from uuid import UUID, uuid4
 
 from harness_asset_manager.application.mutation_audit import MutationAuditJournal
-from harness_asset_manager.application.projects.contracts import (
-    ObjectExpectation,
-    Publication,
-    RevisionFile,
-    probe_file,
-    revision_digest,
+from harness_asset_manager.application.projects import filesystem
+from harness_asset_manager.application.projects.filesystem import (
+    JournaledPublisher,
+    Write,
+)
+from harness_asset_manager.application.projects.preference_transactions import (
+    SETTINGS_PATH,
+    PreferenceTransactions,
 )
 from harness_asset_manager.application.projects.preferences import (
     PreferenceChange,
     PreferenceLocator,
     PreferencePreview,
     ProjectPreferencesService,
-    StagedPreference,
 )
 from harness_asset_manager.application.projects.registry import (
     FileIdentity,
     ProjectRegistry,
-    open_directory,
 )
 from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness.catalog import (
@@ -53,85 +54,70 @@ PATCHED = DESTINATION.replace(b": false  ,", b": true  ,", 1).replace(
 )
 
 
-class StubPublisher:
-    """Simulates the protocol in temporary fixtures only."""
+class FixtureJournal:
+    """Model the new journal hooks while using the real durable publisher."""
 
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, ObjectExpectation | None]] = []
-        self.outcome: Publication | None = None
-        self.error: Exception | None = None
+    def __init__(self, root: Path, storage: Path) -> None:
+        self.publisher = JournaledPublisher(root, identity(root), storage, identity(storage))
+        self.storage = storage
+        self.calls: list[Write] = []
+        self.on_staged: Callable[[], object] | None = None
+        self.before_rename: Callable[[], object] | None = None
+        self.after_rename: Callable[[], object] | None = None
+        self.error: MutationError | None = None
 
-    def publish(
-        self, *, parent_fd: int, target_name: str, staging_fd: int, staged_name: str,
-        staged: ObjectExpectation, expected: ObjectExpectation | None,
-    ) -> Publication:
-        self.calls.append((target_name, expected))
+    def apply(
+        self, writes: tuple[Write, ...], *, before_publish: Callable[[PurePosixPath], None], purpose: str,
+    ) -> UUID:
+        assert purpose == "copy_preferences"
+        (write,) = writes
         if self.error is not None:
             raise self.error
-        if self.outcome is not None:
-            return self.outcome
-        target = PurePosixPath(target_name)
-        if target_name == "settings.json":
-            observed = probe_file(parent_fd, target, max_bytes=1024 * 1024)
-            assert (observed.stamp if observed else None) == expected
-            candidate = probe_file(staging_fd, PurePosixPath(staged_name), max_bytes=1024 * 1024)
-            assert candidate is not None and candidate.stamp == staged
-        else:
-            assert target_name == ".claude" and expected is None
-            assert not any(name == target_name for name in os.listdir(parent_fd))
-        os.rename(staged_name, target_name, src_dir_fd=staging_fd, dst_dir_fd=parent_fd)
-        return Publication("published", None)
+        native_publish = filesystem._NativePublisher.publish
+        native_rename = filesystem._NativeRename.__call__
+
+        def guarded_publish(publisher, **kwargs):
+            if self.on_staged is not None:
+                self.on_staged()
+            before_publish(write.path)
+            self.calls.append(write)
+            return native_publish(publisher, **kwargs)
+
+        def rename(rename, source_fd, source, target_fd, target, *, exchange):
+            publishing = source == "0" and target == write.path.name
+            if publishing and self.before_rename is not None:
+                self.before_rename()
+            native_rename(rename, source_fd, source, target_fd, target, exchange=exchange)
+            if publishing and self.after_rename is not None:
+                self.after_rename()
+
+        with (
+            patch.object(filesystem._NativePublisher, "publish", guarded_publish),
+            patch.object(filesystem._NativeRename, "__call__", rename),
+        ):
+            return self.publisher.apply(writes)
+
+    def recover(self, transaction_id: UUID, *, confirm_published: frozenset[PurePosixPath], purpose: str) -> None:
+        assert purpose == "copy_preferences"
+        resume = self.publisher._resume
+
+        def confirm(rename, storage, root, tx, tx_id, intent, parents):
+            if (
+                len(intent.steps) != 1 or PurePosixPath(intent.steps[0].path) not in confirm_published
+                or self.publisher._prefix(tx, intent, parents) != 1
+            ):
+                raise MutationError("Fixture transaction requires manual recovery.", 409)
+            resume(rename, storage, root, tx, tx_id, intent, parents)
+
+        with patch.object(self.publisher, "_resume", confirm):
+            self.publisher.recover(transaction_id)
 
 
-class FixtureStager:
-    def __init__(self, directory: Path) -> None:
-        self.directory = directory
-        self.calls = 0
-        self.on_stage: Callable[[], None] | None = None
-        self.close_error: MutationError | None = None
-        self.publications: list[Publication | None] = []
-
-    @contextmanager
-    def stage(
-        self, *, destination: PreferenceLocator, root_fd: int, relative_path: PurePosixPath,
-        parent_identity: FileIdentity | None, expected: ObjectExpectation | None, content: bytes,
-    ) -> Iterator[StagedPreference]:
-        self.calls += 1
-        with TemporaryDirectory(dir=self.directory) as temporary, open_directory(Path(temporary)) as staging_fd:
-            staged = Path(temporary) / "candidate"
-            if parent_identity is None:
-                assert expected is None
-                staged.mkdir()
-                (staged / relative_path.name).write_bytes(content)
-                digest = revision_digest([RevisionFile(relative_path.name, content, False)])
-                yield from self._prepared(root_fd, relative_path.parts[0], staging_fd, staged, digest)
-            else:
-                staged.write_bytes(content)
-                parent_fd = os.open(
-                    relative_path.parts[0], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd,
-                )
-                try:
-                    assert FileIdentity.from_stat(os.fstat(parent_fd)) == parent_identity
-                    yield from self._prepared(parent_fd, relative_path.name, staging_fd, staged, hash_bytes(content))
-                finally:
-                    os.close(parent_fd)
-
-    def _prepared(
-        self, parent_fd: int, target: str, staging_fd: int, staged: Path, digest: str,
-    ) -> Iterator[StagedPreference]:
-        prepared = StagedPreference(
-            parent_fd, target, staging_fd, staged.name, ObjectExpectation(FileIdentity.from_stat(staged.stat()), digest),
-        )
-        if self.on_stage is not None:
-            self.on_stage()
-        try:
-            yield prepared
-        finally:
-            self.publications.append(prepared.publication)
-            if self.close_error is not None:
-                raise self.close_error
+def identity(path: Path) -> FileIdentity:
+    return FileIdentity.from_stat(path.lstat())
 
 
+@unittest.skipUnless(sys.platform in {"darwin", "linux"}, "requires native guarded rename")
 class ProjectPreferencesTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = TemporaryDirectory()
@@ -155,13 +141,30 @@ class ProjectPreferencesTests(unittest.TestCase):
         )
         self.audit = MutationAuditJournal(self.base / "state" / "audit.jsonl")
         self.now = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        self.publisher = StubPublisher()
-        self.stager = FixtureStager(self.base)
+        self.journals: dict[UUID | None, FixtureJournal] = {}
+        for scope, root in ((None, self.home), (self.project.id, self.checkout)):
+            storage = self.base / ("user-recovery" if scope is None else "project-recovery")
+            storage.mkdir(mode=0o700)
+            self.journals[scope] = FixtureJournal(root, storage)
+        self.journal = self.journals[self.project.id]
+        self.portability_checks: list[tuple[UUID, Path, PurePosixPath, bytes]] = []
+        self.on_verify_project: Callable[[], None] | None = None
+        self.transactions = PreferenceTransactions(self.journal_for, verify_project=self.verify_project)
         self.service = ProjectPreferencesService(
-            self.registry, kernel, publisher=self.publisher, stager=self.stager, audit=self.audit, now=lambda: self.now,
+            self.registry, kernel, transactions=self.transactions, audit=self.audit, now=lambda: self.now,
         )
         self.user_path.write_bytes(SOURCE)
         self.project_path.write_bytes(DESTINATION)
+
+    def journal_for(self, scope: UUID | None, root: Path, root_identity: FileIdentity) -> FixtureJournal:
+        self.assertEqual(root, self.home if scope is None else self.checkout)
+        self.assertEqual(root_identity, identity(root))
+        return self.journals[scope]
+
+    def verify_project(self, scope: UUID, root: Path, path: PurePosixPath, content: bytes) -> None:
+        self.portability_checks.append((scope, root, path, content))
+        if self.on_verify_project is not None:
+            self.on_verify_project()
 
     def preview(self) -> PreferencePreview:
         return self.service.preview(self.project.id, self.user, self.target)
@@ -174,6 +177,8 @@ class ProjectPreferencesTests(unittest.TestCase):
             with self.subTest(target=target):
                 source_path.write_bytes(SOURCE)
                 target_path.write_bytes(DESTINATION)
+                mode = 0o640 if target.project_id is None else 0o604
+                target_path.chmod(mode)
                 local = target_path.with_name("settings.local.json")
                 local.write_bytes(b"local-fixture-private: invalid settings")
                 one_key = replace(source, keys=(KEYS[1],))
@@ -193,15 +198,24 @@ class ProjectPreferencesTests(unittest.TestCase):
                 self.assertEqual(target_path.read_bytes(), PATCHED)
                 self.assertEqual(source_path.read_bytes(), SOURCE)
                 self.assertEqual(local.read_bytes(), b"local-fixture-private: invalid settings")
-                name, expected = self.publisher.calls[-1]
-                self.assertEqual(name, "settings.json")
-                assert expected is not None
-                self.assertEqual(expected.digest, hash_bytes(DESTINATION))
+                journal = self.journals[target.project_id]
+                write = journal.calls[-1]
+                self.assertEqual(write.path, SETTINGS_PATH)
+                assert write.expected is not None
+                self.assertEqual(write.expected.digest, hash_bytes(DESTINATION))
+                (transaction,) = journal.storage.iterdir()
+                self.assertEqual((transaction / "0").read_bytes(), DESTINATION)
+                self.assertEqual(stat.S_IMODE((transaction / "0").stat().st_mode), mode)
+                self.assertEqual(stat.S_IMODE(target_path.stat().st_mode), mode)
+                self.assertNotIn(b"fixture-private", next(transaction.glob("intent-*")).read_bytes())
+                self.assertEqual(journal.publisher.pending(), ())
                 for payload in (asdict(preview), asdict(result), self.audit.read_recent()):
                     self.assertNotIn("fixture-private", repr(payload))
                     self.assertNotIn("TOKEN", repr(payload))
                 self.assertNotIn(preview.token, self.audit.path.read_text())
                 self.assertNotIn(str(self.base), self.audit.path.read_text())
+        self.assertEqual(self.portability_checks, [(self.project.id, self.checkout, SETTINGS_PATH, PATCHED)] * 2)
+        self.assertNotIn(b"source-fixture-private", self.portability_checks[0][3])
 
     def test_unselected_allowlisted_key_preserves_its_bytes(self) -> None:
         old = b'{"spinnerTipsEnabled"\t:\ttrue, "showTurnDuration": false}\n'
@@ -229,9 +243,27 @@ class ProjectPreferencesTests(unittest.TestCase):
                 expected = b'{"showTurnDuration": true, "spinnerTipsEnabled": false}\n'
                 self.assertEqual(self.project_path.read_bytes(), expected)
                 self.assertEqual(result.resulting_digest, hash_bytes(expected))
-                name = ".claude" if parent_missing else "settings.json"
-                self.assertEqual(self.publisher.calls[-1], (name, None))
+                write = self.journal.calls[-1]
+                self.assertEqual(write.path, SETTINGS_PATH.parent if parent_missing else SETTINGS_PATH)
+                self.assertIsNone(write.expected)
+                self.assertEqual(stat.S_IMODE(self.project_path.stat().st_mode), 0o644 if parent_missing else 0o600)
+                if parent_missing:
+                    self.assertEqual(stat.S_IMODE(self.project_path.parent.stat().st_mode), 0o700)
                 self.project_path.unlink()
+
+    def test_missing_user_parent_gets_only_selected_preferences(self) -> None:
+        self.project_path.write_bytes(SOURCE)
+        self.user_path.unlink()
+        self.user_path.parent.rmdir()
+        source = replace(self.target, keys=(KEYS[1],))
+        target = replace(self.user, keys=(KEYS[1],))
+        preview = self.service.preview(self.project.id, source, target)
+        self.assertFalse(self.user_path.parent.exists())
+        self.service.apply(self.project.id, preview.token)
+        self.assertEqual(self.user_path.read_bytes(), b'{"spinnerTipsEnabled": false}\n')
+        self.assertEqual(list(self.user_path.parent.iterdir()), [self.user_path])
+        self.assertEqual(self.portability_checks, [])
+        self.assertEqual(self.project_path.read_bytes(), SOURCE)
 
     def test_no_change_preserves_file_and_does_not_stage_or_publish(self) -> None:
         self.project_path.write_bytes(PATCHED)
@@ -243,8 +275,9 @@ class ProjectPreferencesTests(unittest.TestCase):
         self.assertEqual(result.resulting_digest, hash_bytes(PATCHED))
         self.assertEqual(self.project_path.read_bytes(), PATCHED)
         self.assertEqual(self.project_path.stat().st_mtime_ns, before.st_mtime_ns)
-        self.assertEqual(self.stager.calls, 0)
-        self.assertEqual(self.publisher.calls, [])
+        self.assertEqual(list(self.journal.storage.iterdir()), [])
+        self.assertEqual(self.journal.calls, [])
+        self.assertEqual(self.portability_checks, [])
         self.assertEqual(self.audit.read_recent()[-1]["outcome"], "no_change")
 
     def test_rejects_malformed_duplicate_non_object_or_wrong_types_at_either_endpoint(self) -> None:
@@ -270,7 +303,7 @@ class ProjectPreferencesTests(unittest.TestCase):
                     finally:
                         path.write_bytes(original)
         self.assertFalse(self.audit.path.exists())
-        self.assertEqual(self.stager.calls, 0)
+        self.assertEqual(list(self.journal.storage.iterdir()), [])
 
     def test_key_and_scope_validation_precedes_reading(self) -> None:
         for invalid in ((), ("env",), (KEYS[0], KEYS[0]), (True,), ("showturnduration",)):
@@ -331,7 +364,7 @@ class ProjectPreferencesTests(unittest.TestCase):
             self.service.apply(self.project.id, preview.token)
         self.assertEqual(error.exception.status, 422)
         self.assertEqual(external.read_bytes(), DESTINATION)
-        self.assertEqual(self.publisher.calls, [])
+        self.assertEqual(self.journal.calls, [])
 
     def test_source_or_destination_change_stales_preview_and_consumes_token(self) -> None:
         for path, original in ((self.user_path, SOURCE), (self.project_path, DESTINATION)):
@@ -347,7 +380,7 @@ class ProjectPreferencesTests(unittest.TestCase):
                     with self.assertRaises(MutationError) as replay:
                         self.service.apply(self.project.id, preview.token)
                     self.assertEqual(replay.exception.code, "stale_preview")
-        self.assertEqual(self.publisher.calls, [])
+        self.assertEqual(self.journal.calls, [])
         self.assertNotIn("fixture-private", self.audit.path.read_text())
 
     def test_same_bytes_on_new_inode_and_absent_parent_replacement_stale(self) -> None:
@@ -367,15 +400,107 @@ class ProjectPreferencesTests(unittest.TestCase):
         self.assertEqual(absent.exception.code, "stale_preview")
         self.assertFalse(self.project_path.exists())
 
-    def test_changes_during_stage_detected_before_publish(self) -> None:
+    def test_source_edit_after_staging_leaves_candidate_and_refuses_replay(self) -> None:
         preview = self.preview()
-        self.stager.on_stage = lambda: self.user_path.write_bytes(SOURCE + b" ")
+        self.journal.on_staged = lambda: self.user_path.write_bytes(SOURCE + b" ")
+        with self.assertRaises(MutationError) as error:
+            self.service.apply(self.project.id, preview.token)
+        self.assertEqual(error.exception.code, "recovery_required")
+        self.assertEqual(self.journal.calls, [])
+        (transaction,) = self.journal.publisher.pending()
+        candidate = self.journal.storage / transaction.hex / "0"
+        self.assertEqual(candidate.read_bytes(), PATCHED)
+        self.assertEqual(self.project_path.read_bytes(), DESTINATION)
+        with self.assertRaises(MutationError):
+            self.transactions.confirm_published(self.project.id, self.checkout, identity(self.checkout), transaction)
+        self.assertEqual(self.project_path.read_bytes(), DESTINATION)
+        self.assertEqual(candidate.read_bytes(), PATCHED)
+
+    def test_project_source_edit_after_staging_blocks_user_publication(self) -> None:
+        self.project_path.write_bytes(SOURCE)
+        self.user_path.write_bytes(DESTINATION)
+        user_journal = self.journals[None]
+        user_journal.on_staged = lambda: self.project_path.write_bytes(SOURCE + b" ")
+        preview = self.service.preview(self.project.id, self.target, self.user)
+        with self.assertRaises(MutationError) as error:
+            self.service.apply(self.project.id, preview.token)
+        self.assertEqual(error.exception.code, "recovery_required")
+        (transaction,) = user_journal.publisher.pending()
+        self.assertEqual((user_journal.storage / transaction.hex / "0").read_bytes(), PATCHED)
+        self.assertEqual(self.user_path.read_bytes(), DESTINATION)
+        self.assertEqual(self.portability_checks, [])
+
+    def test_target_mode_changes_before_apply_or_during_staging(self) -> None:
+        self.project_path.chmod(0o600)
+        preview = self.preview()
+        self.project_path.chmod(0o640)
         with self.assertRaises(MutationError) as error:
             self.service.apply(self.project.id, preview.token)
         self.assertEqual(error.exception.code, "stale_preview")
-        self.assertEqual(self.publisher.calls, [])
-        self.assertEqual(self.stager.publications, [None])
+        self.assertEqual(list(self.journal.storage.iterdir()), [])
+        preview = self.preview()
+        self.journal.on_staged = lambda: self.project_path.chmod(0o604)
+        with self.assertRaises(MutationError) as error:
+            self.service.apply(self.project.id, preview.token)
+        self.assertEqual(error.exception.code, "recovery_required")
+        self.assertEqual(self.journal.calls, [])
+        self.assertEqual(stat.S_IMODE(self.project_path.stat().st_mode), 0o604)
         self.assertEqual(self.project_path.read_bytes(), DESTINATION)
+
+    def test_late_missing_parent_collision_retains_both_directories(self) -> None:
+        self.project_path.unlink()
+        self.project_path.parent.rmdir()
+        outside = self.project_path.with_name("outside.json")
+
+        def create_outside_parent() -> None:
+            outside.parent.mkdir()
+            outside.write_bytes(b"outside settings")
+
+        preview = self.preview()
+        self.journal.before_rename = create_outside_parent
+        with self.assertRaises(MutationError) as error:
+            self.service.apply(self.project.id, preview.token)
+        self.assertEqual(error.exception.code, "recovery_required")
+        self.assertEqual(outside.read_bytes(), b"outside settings")
+        self.assertFalse(self.project_path.exists())
+        (transaction,) = self.journal.publisher.pending()
+        candidate = self.journal.storage / transaction.hex / "0" / self.project_path.name
+        self.assertEqual(candidate.read_bytes(), b'{"showTurnDuration": true, "spinnerTipsEnabled": false}\n')
+
+    def test_late_exchange_retains_outside_edit(self) -> None:
+        preview = self.preview()
+        edited = DESTINATION + b" "
+        self.journal.before_rename = lambda: self.project_path.write_bytes(edited)
+        with self.assertRaises(MutationError) as error:
+            self.service.apply(self.project.id, preview.token)
+        self.assertEqual(error.exception.code, "recovery_required")
+        self.assertEqual(self.project_path.read_bytes(), PATCHED)
+        (transaction,) = self.journal.publisher.pending()
+        with self.assertRaises(MutationError):
+            self.transactions.confirm_published(self.project.id, self.checkout, identity(self.checkout), transaction)
+        self.assertEqual((self.journal.storage / transaction.hex / "0").read_bytes(), edited)
+
+    def test_git_policy_rejection_is_checked_before_staging_and_before_publication(self) -> None:
+        def reject() -> None:
+            raise MutationError("Git policy fixture-private", 422)
+
+        preview = self.preview()
+        self.on_verify_project = reject
+        with self.assertRaises(MutationError) as error:
+            self.service.apply(self.project.id, preview.token)
+        self.assertEqual(error.exception.status, 422)
+        self.assertNotIn("fixture-private", str(error.exception))
+        self.assertEqual(list(self.journal.storage.iterdir()), [])
+        self.on_verify_project = None
+        self.journal.on_staged = lambda: setattr(self, "on_verify_project", reject)
+        preview = self.preview()
+        with self.assertRaises(MutationError) as error:
+            self.service.apply(self.project.id, preview.token)
+        self.assertEqual(error.exception.code, "recovery_required")
+        self.assertNotIn("fixture-private", str(error.exception))
+        self.assertEqual(self.journal.calls, [])
+        self.assertEqual(self.project_path.read_bytes(), DESTINATION)
+        self.assertEqual(self.portability_checks, [(self.project.id, self.checkout, SETTINGS_PATH, PATCHED)] * 3)
 
     def test_anchor_expiry_and_single_use(self) -> None:
         preview = self.preview()
@@ -392,33 +517,38 @@ class ProjectPreferencesTests(unittest.TestCase):
         with self.assertRaises(MutationError) as expired:
             self.service.apply(self.project.id, expiring.token)
         self.assertEqual(expired.exception.code, "stale_preview")
-        self.assertEqual(len(self.publisher.calls), 1)
+        self.assertEqual(len(self.journal.calls), 1)
 
-    def test_publisher_outcomes_are_mapped_and_failure_details_are_redacted(self) -> None:
-        for outcome, code in (("collision", "collision"), ("conflict", "recovery_required")):
-            with self.subTest(outcome=outcome):
-                self.publisher.outcome = Publication(outcome, "retained-fixture-private")
+    def test_publisher_refusals_are_redacted_and_audited(self) -> None:
+        for status, code, message in (
+            (409, "collision", "The settings destination is occupied."),
+            (503, None, "Settings could not be safely published."),
+        ):
+            with self.subTest(code=code):
+                self.journal.error = MutationError("publisher-fixture-private", status, code=code)
                 preview = self.preview()
                 with self.assertRaises(MutationError) as error:
                     self.service.apply(self.project.id, preview.token)
-                self.assertEqual((error.exception.status, error.exception.code), (409, code))
-                self.assertNotIn("fixture-private", str(error.exception))
-                self.assertEqual(self.stager.publications[-1], self.publisher.outcome)
-        self.publisher.error = MutationError("publisher-fixture-private", 503)
-        preview = self.preview()
-        with self.assertRaisesRegex(MutationError, "^Settings could not be safely published\\.$") as error:
-            self.service.apply(self.project.id, preview.token)
-        self.assertEqual(error.exception.status, 503)
-        self.assertEqual(self.audit.read_recent()[-1]["outcome"], "failed")
-        self.assertNotIn("fixture-private", self.audit.path.read_text())
+                self.assertEqual((error.exception.status, error.exception.code, str(error.exception)), (status, code, message))
+                self.assertEqual(self.audit.read_recent()[-1]["outcome"], "failed")
+                self.assertNotIn("fixture-private", self.audit.path.read_text())
         self.assertEqual(self.project_path.read_bytes(), DESTINATION)
 
-    def test_failure_after_publication_reports_recovery(self) -> None:
+    def test_failure_after_publication_can_be_confirmed_without_republishing(self) -> None:
+        def fail() -> None:
+            raise OSError("journal-fixture-private")
+
         preview = self.preview()
-        self.stager.close_error = MutationError("journal-fixture-private", 503)
+        self.journal.after_rename = fail
         with self.assertRaises(MutationError) as error:
             self.service.apply(self.project.id, preview.token)
         self.assertEqual((error.exception.status, error.exception.code), (409, "recovery_required"))
         self.assertNotIn("fixture-private", str(error.exception))
         self.assertEqual(self.project_path.read_bytes(), PATCHED)
         self.assertEqual(self.audit.read_recent()[-1]["outcome"], "failed")
+        (transaction,) = self.journal.publisher.pending()
+        self.user_path.write_bytes(SOURCE + b" ")
+        self.transactions.confirm_published(self.project.id, self.checkout, identity(self.checkout), transaction)
+        self.assertEqual(self.journal.publisher.pending(), ())
+        self.assertEqual(self.project_path.read_bytes(), PATCHED)
+        self.assertEqual((self.journal.storage / transaction.hex / "0").read_bytes(), DESTINATION)
