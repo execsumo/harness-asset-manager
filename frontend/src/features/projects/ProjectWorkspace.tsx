@@ -145,6 +145,16 @@ function Inventory({ locator, target, readInventory }: {
   return (
     <>
       {inventory.recoveryRequired ? <ErrorBanner message="This checkout requires recovery before project changes can resume." /> : null}
+      {inventory.family !== "configs" && inventory.issues?.length ? (
+        <ul className="project-list" aria-label="Inventory issues">
+          {inventory.issues.map(({ relativePath, reason }) => (
+            <li className="project-row" key={`${relativePath}:${reason}`}>
+              <code className="project-path">{relativePath}</code>
+              <p className="muted-text">{reason}</p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {inventory.family === "configs" ? (
         <dl className="project-facts">
           {target.preferenceKeys.map((name) => (
@@ -171,11 +181,12 @@ function Inventory({ locator, target, readInventory }: {
 }
 
 function assertInventoryMatches(locator: ProjectInventoryLocator, inventory: ProjectInventory): void {
-  const matches = (candidate: ProjectInventory | ProjectAsset["locator"]) => candidate.scope.kind === "project"
+  const matches = (candidate: ProjectInventory | ProjectAsset["locator"]) => candidate?.scope?.kind === "project"
     && candidate.scope.projectId === locator.scope.projectId && candidate.harness === locator.harness
     && candidate.family === locator.family;
 
-  if (!matches(inventory) || (inventory.family !== "configs" && inventory.items.some((asset) => !matches(asset.locator)))) {
+  if (!matches(inventory) || (inventory.family !== "configs"
+    && (!Array.isArray(inventory.items) || inventory.items.some((asset) => !matches(asset?.locator))))) {
     throw new Error("The inventory response does not match this project target.");
   }
 }

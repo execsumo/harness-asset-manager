@@ -1,7 +1,10 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { ApiError, deleteJson, fetchJson, patchJson, postJson } from "../../api/http";
-import { projectKeys, type Project, type ProjectCreate, type ProjectRegistry, type ProjectUpdate } from "./model";
+import {
+  projectKeys, type Project, type ProjectCreate, type ProjectInventory, type ProjectInventoryReader,
+  type ProjectRegistry, type ProjectUpdate,
+} from "./model";
 
 export const PROJECT_REMOTE_MESSAGE = "Projects are available only when connected locally.";
 
@@ -12,6 +15,9 @@ export function isProjectRemote(error: unknown): boolean {
 function projectResource(projectId: string): string {
   return `/projects/${encodeURIComponent(projectId)}`;
 }
+
+export const readProjectInventory: ProjectInventoryReader = ({ scope, harness, family }, signal) =>
+  fetchJson<ProjectInventory>(`${projectResource(scope.projectId)}/inventory/${harness}/${family}`, { signal });
 
 export function useProjectRegistry() {
   return useQuery({
