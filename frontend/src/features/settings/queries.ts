@@ -2,14 +2,22 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 
 import { queryPolicy, settleInvalidate } from "../../lib/query";
 import { invalidateAgentsQueries } from "../agents/public";
+import { BOOTSTRAP_PLAN_QUERY_KEY } from "../bootstrap";
 import { invalidateConfigsQueries } from "../configs/public";
 import { invalidateHooksQueries } from "../hooks/public";
 import { invalidateMcpQueries } from "../mcp/public";
 import { invalidatePermissionsQueries } from "../permissions/public";
 import { invalidateSkillsQueries } from "../skills/public";
 import { invalidateSlashCommandQueries } from "../slash-commands/public";
-import { fetchSettings, updateAutoAdopt, updateAutoAdoptHarnesses, updateDisplayPreference, updateHarnessSupport } from "./api/client";
-import type { SettingsData } from "./api/types";
+import {
+  fetchSettings,
+  relocateStore,
+  updateAutoAdopt,
+  updateAutoAdoptHarnesses,
+  updateDisplayPreference,
+  updateHarnessSupport,
+} from "./api/client";
+import type { RelocateStoreRequest, SettingsData } from "./api/types";
 
 const SETTINGS_STALE_TIME_MS = 60_000;
 const SETTINGS_GC_TIME_MS = 15 * 60_000;
@@ -172,5 +180,25 @@ export function useDisplayPreferenceMutation() {
       }
     },
     onSettled: settleInvalidate(queryClient, invalidateSettingsQueries),
+  });
+}
+
+export function useRelocateStoreMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (body: RelocateStoreRequest) => relocateStore(body),
+    onSettled: settleInvalidate(
+      queryClient,
+      invalidateSettingsQueries,
+      invalidateSkillsQueries,
+      invalidateMcpQueries,
+      invalidateAgentsQueries,
+      invalidateHooksQueries,
+      invalidatePermissionsQueries,
+      invalidateSlashCommandQueries,
+      invalidateConfigsQueries,
+      (client) => client.invalidateQueries({ queryKey: BOOTSTRAP_PLAN_QUERY_KEY }),
+    ),
   });
 }

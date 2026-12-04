@@ -5,10 +5,41 @@ const englishSettingsCopy = {
   loading: "Loading settings",
   storage: {
     heading: "Local storage",
-    storeTitle: "Harness Asset Manager store",
+    locationTitle: "Portable store location",
+    locationSubtitle: "Synced manifests, skills, agents, commands, and settings live here. Device-local tokens, logs, and caches stay on this machine.",
+    locationLockedSubtitle: "Store location is controlled by an environment variable or CLI flag for this run.",
+    changeLocation: "Change location",
+    storeTitle: "Skills store",
     storeSubtitle: "Canonical copies of skills in use live here.",
     cacheTitle: "Marketplace cache",
     cacheSubtitle: "Downloaded previews and install bundles.",
+    dialog: {
+      title: "Change store location",
+      description: "Move your portable store to a synced folder (such as ~/hq/harness), or connect this device to an existing synced store.",
+      currentPrefix: "Current store:",
+      modeLegend: "Action",
+      moveLabel: "Move current store here",
+      moveHint: "Copies portable assets, manifests, and settings into the destination folder, repoints live harness symlinks, and leaves device-local tokens, logs, and caches behind.",
+      useLabel: "Switch to an existing store",
+      useHint: "Points this device at an existing store folder without copying or deleting files. Run Bootstrap afterwards to restore harness bindings.",
+      pathLabel: "Store directory",
+      pathPlaceholder: "~/hq/harness",
+      useDefault: "Use default",
+      createLabel: "Create folder if it does not exist",
+      cancel: "Cancel",
+      submitMove: "Move store",
+      submitUse: "Switch store",
+      pending: "Applying...",
+      unableToRelocate: "Unable to update store location.",
+      movedToast: (path: string, links: number) =>
+        `Moved store to ${path} (${links} ${links === 1 ? "link" : "links"} updated).`,
+      movedToastWarning: (path: string, warning: string) =>
+        `Moved store to ${path}. ${warning}`,
+      switchedToast: (path: string, linkable: number) =>
+        linkable > 0
+          ? `Switched store to ${path}. ${linkable} ${linkable === 1 ? "binding" : "bindings"} ready to bootstrap.`
+          : `Switched store to ${path}.`,
+    },
   },
   display: {
     heading: "Display",

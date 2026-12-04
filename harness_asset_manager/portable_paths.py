@@ -14,28 +14,46 @@ def resolve_home(env: dict[str, str] | None = None) -> Path:
     return Path.home().resolve()
 
 
-def to_portable_path(path: Path | str, *, home: Path | None = None) -> str:
-    """Convert a filesystem path to a portable home-relative path (~/...).
+def to_portable_path(
+    path: Path | str,
+    *,
+    home: Path | None = None,
+    store_root: Path | None = None,
+) -> str:
+    """Convert a filesystem path to a portable home-relative (``~/...``) or store-relative (``$STORE/...``) path.
 
-    If the path is under HOME, returns '~/path/to/file'.
-    If the path is already prefixed with '~', returns as string.
-    If the path is outside HOME, returns path as-is (e.g. /opt/foo).
+    Priority:
+    1. Already prefixed with ``~`` or ``$STORE`` -> returned as-is.
+    2. Under ``HOME`` -> ``~/path/to/file``.
+    3. Under ``store_root`` (when outside ``HOME``) -> ``$STORE/path/to/file``.
+    4. Otherwise -> path as-is (e.g. ``/opt/foo``).
     """
     raw_str = str(path).strip()
-    if raw_str.startswith("~"):
+    if raw_str.startswith("~") or raw_str == "$STORE" or raw_str.startswith("$STORE/"):
         return raw_str
     target = Path(raw_str)
     base_home = home if home is not None else resolve_home()
     try:
         rel = target.relative_to(base_home)
-        return f"~/{rel.as_posix()}"
+        return "~" if rel == Path(".") else f"~/{rel.as_posix()}"
     except ValueError:
         pass
     try:
         rel = target.resolve(strict=False).relative_to(base_home.resolve(strict=False))
-        return f"~/{rel.as_posix()}"
+        return "~" if rel == Path(".") else f"~/{rel.as_posix()}"
     except (ValueError, OSError):
         pass
+    if store_root is not None:
+        try:
+            rel = target.relative_to(store_root)
+            return "$STORE" if rel == Path(".") else f"$STORE/{rel.as_posix()}"
+        except ValueError:
+            pass
+        try:
+            rel = target.resolve(strict=False).relative_to(store_root.resolve(strict=False))
+            return "$STORE" if rel == Path(".") else f"$STORE/{rel.as_posix()}"
+        except (ValueError, OSError):
+            pass
     return target.as_posix()
 
 
@@ -44,11 +62,13 @@ def from_portable_path(
     *,
     home: Path | None = None,
     extra_local_roots: tuple[Path, ...] = (),
+    store_root: Path | None = None,
 ) -> Path | None:
-    """Re-resolve a persisted portable path (~/...) against current HOME.
+    """Re-resolve a persisted portable path (``~/...`` or ``$STORE/...``) against current roots.
 
     Backward compatibility:
     - If raw starts with '~/' or '~', resolves against current HOME.
+    - If raw is '$STORE' or starts with '$STORE/', resolves against current store_root.
     - If raw is an absolute path that resolves under current HOME, normalizes and returns it.
     - If raw is an absolute path that points somewhere else (e.g. foreign machine's HOME),
       returns None so the record is treated as unusable/no-record.
@@ -57,6 +77,13 @@ def from_portable_path(
     raw_str = str(raw).strip()
     if not raw_str:
         return None
+    if raw_str == "$STORE":
+        return store_root
+    if raw_str.startswith("$STORE/"):
+        if store_root is None:
+            return None
+        rel = raw_str[len("$STORE/") :]
+        return store_root / rel if rel else store_root
     base_home = home if home is not None else resolve_home()
     if raw_str.startswith("~/") or raw_str == "~":
         rel = raw_str[2:] if raw_str.startswith("~/") else ""

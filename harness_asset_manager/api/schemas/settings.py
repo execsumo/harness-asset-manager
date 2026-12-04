@@ -10,6 +10,13 @@ class SettingsStorageResponse(BaseModel):
     configDir: str
     dataDir: str
     stateDir: str
+    storeDir: str
+    defaultStoreDir: str
+    storeConfigPath: str
+    storeSource: Literal["default", "config", "env", "xdg", "state_dir"]
+    isCustomStore: bool
+    canChangeStore: bool
+    changeStoreDisabledReason: str | None = None
     skillsStorePath: str
     marketplaceCachePath: str
     settingsPath: str
@@ -60,7 +67,33 @@ class SetDisplayPreferenceRequest(BaseModel):
     value: bool
 
 
+class RelocateStoreRequest(BaseModel):
+    mode: Literal["move", "use"]
+    path: str
+    create: bool = False
+
+
+class FailedSymlinkDto(BaseModel):
+    linkPath: str
+    error: str
+
+
+class RelocateStoreResponse(BaseModel):
+    ok: bool
+    mode: Literal["move", "use"]
+    previousStoreDir: str
+    storeDir: str
+    repointedLinks: int
+    failedLinks: list[FailedSymlinkDto]
+    warnings: list[str]
+    bootstrapLinkableCount: int
+    storage: SettingsStorageResponse
+
+
 __all__ = [
+    "FailedSymlinkDto",
+    "RelocateStoreRequest",
+    "RelocateStoreResponse",
     "SetAutoAdoptRequest",
     "SetAutoAdoptHarnessesRequest",
     "SetDisplayPreferenceRequest",

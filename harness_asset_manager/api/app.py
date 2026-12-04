@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import os
 import secrets
+import threading
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
+from harness_asset_manager.api.deps import store_config_stamp
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.application import BackendContainer
 
@@ -84,6 +86,8 @@ def create_app(
     )
     app.openapi = lambda: custom_openapi(app)
     app.state.container = container
+    app.state.container_reload_lock = threading.RLock()
+    app.state.container_holder = (store_config_stamp(container), container)
     app.state.frontend_dist = frontend_dist if frontend_dist is not None and frontend_dist.exists() else None
     app.state.api_token = resolved_token
 

@@ -1,16 +1,23 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from contextlib import nullcontext
 
-from harness_asset_manager.api.deps import get_container
+from fastapi import APIRouter, Depends, Request
+
+from harness_asset_manager.api.deps import get_container, reload_app_container
 from harness_asset_manager.api.schemas import (
+    FailedSymlinkDto,
+    RelocateStoreRequest,
+    RelocateStoreResponse,
     SetAutoAdoptHarnessesRequest,
     SetAutoAdoptRequest,
     SetDisplayPreferenceRequest,
     SetHarnessSupportRequest,
     SettingsResponse,
+    SettingsStorageResponse,
 )
 from harness_asset_manager.application import BackendContainer
+from harness_asset_manager.application.settings.presenters import storage_payload
 
 router = APIRouter(prefix="/api/settings")
 
@@ -54,3 +61,39 @@ def set_display_preference(
     container: BackendContainer = Depends(get_container),
 ) -> dict[str, object]:
     return container.settings_mutations.set_display_preference(key, body.value)
+
+
+@router.put("/store", response_model=RelocateStoreResponse)
+def relocate_store(
+    body: RelocateStoreRequest,
+    request: Request,
+) -> RelocateStoreResponse:
+    lock = getattr(request.app.state, "container_reload_lock", None) or nullcontext()
+    with lock:
+        container = get_container(request)
+        if body.mode == "move":
+            result = container.store_location.move_store(body.path)
+        else:
+            result = container.store_location.use_store(body.path, create=body.create)
+        new_container = reload_app_container(request.app)
+        bootstrap_linkable_count = len(new_container.bootstrap_planner.plan().linkable)
+        storage = SettingsStorageResponse(
+            **storage_payload(
+                new_container.paths,
+                platform=new_container.harness_kernel.context.platform,
+            )  # type: ignore[arg-type]
+        )
+        return RelocateStoreResponse(
+            ok=True,
+            mode=result.mode,
+            previousStoreDir=str(result.previous_store_dir),
+            storeDir=str(result.store_dir),
+            repointedLinks=result.repointed_links,
+            failedLinks=[
+                FailedSymlinkDto(linkPath=item.link_path, error=item.error)
+                for item in result.failed_links
+            ],
+            warnings=list(result.warnings),
+            bootstrapLinkableCount=bootstrap_linkable_count,
+            storage=storage,
+        )

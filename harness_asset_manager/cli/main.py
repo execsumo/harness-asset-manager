@@ -9,6 +9,7 @@ import time
 from typing import TYPE_CHECKING, Callable
 
 from harness_asset_manager import __version__
+from harness_asset_manager.env_names import STORE_DIR_ENV, legacy_name
 from harness_asset_manager.platform_context import _isolate_state_dir_environment
 from harness_asset_manager.runtime.browser import maybe_open_browser
 from harness_asset_manager.runtime.process import (
@@ -111,6 +112,7 @@ def add_server_options(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument("--state-dir", help="Isolate this run in one directory (config, data, state) so nothing else is touched.")
+    parser.add_argument("--store-dir", help="Override the portable store directory for this launch.")
     parser.add_argument("--socket-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument(
         "--tailnet",
@@ -174,10 +176,10 @@ def run_asset_command(handler: AssetHandler, args: argparse.Namespace) -> int:
     from harness_asset_manager.application import build_backend_container
     from harness_asset_manager.errors import MarketplaceUpstreamError, MutationError
 
-    env = runtime_env(getattr(args, "state_dir", None))
     try:
+        env = runtime_env(getattr(args, "state_dir", None), getattr(args, "store_dir", None))
         container = build_backend_container(env)
-    except (CliError, MutationError) as error:
+    except (CliError, MutationError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     try:
@@ -227,8 +229,12 @@ def serve_command(args: argparse.Namespace) -> int:
     refusal = guard_remote_host(args)
     if refusal is not None:
         return refusal
-    env = runtime_env(args.state_dir)
-    container = build_backend_container(env)
+    try:
+        env = runtime_env(args.state_dir, getattr(args, "store_dir", None))
+        container = build_backend_container(env)
+    except (CliError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     token = resolve_api_token(container.paths, env)
     prebound_socket = socket.socket(fileno=args.socket_fd) if args.socket_fd is not None else None
     return serve_foreground(
@@ -253,8 +259,12 @@ def start_command(args: argparse.Namespace) -> int:
     refusal = guard_remote_host(args)
     if refusal is not None:
         return refusal
-    env = runtime_env(args.state_dir)
-    existing = load_runtime_state(env)
+    try:
+        env = runtime_env(args.state_dir, getattr(args, "store_dir", None))
+        existing = load_runtime_state(env)
+    except (CliError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     if existing is not None and is_owned_runtime_process(existing):
         if not runtime_executable_changed(existing):
             print(f"harness-asset-manager is already running at {existing.base_url} (pid {existing.pid})")
@@ -286,6 +296,7 @@ def start_command(args: argparse.Namespace) -> int:
         *trusted_host_args(getattr(args, "trusted_hosts", None)),
         *frontend_dist_args(args.frontend_dist),
         *state_dir_args(args.state_dir),
+        *store_dir_args(getattr(args, "store_dir", None)),
         *(["--tailnet"] if args.tailnet else ["--no-tailnet"]),
         *tailnet_port_args(args.tailnet_port),
         *(["--hermes-compat"] if args.hermes_compat else ["--no-hermes-compat"]),
@@ -391,10 +402,15 @@ def token_command(args: argparse.Namespace) -> int:
     return 0
 
 
-def runtime_env(state_dir: str | None) -> dict[str, str]:
+def runtime_env(state_dir: str | None, store_dir: str | None = None) -> dict[str, str]:
+    if state_dir and store_dir:
+        raise CliError("cannot pass both --state-dir and --store-dir")
     env = dict(os.environ)
     if state_dir:
         env = _isolate_state_dir_environment(env, state_dir)
+    elif store_dir:
+        env[STORE_DIR_ENV] = store_dir
+        env.pop(legacy_name(STORE_DIR_ENV), None)
     return env
 
 
@@ -482,3 +498,9 @@ def state_dir_args(state_dir: str | None) -> list[str]:
     if not state_dir:
         return []
     return ["--state-dir", state_dir]
+
+
+def store_dir_args(store_dir: str | None) -> list[str]:
+    if not store_dir:
+        return []
+    return ["--store-dir", store_dir]
