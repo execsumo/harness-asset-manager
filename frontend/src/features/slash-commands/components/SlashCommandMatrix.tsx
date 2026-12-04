@@ -1,3 +1,6 @@
+import { UserAssetName } from "../../projects/UserAssetName";
+import { UserScopeBadge } from "../../projects/UserScopeBadge";
+import { ProjectTableRows, type ProjectTableEntry } from "../../projects/ProjectWorkspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useMemo, useState } from "react";
 import { Loader2, Star } from "lucide-react";
@@ -26,6 +29,7 @@ import {
 } from "../model/selectors";
 
 interface SlashCommandMatrixProps {
+  projectRows?: ProjectTableEntry[];
   entries: SlashCommandInventoryEntry[];
   targets: SlashTargetDto[];
   pendingName: string | null;
@@ -45,6 +49,7 @@ interface SlashCommandMatrixProps {
 const INITIAL_SORT: SlashMatrixSortState = { key: "name", direction: "asc" };
 
 export function SlashCommandMatrix({
+  projectRows = [],
   entries,
   targets,
   pendingName,
@@ -177,6 +182,7 @@ export function SlashCommandMatrix({
             onToggleStar={onToggleStar}
           />
         ))}
+        <ProjectTableRows rows={projectRows} columns={targets.length + 4} />
       </tbody>
     </MatrixTable>
   );
@@ -229,7 +235,8 @@ function SlashCommandMatrixRow({
         </td>
         <td className="matrix-table__cell matrix-table__cell--identity" onClick={() => onOpenManaged(command)}>
           <div className="matrix-table__name-row slash-matrix-name-row">
-            <OverflowTooltipText as="span" className="matrix-table__name-text">{command.name}</OverflowTooltipText>
+            <UserAssetName name={command.name} onOpen={() => onOpenManaged(command)} />
+              <UserScopeBadge />
             {displayTags.length > 0 ? (
               <div className="matrix-table__tag-pills">
                 {displayTags.slice(0, 2).map((tag) => (
@@ -319,6 +326,7 @@ function SlashCommandMatrixRow({
         <button type="button" className="mcp-matrix__server-button" aria-label={`Open detail for ${review.name}`} onClick={() => onOpenReview(review)}>
           <div className="matrix-table__name-row slash-matrix-name-row">
             <OverflowTooltipText as="span" className="matrix-table__name-text">{review.name}</OverflowTooltipText>
+              <UserScopeBadge />
             {displayTags.length > 0 ? (
               <div className="matrix-table__tag-pills">
                 {displayTags.slice(0, 2).map((tag) => (

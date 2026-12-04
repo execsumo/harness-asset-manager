@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
-import { ApiError, deleteJson, fetchJson, patchJson, postJson } from "../../api/http";
+import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson } from "../../api/http";
 import type { components } from "../../api/generated";
-import type { ProjectWriter } from "./actions";
+import { sameLocator, type ProjectWriter } from "./actions";
 import {
-  projectKeys, type Project, type ProjectCreate, type ProjectInventory, type ProjectInventoryReader,
+  projectKeys, type Project, type ProjectAsset, type ProjectCreate, type ProjectInventory, type ProjectInventoryLocator, type ProjectInventoryReader,
   type ProjectRegistry, type ProjectUpdate,
 } from "./model";
 
@@ -68,9 +68,10 @@ export function reconnectProjectSource(projectId: string, request: Schema["Recon
   return postJson<Schema["ReconnectSourceResult"]>(`${projectResource(projectId)}/reconnect-source`, request);
 }
 
-export function useProjectRegistry() {
+export function useProjectRegistry(enabled = true) {
   return useQuery({
     queryKey: projectKeys.registry,
+    enabled,
     queryFn: ({ signal }) => fetchJson<ProjectRegistry>("/projects", { signal }),
   });
 }
@@ -104,4 +105,56 @@ export function useChangeProjectRegistry() {
       if (isProjectRemote(error)) await client.invalidateQueries({ queryKey: projectKeys.registry, exact: true });
     },
   });
+}
+
+// Keep these contracts local until OpenAPI includes the edit operations.
+export type ProjectDocumentLocator = Omit<ProjectAsset["locator"], "scope"> & {
+  scope: ProjectInventoryLocator["scope"];
+};
+
+export type ProjectDocument = {
+  locator: ProjectDocumentLocator;
+  relativePath: string;
+  content: string;
+  digest: string;
+};
+
+type ExpectedRevision =
+  | { expectedDigest: string }
+  | { expectedDigest: null; expectedLocationRevision: number };
+
+type PreferenceValues = Schema["PreferenceValues"];
+export type ProjectPreferences = { values: PreferenceValues; digest: string | null };
+export type ProjectPreferencesLocator = ProjectInventoryLocator & { harness: "claude"; family: "configs" };
+
+function projectEditPath({ scope, harness, family }: ProjectInventoryLocator, slug?: string) {
+  const base = `${projectResource(scope.projectId)}/edit/${harness}/${family}`;
+  return slug === undefined ? base : `${base}/${encodeURIComponent(slug)}`;
+}
+
+function checkedProjectDocument(result: ProjectDocument, locator: ProjectDocumentLocator, relativePath: string) {
+  if (!result?.locator || !sameLocator(locator, result.locator) || result.relativePath !== relativePath
+    || typeof result.content !== "string" || !result.digest) {
+    throw new Error("The document response does not match the selected project file.");
+  }
+  return result;
+}
+
+export async function readProjectDocument(locator: ProjectDocumentLocator, relativePath: string, signal: AbortSignal) {
+  const result = await fetchJson<ProjectDocument>(projectEditPath(locator, locator.slug), { signal });
+  return checkedProjectDocument(result, locator, relativePath);
+}
+
+export async function writeProjectDocument(locator: ProjectDocumentLocator, relativePath: string,
+  content: string, expected: ExpectedRevision) {
+  const result = await putJson<ProjectDocument>(projectEditPath(locator, locator.slug), { content, ...expected });
+  return checkedProjectDocument(result, locator, relativePath);
+}
+
+export function readProjectPreferences(locator: ProjectPreferencesLocator, signal: AbortSignal) {
+  return fetchJson<ProjectPreferences>(projectEditPath(locator), { signal });
+}
+
+export function writeProjectPreferences(locator: ProjectPreferencesLocator, values: PreferenceValues, expected: ExpectedRevision) {
+  return putJson<ProjectPreferences>(projectEditPath(locator), { values, ...expected });
 }

@@ -1,3 +1,4 @@
+import { userReadPath } from "../../../api/snapshot";
 import {
   ApiError,
   LONG_RUNNING_TIMEOUT_MS,
@@ -22,12 +23,12 @@ export async function fetchHermesOptions(): Promise<HermesOptionsDto> {
   return fetchJson<HermesOptionsDto>("/agents/hermes-options");
 }
 
-export async function fetchAgentsInventory(includeArchived = false): Promise<AgentInventoryDto> {
-  return fetchJson<AgentInventoryDto>(includeArchived ? "/agents?include_archived=true" : "/agents");
+export async function fetchAgentsInventory(includeArchived = false, snapshot = false, signal?: AbortSignal): Promise<AgentInventoryDto> {
+  return fetchJson<AgentInventoryDto>(userReadPath("/agents", snapshot, includeArchived), { signal });
 }
 
-export async function fetchAgentDetail(ref: string): Promise<AgentDetailDto> {
-  return fetchJson<AgentDetailDto>(`/agents/${ref}`);
+export async function fetchAgentDetail(ref: string, snapshot = false, signal?: AbortSignal): Promise<AgentDetailDto> {
+  return fetchJson<AgentDetailDto>(userReadPath(`/agents/${ref}`, snapshot), { signal });
 }
 
 export async function createAgent(

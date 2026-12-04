@@ -1,3 +1,4 @@
+import { ProjectTableRows, type ProjectTableEntry } from "../../../projects/ProjectWorkspace";
 import { useMemo, useState } from "react";
 import { Star } from "lucide-react";
 
@@ -15,6 +16,7 @@ import type { HarnessCell, HarnessColumn, SkillListRow } from "../../model/types
 import type { StructuralSkillAction } from "../../model/pending";
 
 interface MatrixViewProps {
+  projectRows?: ProjectTableEntry[];
   rows: SkillListRow[];
   harnessColumns: HarnessColumn[];
   checkedRefs: ReadonlySet<string>;
@@ -35,6 +37,7 @@ interface MatrixViewProps {
 const INITIAL_SORT: SortState = { key: "name", direction: "asc" };
 
 export function MatrixView({
+  projectRows = [],
   rows,
   harnessColumns,
   checkedRefs,
@@ -168,6 +171,7 @@ export function MatrixView({
             pendingStructuralActions={pendingStructuralActions}
           />
         ))}
+        <ProjectTableRows rows={projectRows} columns={harnessColumns.length + 4} />
       </tbody>
     </MatrixTable>
   );

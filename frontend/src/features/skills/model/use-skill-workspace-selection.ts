@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 
 import { skillStatusConcept } from "../../../lib/product-language";
@@ -17,16 +17,23 @@ export function useSkillWorkspaceSelection(data: SkillsWorkspaceData | null) {
       ? "needsReview"
       : "inUse";
   const selectedSkillRef = searchParams.get("skill");
+  const currentParams = useRef<URLSearchParams | null>(null);
+  useLayoutEffect(() => {
+    currentParams.current = searchParams;
+    return () => { currentParams.current = null; };
+  }, [searchParams]);
 
-  const updateSelectedSkillRef = useCallback((skillRef: string | null, replace = false) => {
-    const nextParams = new URLSearchParams(searchParams);
+  const updateSelectedSkillRef = useCallback((skillRef: string | null, replace = false, expectedRef?: string) => {
+    const current = currentParams.current;
+    if (!current || (expectedRef && current.get("skill") !== expectedRef)) return;
+    const nextParams = new URLSearchParams(current);
     if (skillRef) {
       nextParams.set("skill", skillRef);
     } else {
       nextParams.delete("skill");
     }
     setSearchParams(nextParams, { replace });
-  }, [searchParams, setSearchParams]);
+  }, [setSearchParams]);
 
   useEffect(() => {
     if (!selectedSkillRef || !data) {
@@ -36,7 +43,7 @@ export function useSkillWorkspaceSelection(data: SkillsWorkspaceData | null) {
       row.skillRef === selectedSkillRef && rowVisibleOnTab(row, activeTab),
     );
     if (!stillVisibleInTab) {
-      updateSelectedSkillRef(null, true);
+      updateSelectedSkillRef(null, true, selectedSkillRef);
     }
   }, [activeTab, data, selectedSkillRef, updateSelectedSkillRef]);
 

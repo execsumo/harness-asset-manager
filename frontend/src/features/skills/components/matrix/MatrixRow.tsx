@@ -1,3 +1,5 @@
+import { UserAssetName } from "../../../projects/UserAssetName";
+import { UserScopeBadge } from "../../../projects/UserScopeBadge";
 import { tagIdentity } from "../../../../components/tags/tag-identity";
 import { Bot, Star } from "lucide-react";
 
@@ -93,9 +95,8 @@ export function MatrixRow({
         onClick={() => onOpenSkill(row.skillRef)}
       >
         <div className="matrix-table__name-row">
-          <OverflowTooltipText as="span" className="matrix-table__name-text">
-            {row.name}
-          </OverflowTooltipText>
+          <UserAssetName name={row.name} onOpen={() => onOpenSkill(row.skillRef)} />
+              <UserScopeBadge />
           {displayTags.length > 0 ? (
             <div className="matrix-table__tag-pills">
               {displayTags.slice(0, 2).map((tag) => (
