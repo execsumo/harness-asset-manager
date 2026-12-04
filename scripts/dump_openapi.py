@@ -20,6 +20,7 @@ from harness_asset_manager.application.skills.marketplace import (
 def main() -> int:
     catalog = MarketplaceCatalog(warm_on_init=False)
     with TemporaryDirectory(prefix="harnessam-openapi-") as tempdir:
+        tempdir = str(Path(tempdir).resolve())
         env = {
             "HOME": tempdir,
             "XDG_CONFIG_HOME": tempdir,
@@ -28,7 +29,10 @@ def main() -> int:
         }
         container = build_backend_container(env, marketplace_catalog=catalog)
         # Include opt-in project routes in the generated client contract.
-        app = create_app(container, enable_project_transfers=True)
+        app = create_app(
+            container, enable_project_transfers=True, enable_project_user_imports=True,
+            enable_project_preference_copies=True,
+        )
         schema = app.openapi()
     output_path = Path(__file__).resolve().parent.parent / "frontend" / "src" / "api" / "openapi.json"
     output_path.parent.mkdir(parents=True, exist_ok=True)

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import stat
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -74,9 +75,11 @@ class PreferenceTransactions:
         journal_for: Callable[[UUID | None, Path, FileIdentity], PreferenceJournal],
         *,
         verify_project: Callable[[UUID, Path, GitCandidate], None],
+        lock_user_settings: Callable[[Path, FileIdentity], AbstractContextManager[None]] | None = None,
     ) -> None:
         self._journal_for = journal_for
         self._verify_project = verify_project
+        self._lock_user_settings = lock_user_settings
 
     def verify_candidate(self, target: PreferenceTarget, content: bytes) -> None:
         if target.project_id is not None:
@@ -115,8 +118,16 @@ class PreferenceTransactions:
         # Reject a known Git policy violation before allocating a transaction.
         # Recheck with the same candidate under the publication lock.
         self.verify_candidate(target, content)
-        journal = self._journal_for(target.project_id, target.root, target.root_identity)
-        return journal.apply((write,), before_publish=before_publish, purpose="copy_preferences")
+        # An absent settings directory is itself the exclusive create target.
+        # A native writer must create that directory before taking its file lock.
+        lock = (
+            self._lock_user_settings(target.root / SETTINGS_PATH, target.parent_identity)
+            if target.project_id is None and target.parent_identity is not None and self._lock_user_settings is not None
+            else nullcontext()
+        )
+        with lock:
+            journal = self._journal_for(target.project_id, target.root, target.root_identity)
+            return journal.apply((write,), before_publish=before_publish, purpose="copy_preferences")
 
     def confirm_published(
         self, project_id: UUID | None, root: Path, root_identity: FileIdentity, transaction_id: UUID,

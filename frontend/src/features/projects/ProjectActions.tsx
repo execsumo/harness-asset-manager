@@ -5,6 +5,9 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { errorMessage } from "../../api/http";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { useToast } from "../../components/Toast";
+import { agentsKeys } from "../agents/api/keys";
+import { skillsKeys } from "../skills/api/keys";
+import { slashCommandKeys } from "../slash-commands/api/keys";
 import { CONFIGS_KEYS } from "../configs/api/queries";
 import {
   previewMatches, projectAnchor, sameLocator, type ProjectActionLocator, type ProjectActionPreview,
@@ -12,7 +15,7 @@ import {
 } from "./actions";
 import { projectHarnessLabels, projectKeys, type ProjectInventory, type ProjectRegistry } from "./model";
 
-const labels = { install: "Install", update: "Update", resync: "Resync", copy_preferences: "Copy preferences" };
+const labels = { install: "Install", update: "Update", resync: "Resync", import_to_user: "Import to User", copy_preferences: "Copy preferences" };
 const effects = { create: "Create", replace: "Replace", link: "Link existing files", patch: "Patch selected preferences", no_change: "No changes" };
 
 function actionLabel(option: ProjectActionRequest): string {
@@ -148,17 +151,21 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
     applyPending.current = true;
     setStep({ kind: "applying", preview });
     try {
-      const result = await writer.apply(projectId, {
+      const request = {
         token: preview.token,
         ...(preview.effect === "replace" && confirmed ? { confirmReplacement: true } : {}),
-      });
+      };
+      const effect = step.request;
+      const result = effect.operation === "import_to_user" || effect.operation === "copy_preferences"
+        ? await writer.apply(projectId, request, effect)
+        : await writer.apply(projectId, request);
       const affected = result.affected.find(({ locator }) => sameLocator(locator, preview.destination));
-      if (!affected || (expectedSourceId && preview.operation !== "copy_preferences"
+      if (!affected || ((expectedSourceId || preview.operation === "import_to_user") && preview.operation !== "copy_preferences"
         && affected.resultingDigest !== preview.pin.installedDigest)) {
         throw new Error("The writer did not confirm the previewed destination. Check its current state before trying again.");
       }
       if (!controller.signal.aborted) {
-        toast("Project change applied.");
+        toast(preview.operation === "import_to_user" ? "Imported to the User library." : "Project change applied.");
         onClose();
       }
     } catch (error) {
@@ -168,8 +175,14 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
       if (attempt.current === controller) attempt.current = null;
       // A dispatched write may finish after navigation or report a conflict after publishing.
       const { scope, harness, family } = preview.destination;
-      const queryKey = scope.kind === "project" ? projectKeys.inventory({ scope, harness, family }) : CONFIGS_KEYS.list();
-      void client.invalidateQueries({ queryKey, exact: true });
+      if (scope.kind === "project") {
+        void client.invalidateQueries({ queryKey: projectKeys.inventory({ scope, harness, family }), exact: true });
+      } else if (family === "configs") {
+        void client.invalidateQueries({ queryKey: CONFIGS_KEYS.list(), exact: true });
+      } else {
+        const userLists = { agents: agentsKeys.list(), skills: skillsKeys.list(), slash_commands: slashCommandKeys.list() };
+        void client.invalidateQueries({ queryKey: userLists[family] });
+      }
     }
   }
 
@@ -191,7 +204,7 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
               <div><dt>Destination</dt><dd>{describeLocator(option.destination, projects, true)}</dd>
                 {preview ? <dd><code className="project-path">{preview.destinationPath}</code></dd> : null}</div>
               {option.operation !== "copy_preferences" ? <div><dt>Revision</dt>
-                <dd><code>{option.operation === "resync" ? pin?.revision : option.revision}</code></dd></div> : null}
+                <dd><code>{option.operation === "resync" ? pin?.revision : option.revision ?? (preview?.operation === "import_to_user" ? preview.pin.revision : undefined)}</code></dd></div> : null}
             </dl>
             {option.operation === "copy_preferences" && !preview ? (
               <fieldset className="project-editor__fields" disabled={step.kind !== "choose"}>

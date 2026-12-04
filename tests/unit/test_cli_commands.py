@@ -177,13 +177,16 @@ class TailnetFlagParsingTests(unittest.TestCase):
         self.assertEqual(args.tailnet_port, 9443)
 
 
-class ProjectTransferFlagTests(unittest.TestCase):
-    def test_project_transfers_require_opt_in_for_serve_and_start(self) -> None:
+class ProjectWriteFlagTests(unittest.TestCase):
+    def test_project_writes_require_independent_opt_in_for_serve_and_start(self) -> None:
         parser = build_parser()
+        flags = ("enable_project_transfers", "enable_project_user_imports", "enable_project_preference_copies")
         for command in ("serve", "start"):
-            with self.subTest(command=command):
-                self.assertFalse(parser.parse_args([command]).enable_project_transfers)
-                self.assertTrue(parser.parse_args([command, "--enable-project-transfers"]).enable_project_transfers)
+            for flag in flags:
+                with self.subTest(command=command, flag=flag):
+                    args = parser.parse_args([command, "--" + flag.replace("_", "-")])
+                    self.assertEqual([name for name in flags if getattr(args, name)], [flag])
+            self.assertFalse(any(getattr(parser.parse_args([command]), flag) for flag in flags))
 
 
 class TokenCommandTests(CliCommandTestCase):

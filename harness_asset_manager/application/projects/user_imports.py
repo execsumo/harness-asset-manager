@@ -159,6 +159,7 @@ class UserImportPreview:
     receipt_path: Path
     receipt: ImportReceipt
     changes: tuple[FileChange, ...]
+    expires_at_monotonic: float
 
 
 @dataclass(frozen=True)
@@ -295,6 +296,7 @@ class ProjectUserImports:
         shared_data_dir: Path,
         local_receipts: Path,
         publication: UserImportPublication,
+        prepare: Callable[[Path, Path, tuple[Path, ...]], None] | None = None,
         now: Callable[[], float] = monotonic,
     ) -> None:
         if any(not path.is_absolute() or ".." in path.parts for path in (shared_data_dir, local_receipts)):
@@ -316,6 +318,7 @@ class ProjectUserImports:
             "slash_commands": (commands.lock_path, command_sync_state.lock_path),
         }
         self._publication = publication
+        self._prepare = prepare
         self._now = now
         self._mutex = Lock()
         self._previews: dict[UUID, tuple[float, _Preview]] = {}
@@ -348,6 +351,8 @@ class ProjectUserImports:
         mode = 0o755 if package or files[0].executable else 0o644
         try:
             self._check_bindings(destination, path, receipt_path, skill_name)
+            if self._prepare is not None:
+                self._prepare(path, receipt_path, self._locks[destination.family])
             asset = _create(path, content, mode)
             receipt_entry = _create(receipt_path, receipt.encode(), 0o600, tree_mode=0o700)
         except (OSError, ValueError):
@@ -355,19 +360,28 @@ class ProjectUserImports:
         if _overlaps(asset.parent / asset.write.path, receipt_entry.parent / receipt_entry.write.path):
             raise MutationError("The canonical asset and receipt publication paths overlap.", 422)
         plan = ImportPublicationPlan(asset, receipt_entry, self._locks[destination.family])
-        summary = UserImportPreview(
-            uuid4(), path, receipt_path, receipt, _diff(PurePosixPath(path.name), (), files, package=package),
-        )
+        changes = _diff(PurePosixPath(path.name), (), files, package=package)
         with self._mutex:
             now = self._now()
             self._previews = {key: item for key, item in self._previews.items() if item[0] > now}
             if len(self._previews) >= _TOKEN_LIMIT:
                 self._previews.pop(next(iter(self._previews)))
-            self._previews[summary.token] = now + _TOKEN_TTL, _Preview(summary, target.state, head, plan, skill_name)
+            expires = now + _TOKEN_TTL
+            summary = UserImportPreview(uuid4(), path, receipt_path, receipt, changes, expires)
+            self._previews[summary.token] = expires, _Preview(summary, target.state, head, plan, skill_name)
         return summary
 
-    def apply(self, destination: UserAsset, token: UUID) -> UserImportResult:
+    def apply(
+        self, destination: UserAsset, token: UUID, *, source: ProjectAssetLocator | None = None,
+    ) -> UserImportResult:
         with self._mutex:
+            if source is not None:
+                candidate = self._previews.get(token)
+                if candidate is None or (
+                    candidate[1].summary.receipt.imported_from != source
+                    or candidate[1].summary.receipt.destination != destination
+                ):
+                    raise _stale()
             stored = self._previews.pop(token, None)
         if stored is None or stored[0] <= self._now() or stored[1].summary.receipt.destination != destination:
             raise _stale()

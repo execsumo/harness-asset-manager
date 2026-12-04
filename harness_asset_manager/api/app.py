@@ -16,6 +16,9 @@ from harness_asset_manager.api.deps import store_config_stamp
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import FUTURE_PROJECT_MODELS
 from harness_asset_manager.application import BackendContainer
+from harness_asset_manager.application.projects.publication_storage import (
+    PublicationStorage,
+)
 from harness_asset_manager.application.projects.registry import registry_path
 from harness_asset_manager.application.projects.transfers import (
     CanonicalUserSources,
@@ -29,6 +32,12 @@ from .guards import (
     LoopbackOnlyMiddleware,
     ProjectLocalOnlyMiddleware,
 )
+from .project_effects import (
+    ProjectEffects,
+    build_preference_copies,
+    build_user_imports,
+    native_publication_available,
+)
 from .routers import (
     agents,
     asset_tags,
@@ -39,6 +48,7 @@ from .routers import (
     marketplace,
     mcp,
     permissions,
+    project_effects,
     project_transfers,
     projects,
     scaffold,
@@ -111,6 +121,34 @@ def _project_transfer_provider() -> Callable[[BackendContainer], ProjectTransfer
     return get
 
 
+def _project_effect_provider(
+    *, imports_enabled: bool, preferences_enabled: bool,
+) -> Callable[[BackendContainer], ProjectEffects | None]:
+    lock = threading.Lock()
+    bound_container: BackendContainer | None = None
+    effects: ProjectEffects | None = None
+
+    def get(container: BackendContainer) -> ProjectEffects | None:
+        nonlocal bound_container, effects
+        with lock:
+            if bound_container is container:
+                return effects
+            paths = container.paths
+            registry = registry_path(paths.state_dir, paths.data_dir, paths.default_data_dir)
+            effects = None
+            if registry is not None and native_publication_available():
+                storage = PublicationStorage(registry.parent)
+                effects = ProjectEffects(
+                    storage,
+                    build_user_imports(container, registry.parent) if imports_enabled else None,
+                    build_preference_copies(container, storage) if preferences_enabled else None,
+                )
+            bound_container = container
+            return effects
+
+    return get
+
+
 def create_app(
     container: BackendContainer,
     *,
@@ -119,6 +157,8 @@ def create_app(
     trusted_hosts: tuple[str, ...] = (),
     api_token: str | None = None,
     enable_project_transfers: bool = False,
+    enable_project_user_imports: bool = False,
+    enable_project_preference_copies: bool = False,
 ) -> FastAPI:
     resolved_token = api_token or os.environ.get("HARNESSAM_API_TOKEN") or secrets.token_urlsafe(32)
     app = FastAPI(
@@ -157,10 +197,20 @@ def create_app(
     app.include_router(health.router)
     app.include_router(configs.router)
     app.include_router(projects.router)
+    if enable_project_transfers or enable_project_user_imports or enable_project_preference_copies:
+        app.state.project_store_lock_workers = CapacityLimiter(1)
     if enable_project_transfers:
         app.state.get_project_transfers = _project_transfer_provider()
-        app.state.project_store_lock_workers = CapacityLimiter(1)
         app.include_router(project_transfers.router)
+    if enable_project_user_imports or enable_project_preference_copies:
+        app.state.get_project_effects = _project_effect_provider(
+            imports_enabled=enable_project_user_imports, preferences_enabled=enable_project_preference_copies,
+        )
+        app.state.get_project_effects(container)
+        if enable_project_user_imports:
+            app.include_router(project_effects.import_router)
+        if enable_project_preference_copies:
+            app.include_router(project_effects.preference_router)
     app.include_router(settings.router)
     app.include_router(skills.router)
     app.include_router(slash_commands.router)

@@ -69,7 +69,7 @@ class FixturePublication(JournaledUserImportPublication):
         self.journal = filesystem.JournaledPublisher(
             root, FileIdentity.from_stat(root.stat()), storage, FileIdentity.from_stat(storage.stat()),
         )
-        super().__init__(root, self.journal)
+        super().__init__(root, lambda: self.journal, pending=self.journal.pending)
         self.calls: list[ImportPublicationPlan] = []
         self.before_guard: Callable[[ImportStage], None] = lambda _stage: None
         self.after_guard: Callable[[ImportStage], None] = lambda _stage: None

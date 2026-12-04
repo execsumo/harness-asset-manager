@@ -184,10 +184,14 @@ class RuntimeTests(unittest.TestCase):
                 tailnet=True,
                 tailnet_port=7443,
                 enable_project_transfers=True,
+                enable_project_user_imports=True,
+                enable_project_preference_copies=True,
             )
 
         self.assertEqual(result, 0)
         self.assertTrue(create_app.call_args.kwargs["enable_project_transfers"])
+        self.assertTrue(create_app.call_args.kwargs["enable_project_user_imports"])
+        self.assertTrue(create_app.call_args.kwargs["enable_project_preference_copies"])
         apply_mock.assert_called_once_with(https_port=7443, backend_port=port)
         disable_mock.assert_called_once_with(https_port=7443)
 

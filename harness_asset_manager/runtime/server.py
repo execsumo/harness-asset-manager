@@ -83,6 +83,8 @@ def serve_foreground(
     tailnet_port: int = 7443,
     hermes_compat: bool = True,
     enable_project_transfers: bool = False,
+    enable_project_user_imports: bool = False,
+    enable_project_preference_copies: bool = False,
 ) -> int:
     resolved_frontend = resolve_frontend_dist(frontend_dist)
     create_app = _create_app()
@@ -93,6 +95,8 @@ def serve_foreground(
         trusted_hosts=trusted_hosts,
         api_token=api_token,
         enable_project_transfers=enable_project_transfers,
+        enable_project_user_imports=enable_project_user_imports,
+        enable_project_preference_copies=enable_project_preference_copies,
     )
     if prebound_socket is None:
         sock, actual_host, actual_port = bind_socket(host, port)

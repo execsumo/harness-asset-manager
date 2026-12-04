@@ -275,11 +275,11 @@ function renderActions(options: readonly ProjectActionRequest[], route = skillsB
   return { ...result, preview, apply, reader };
 }
 
-async function openChange(action: RegExp) {
+async function openChange(action: RegExp, dialogName = action) {
   const choice = await screen.findByRole<HTMLOptionElement>("option", { name: action });
   fireEvent.change(screen.getByRole("combobox", { name: "Project change" }), { target: { value: choice.value } });
   fireEvent.click(screen.getByRole("button", { name: "Review change" }));
-  return within(await screen.findByRole("dialog", { name: action }));
+  return within(await screen.findByRole("dialog", { name: dialogName }));
 }
 
 function previewChange(dialog: ReturnType<typeof within>) {
@@ -438,7 +438,8 @@ describe("injected project actions", () => {
     expect(dialog.getByText(preferencesPreview.destinationPath)).toBeVisible();
     expect(dialog.queryByText("showTurnDuration")).not.toBeInTheDocument();
     fireEvent.click(dialog.getByRole("button", { name: "Apply change" }));
-    expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: preferencesPreview.token });
+    expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: preferencesPreview.token },
+      expect.objectContaining({ operation: "copy_preferences", destination }));
     expect(await screen.findByText("Project change applied.")).toBeVisible();
   });
 
@@ -463,7 +464,8 @@ describe("injected project actions", () => {
     previewChange(dialog);
     fireEvent.click(await dialog.findByRole("button", { name: "Apply change" }));
     expect(preview).toHaveBeenLastCalledWith(projectB.id, { ...option, source: { ...option.source, keys }, destination }, expect.any(AbortSignal));
-    expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: preferencesPreview.token });
+    expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: preferencesPreview.token },
+      expect.objectContaining({ operation: "copy_preferences", destination }));
     expect(await screen.findByText("Project change applied.")).toBeVisible();
     expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: CONFIGS_KEYS.list(), exact: true });
   });
@@ -714,5 +716,74 @@ describe("live project transfer bindings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
     expect(screen.queryByRole("button", { name: "Review install" })).not.toBeInTheDocument();
     expect(writes).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("native project import and preference copy controls", () => {
+  it("imports a clean asset only after review and sends the exact confirmed endpoints", async () => {
+    const source = fixture.pinnedInventory.items[0].locator;
+    const destination = { ...source, scope: { kind: "user" }, slug: "project-demo" };
+    const reviewed = { ...fixture.installPreview, operation: "import_to_user", effect: "create",
+      destination, destinationPath: "/example/user/skills/project-demo", pin: fixture.pinnedInventory.items[0].pin };
+    const resource = `/api/projects/${projectA.id}/import-to-user`;
+    const writes = vi.fn<FetchHandler>(async (path) => {
+      if (path === `${resource}/preview`) return okJson(reviewed);
+      if (path === `${resource}/apply`) return okJson({
+        affected: [{ locator: destination, resultingDigest: reviewed.pin.installedDigest }],
+      });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    renderProjects(skillsA, readProjectInventory, async (path, init) => {
+      if (path === "/api/projects") return okJson({ ...registry, userImportWritesAvailable: true });
+      if (path === sourceInventoryPath) return okJson(inventoryA);
+      return writes(path, init);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Import to User" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "User slug" }), { target: { value: "project-demo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review import" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Import to User" }));
+    expect(writes).not.toHaveBeenCalled();
+    previewChange(dialog);
+    expect(await dialog.findByText(reviewed.destinationPath)).toBeVisible();
+    expect(writes).toHaveBeenCalledTimes(1);
+    fireEvent.click(dialog.getByRole("button", { name: "Apply change" }));
+    expect(await screen.findByText("Imported to the User library.")).toBeVisible();
+    expect(writes.mock.calls.map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual([
+      [`${resource}/preview`, { operation: "import_to_user", source, destination, revision: reviewed.pin.revision }],
+      [`${resource}/apply`, { token: reviewed.token, confirmed: true, source, destination }],
+    ]);
+  });
+
+  it("copies only the selected Boolean and anchors a User destination to the source project", async () => {
+    if (preferencesPreview.operation !== "copy_preferences") throw new Error("Invalid fixture");
+    const resource = `${assetPath}/copy-preferences`;
+    const keys = ["showTurnDuration"];
+    const source = { scope: inventoryB.scope, harness: "claude", family: "configs", keys };
+    const destination = { ...source, scope: { kind: "user" } };
+    const writes = vi.fn<FetchHandler>(async (path) => {
+      if (path === `${resource}/preview`) return okJson({
+        ...preferencesPreview, destination, changes: [{ key: keys[0], before: false, after: true }],
+      });
+      if (path === `${resource}/apply`) return okJson({ affected: [{ locator: destination, resultingDigest: null }] });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    renderProjects(projectWorkspacePath(projectB.id, "configs"), readProjectInventory, async (path, init) => {
+      if (path === "/api/projects") return okJson({ ...registry, preferenceCopyWritesAvailable: true });
+      if (path === `${assetPath}/inventory/claude/configs`) return okJson({
+        scope: inventoryB.scope, family: "configs", harness: "claude", values: { showTurnDuration: true }, recoveryRequired: false,
+      });
+      return writes(path, init);
+    });
+    const dialog = await openChange(/Project B.*→ User/, /^Copy preferences$/);
+    expect(dialog.queryByRole("checkbox", { name: "spinnerTipsEnabled" })).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("checkbox", { name: "showTurnDuration" }));
+    previewChange(dialog);
+    expect(await dialog.findByText("Before false → after true")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Apply change" }));
+    expect(await screen.findByText("Project change applied.")).toBeVisible();
+    expect(writes.mock.calls.map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual([
+      [`${resource}/preview`, { operation: "copy_preferences", source, destination }],
+      [`${resource}/apply`, { token: preferencesPreview.token, confirmed: true, source, destination }],
+    ]);
   });
 });

@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Annotated, Callable, Literal, cast
 from uuid import UUID
 
-from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from harness_asset_manager.api.deps import get_container, store_config_stamp
+from harness_asset_manager.api.deps import StableProjectStore, get_container
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import (
     AffectedTarget,
@@ -41,7 +39,6 @@ from harness_asset_manager.application.projects.transfers import (
     Source,
     UserAsset,
 )
-from harness_asset_manager.atomic_files import file_lock
 from harness_asset_manager.errors import MutationError
 
 
@@ -53,27 +50,7 @@ def optional_project_transfers(request: Request) -> ProjectTransfers | None:
     return get_transfers(get_container(request)) if get_transfers is not None else None
 
 
-async def _transfers(
-    request: Request, container: Annotated[BackendContainer, Depends(get_container)],
-) -> AsyncIterator[ProjectTransfers]:
-    # Match the lock used by both the Settings API and the store CLI. An older
-    # request can reach this point after a relocation has committed its pointer.
-    if container.paths.store_source in ("env", "state_dir"):
-        yield _require_transfers(request, container)
-        return
-    lock = file_lock(container.paths.state_dir / "store-relocate.lock")
-    limiter = cast(CapacityLimiter, request.app.state.project_store_lock_workers)
-    await to_thread.run_sync(lock.__enter__, limiter=limiter)
-    try:
-        stamp, active = request.app.state.container_holder
-        if active is not container or store_config_stamp(container) != stamp:
-            raise MutationError("The User store changed. Review the operation again.", 409, code="stale_preview")
-        yield _require_transfers(request, container)
-    finally:
-        lock.__exit__(None, None, None)
-
-
-def _require_transfers(request: Request, container: BackendContainer) -> ProjectTransfers:
+def _transfers(request: Request, container: StableProjectStore) -> ProjectTransfers:
     get_transfers = cast(Callable[[BackendContainer], ProjectTransfers | None], request.app.state.get_project_transfers)
     transfers = get_transfers(container)
     if transfers is None:

@@ -10,6 +10,7 @@ import { StatusBadge } from "../../components/ui/StatusBadge";
 import { actionFitsInventory, type ProjectActions } from "./actions";
 import { isProjectRemote, PROJECT_REMOTE_MESSAGE, useProjectRegistry } from "./api";
 import { ProjectActionPicker } from "./ProjectActions";
+import { ProjectPreferenceCopies, ProjectUserImport } from "./ProjectEffects";
 import { ProjectInstall, ProjectPinnedTransfers } from "./ProjectTransfers";
 import {
   PROJECT_SETTINGS_PATH, projectFamilies, projectFamilyFromSegment, projectFamilyOrder,
@@ -166,6 +167,9 @@ function Inventory({ locator, target, readInventory, actions, registry }: {
           ))}
         </ul>
       ) : null}
+      {inventory.family === "configs" && registry.preferenceCopyWritesAvailable && !inventory.recoveryRequired ? (
+        <ProjectPreferenceCopies inventory={inventory} target={target} registry={registry} />
+      ) : null}
       {inventory.family === "configs" ? (
         <dl className="project-facts">
           {target.preferenceKeys.map((name) => (
@@ -187,6 +191,10 @@ function Inventory({ locator, target, readInventory, actions, registry }: {
               {transferEnabled && asset.pin ? <ProjectPinnedTransfers
                 key={JSON.stringify([asset.pin, asset.resyncAvailable, asset.localStatus])}
                 asset={asset} inventory={inventory} registry={registry} readInventory={readInventory} /> : null}
+              {registry.userImportWritesAvailable && !inventory.recoveryRequired
+                && (asset.localStatus === "unmanaged" || asset.localStatus === "pinned") ? (
+                <ProjectUserImport asset={asset} inventory={inventory} registry={registry} />
+              ) : null}
             </AssetRow>
           ))}
         </ul>

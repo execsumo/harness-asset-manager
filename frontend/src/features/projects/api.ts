@@ -25,7 +25,7 @@ type Schema = components["schemas"];
 
 export const projectTransferWriter: ProjectWriter = {
   preview(projectId, request, signal) {
-    if (request.operation === "copy_preferences" || request.destination.scope.kind !== "project"
+    if ((request.operation === "copy_preferences" || request.operation === "import_to_user") || request.destination.scope.kind !== "project"
       || request.destination.scope.projectId !== projectId) {
       throw new Error("This transfer requires a destination in the current project.");
     }
@@ -33,6 +33,26 @@ export const projectTransferWriter: ProjectWriter = {
     return postJson<Schema["AssetPreview"]>(`${projectResource(projectId)}/preview`, body, { signal });
   },
   apply: (projectId, request) => postJson<Schema["ApplyResult"]>(`${projectResource(projectId)}/apply`, request),
+};
+
+export const projectEffectWriter: ProjectWriter = {
+  preview(projectId, request, signal) {
+    const resource = projectResource(projectId);
+    if (request.operation === "copy_preferences") {
+      return postJson<Schema["PreferencePreview"]>(`${resource}/copy-preferences/preview`, request, { signal });
+    }
+    if (request.operation === "import_to_user") {
+      return postJson<Schema["AssetPreview"]>(`${resource}/import-to-user/preview`, request, { signal });
+    }
+    throw new Error("Select a project import or preference copy.");
+  },
+  apply(projectId, request, effect) {
+    if (!effect) throw new Error("Preview the project change before applying it.");
+    const resource = effect.operation === "copy_preferences" ? "copy-preferences" : "import-to-user";
+    return postJson<Schema["ApplyResult"]>(`${projectResource(projectId)}/${resource}/apply`, {
+      token: request.token, confirmed: true, source: effect.source, destination: effect.destination,
+    });
+  },
 };
 
 export function captureProjectRevision(projectId: string, request: Schema["CaptureRevisionRequest"], signal: AbortSignal) {

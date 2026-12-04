@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Annotated, cast
 
-from fastapi import FastAPI, Request
+from anyio import CapacityLimiter, to_thread
+from fastapi import Depends, FastAPI, Request
 
 from harness_asset_manager.application import BackendContainer
+from harness_asset_manager.atomic_files import file_lock
+from harness_asset_manager.errors import MutationError
 
 
 def store_config_stamp(container: BackendContainer) -> tuple[bool, int, int]:
@@ -58,3 +63,25 @@ def get_container(request: Request) -> BackendContainer:
 
 def get_frontend_dist(request: Request) -> Path | None:
     return request.app.state.frontend_dist  # type: ignore[no-any-return]
+
+
+async def _stable_project_store(
+    request: Request, container: Annotated[BackendContainer, Depends(get_container)],
+) -> AsyncIterator[BackendContainer]:
+    if container.paths.store_source in ("env", "state_dir"):
+        yield container
+        return
+    # Store relocation uses this lock in both the Settings API and the CLI.
+    lock = file_lock(container.paths.state_dir / "store-relocate.lock")
+    limiter = cast(CapacityLimiter, request.app.state.project_store_lock_workers)
+    await to_thread.run_sync(lock.__enter__, limiter=limiter)
+    try:
+        stamp, active = request.app.state.container_holder
+        if active is not container or store_config_stamp(container) != stamp:
+            raise MutationError("The User store changed. Review the operation again.", 409, code="stale_preview")
+        yield container
+    finally:
+        lock.__exit__(None, None, None)
+
+
+StableProjectStore = Annotated[BackendContainer, Depends(_stable_project_store)]
