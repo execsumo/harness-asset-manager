@@ -173,10 +173,12 @@ class ProjectEffectRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error["code"], "request_too_large")
 
         with patch("harness_asset_manager.api.app.native_publication_available", return_value=False):
-            unsupported = self.make_app()
+            unsupported = self.make_app(transfers=True)
         listing = await self.request("", app=unsupported, method="GET", project="")
+        self.assertFalse(listing["transferWritesAvailable"])
         self.assertFalse(listing["userImportWritesAvailable"])
         self.assertFalse(listing["preferenceCopyWritesAvailable"])
+        await self.request("inventory/claude/agents", app=unsupported, method="GET")
         error = await self.request("import-to-user/preview", self.import_body(), app=unsupported, status=503)
         self.assertEqual(error["code"], "capability_unavailable")
 
