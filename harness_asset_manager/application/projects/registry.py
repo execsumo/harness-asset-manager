@@ -4,7 +4,7 @@ import json
 import os
 import stat
 import subprocess
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Iterator, Literal
@@ -19,6 +19,7 @@ from harness_asset_manager.harness.catalog import (
 )
 
 RootStatus = Literal["available", "missing", "replaced", "unavailable"]
+_LOCK_TIMEOUT = 5.0
 
 
 @dataclass(frozen=True)
@@ -212,10 +213,26 @@ class ProjectRegistry:
         atomic_write_text(self._path, json.dumps({"version": 1, "projects": rows}, indent=2) + "\n")
 
     @contextmanager
+    def _locked(self, *, shared: bool) -> Iterator[None]:
+        with ExitStack() as stack:
+            try:
+                self._check_storage()
+                stack.enter_context(file_lock(self._lock, shared=shared, timeout=_LOCK_TIMEOUT))
+                self._check_storage()
+            except TimeoutError:
+                raise MutationError("The machine-local project registry is busy. Try again.", 503) from None
+            except (OSError, RuntimeError, ValueError):
+                raise MutationError("Could not lock the machine-local project registry.", 503) from None
+            yield
+
+    def publication_lock(self) -> AbstractContextManager[None]:
+        """Keep registry mutations outside the publication and journal locks."""
+        return self._locked(shared=True)
+
+    @contextmanager
     def _edit(self) -> Iterator[dict[UUID, Project]]:
         try:
-            self._check_storage()
-            with file_lock(self._lock):
+            with self._locked(shared=False):
                 yield self._load()
         except (OSError, RuntimeError, ValueError):
             raise MutationError("Could not update the machine-local project registry.", 503) from None

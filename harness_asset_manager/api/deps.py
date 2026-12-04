@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Annotated, cast
+from threading import Lock
+from typing import Annotated, Callable, TypeVar, cast
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import Depends, FastAPI, Request
@@ -10,6 +12,9 @@ from fastapi import Depends, FastAPI, Request
 from harness_asset_manager.application import BackendContainer
 from harness_asset_manager.atomic_files import file_lock
 from harness_asset_manager.errors import MutationError
+
+_T = TypeVar("_T")
+_STORE_LOCK_TIMEOUT = 5.0
 
 
 def store_config_stamp(container: BackendContainer) -> tuple[bool, int, int]:
@@ -82,20 +87,47 @@ def get_frontend_dist(request: Request) -> Path | None:
 async def _stable_project_store(
     request: Request, container: Annotated[BackendContainer, Depends(get_container)],
 ) -> AsyncIterator[BackendContainer]:
-    if container.paths.store_source in ("env", "state_dir"):
-        yield container
-        return
-    # Store relocation uses this lock in both the Settings API and the CLI.
-    lock = file_lock(container.paths.state_dir / "store-relocate.lock")
-    limiter = cast(CapacityLimiter, request.app.state.project_store_lock_workers)
-    await to_thread.run_sync(lock.__enter__, limiter=limiter)
+    handoff = Lock()
+    cancelled = False
+    locks = ExitStack()
+
+    def acquire() -> None:
+        # A single worker acquires both locks in order and owns them until
+        # handoff. If the request is cancelled first, the worker releases them.
+        with ExitStack() as acquired:
+            _lock_project_store(request, container, acquired)
+            with handoff:
+                if not cancelled:
+                    locks.enter_context(acquired.pop_all())
+
     try:
+        await run_project_registry_mutation(request, acquire)
+        yield container
+    finally:
+        with handoff:
+            cancelled = True
+        locks.close()
+
+
+def _lock_project_store(request: Request, container: BackendContainer, locks: ExitStack) -> None:
+    if container.paths.store_source not in ("env", "state_dir"):
+        # Settings and the CLI use the same backing lock for store relocation.
+        try:
+            locks.enter_context(file_lock(
+                container.paths.state_dir / "store-relocate.lock", timeout=_STORE_LOCK_TIMEOUT,
+            ))
+        except TimeoutError:
+            raise MutationError("The User store is busy. Review the operation again.", 503) from None
         stamp, active = request.app.state.container_holder
         if active is not container or store_config_stamp(container) != stamp:
             raise MutationError("The User store changed. Review the operation again.", 409, code="stale_preview")
-        yield container
-    finally:
-        lock.__exit__(None, None, None)
+    locks.enter_context(container.projects.publication_lock())
+
+
+async def run_project_registry_mutation(request: Request, operation: Callable[[], _T]) -> _T:
+    """Keep registry lock waits out of the general ASGI worker pool."""
+    limiter = cast(CapacityLimiter, request.app.state.project_store_lock_workers)
+    return await to_thread.run_sync(operation, limiter=limiter)
 
 
 StableProjectStore = Annotated[BackendContainer, Depends(_stable_project_store)]
