@@ -23,6 +23,7 @@ dependencies = [
   "tomlkit>=0.13,<1",
   "ruamel.yaml>=0.18,<0.20",
   "uvicorn>=0.44,<0.54",
+  "typing-extensions>=4.12,<5",
   "certifi>=2024.8.30,<2027",
 ]
 

@@ -6,7 +6,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from harness_asset_manager.api.guards import is_loopback_client, is_loopback_host
+from harness_asset_manager.api.guards import (
+    is_loopback_client,
+    is_loopback_host,
+    is_project_api_path,
+)
 from harness_asset_manager.application.agents.model import AgentParseError
 from harness_asset_manager.errors import MarketplaceUpstreamError, MutationError
 
@@ -82,6 +86,11 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        if is_project_api_path(_request.url.path):
+            return JSONResponse(
+                status_code=422,
+                content=_error_payload(message="Invalid project request fields.", status=422),
+            )
         errors = exc.errors()
         if not errors:
             return JSONResponse(
@@ -117,7 +126,7 @@ def install_error_handlers(app: FastAPI) -> None:
             content=_error_payload(
                 message=(
                     f"{type(exc).__name__}: {exc}"
-                    if _is_local_client(request)
+                    if _is_local_client(request) and not is_project_api_path(request.url.path)
                     else "Internal server error. The details are in the "
                     "harness-asset-manager server log on the host."
                 ),

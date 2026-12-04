@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+    field_validator,
+    with_config,
+)
+from typing_extensions import TypedDict
+
+from harness_asset_manager.application.projects.registry import RootStatus
+from harness_asset_manager.harness.catalog import (
+    PreferenceKey,
+    ProjectFamily,
+    ProjectHarness,
+)
+
+ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+Slug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9](?:[a-z0-9_-]{0,126}[a-z0-9])?$")]
+Digest = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
+
+
+class ProjectModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ProjectCreate(ProjectModel):
+    root: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
+    name: ProjectName
+    enabledHarnesses: tuple[ProjectHarness, ...] = ()
+
+
+class ProjectUpdate(ProjectModel):
+    name: ProjectName | None = None
+    enabledHarnesses: tuple[ProjectHarness, ...] | None = None
+
+
+class ProjectRecord(ProjectModel):
+    id: UUID
+    root: str
+    name: str
+    enabledHarnesses: tuple[ProjectHarness, ...]
+    rootStatus: RootStatus
+
+
+class ProjectTarget(ProjectModel):
+    harness: ProjectHarness
+    family: ProjectFamily
+    pathTemplate: str
+    preferenceKeys: tuple[PreferenceKey, ...]
+    verification: Literal["pending"] = "pending"
+
+
+class ProjectRegistryResponse(ProjectModel):
+    projects: list[ProjectRecord]
+    targets: list[ProjectTarget]
+
+
+class UserScope(ProjectModel):
+    kind: Literal["user"]
+
+
+class ProjectScope(ProjectModel):
+    kind: Literal["project"]
+    projectId: UUID
+
+
+Scope = Annotated[UserScope | ProjectScope, Field(discriminator="kind")]
+
+
+class AssetLocator(ProjectModel):
+    scope: Scope
+    harness: ProjectHarness
+    family: Literal["skills", "agents", "slash_commands"]
+    slug: Slug
+
+
+class PreferenceLocator(ProjectModel):
+    scope: Scope
+    harness: Literal["claude"]
+    family: Literal["configs"]
+    keys: Annotated[
+        tuple[PreferenceKey, ...], Field(min_length=1, max_length=2, json_schema_extra={"uniqueItems": True}),
+    ]
+
+    @field_validator("keys")
+    @classmethod
+    def distinct_keys(cls, keys: tuple[PreferenceKey, ...]) -> tuple[PreferenceKey, ...]:
+        if len(set(keys)) != len(keys):
+            raise ValueError("Preference keys must be distinct.")
+        return keys
+
+
+@with_config(ConfigDict(extra="forbid"))
+class PreferenceValues(TypedDict, total=False):
+    showTurnDuration: StrictBool
+    spinnerTipsEnabled: StrictBool
+
+
+class PreferenceChange(ProjectModel):
+    key: PreferenceKey
+    before: StrictBool | None
+    after: StrictBool
+
+
+class RevisionPin(ProjectModel):
+    sourceId: UUID
+    revision: Digest
+    installedDigest: Digest
+
+
+class ProjectAsset(ProjectModel):
+    locator: AssetLocator
+    relativePath: str
+    pin: RevisionPin | None
+    localStatus: Literal["unmanaged", "pinned", "modified", "missing", "invalid", "collision"]
+    sourceStatus: Literal["unmapped", "unavailable", "current", "update_available"]
+    availableRevision: Digest | None = None
+    reason: str | None = None
+
+
+class ProjectAssetsInventory(ProjectModel):
+    scope: ProjectScope
+    harness: ProjectHarness
+    family: Literal["skills", "agents", "slash_commands"]
+    items: list[ProjectAsset]
+    recoveryRequired: bool
+
+
+class ProjectPreferencesInventory(ProjectModel):
+    scope: ProjectScope
+    harness: Literal["claude"]
+    family: Literal["configs"]
+    values: PreferenceValues
+    recoveryRequired: bool
+
+
+class AssetPreviewRequest(ProjectModel):
+    operation: Literal["install", "update", "resync", "import_to_user"]
+    source: AssetLocator | None = None
+    destination: AssetLocator
+    revision: Digest | None = None
+    linkExisting: StrictBool = False
+
+
+class PreferencePreviewRequest(ProjectModel):
+    operation: Literal["copy_preferences"]
+    source: PreferenceLocator
+    destination: PreferenceLocator
+
+
+class PreviewMetadata(ProjectModel):
+    token: str
+    expiresAt: str
+    destinationPath: str
+
+
+class AssetPreview(PreviewMetadata):
+    operation: Literal["install", "update", "resync", "import_to_user"]
+    destination: AssetLocator
+    effect: Literal["create", "replace", "link", "no_change"]
+    diff: str
+    pin: RevisionPin
+    rendererVersion: str
+
+
+class PreferencePreview(PreviewMetadata):
+    operation: Literal["copy_preferences"]
+    destination: PreferenceLocator
+    effect: Literal["create", "patch", "no_change"]
+    changes: list[PreferenceChange]
+
+
+class ApplyRequest(ProjectModel):
+    token: str
+
+
+class AffectedTarget(ProjectModel):
+    locator: AssetLocator | PreferenceLocator
+    resultingDigest: Digest | None
+
+
+class ApplyResult(ProjectModel):
+    affected: list[AffectedTarget]
+
+
+class CheckUpdatesRequest(ProjectModel):
+    target: AssetLocator
+
+
+class CheckUpdatesResult(ProjectModel):
+    target: AssetLocator
+    sourceStatus: Literal["unmapped", "unavailable", "current", "update_available"]
+    availableRevision: Digest | None
+
+
+class ReconnectSourceRequest(ProjectModel):
+    target: AssetLocator
+    source: AssetLocator
+    verifiedRevision: Digest
+    confirmed: Literal[True]
+
+    @field_validator("confirmed", mode="before")
+    @classmethod
+    def explicit_confirmation(cls, value: object) -> object:
+        if value is not True:
+            raise ValueError("Explicit confirmation is required.")
+        return value
+
+
+class ReconnectSourceResult(ProjectModel):
+    target: AssetLocator
+    pin: RevisionPin
+
+
+# Published as components for typed mocks and downstream development.
+# Runtime route registration is separate.
+FUTURE_PROJECT_MODELS = (
+    ProjectAssetsInventory, ProjectPreferencesInventory,
+    AssetPreviewRequest, PreferencePreviewRequest, AssetPreview, PreferencePreview,
+    ApplyRequest, ApplyResult, CheckUpdatesRequest, CheckUpdatesResult,
+    ReconnectSourceRequest, ReconnectSourceResult,
+)

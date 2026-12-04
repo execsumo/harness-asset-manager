@@ -1,0 +1,237 @@
+{
+  "registry": {
+    "projects": [
+      {
+        "id": "00000000-0000-4000-8000-00000000000a",
+        "root": "/example/project-a",
+        "name": "Project A",
+        "enabledHarnesses": [
+          "claude",
+          "codex"
+        ],
+        "rootStatus": "available"
+      },
+      {
+        "id": "00000000-0000-4000-8000-00000000000b",
+        "root": "/example/project-b",
+        "name": "Project B",
+        "enabledHarnesses": [
+          "claude",
+          "codex"
+        ],
+        "rootStatus": "available"
+      }
+    ],
+    "targets": [
+      {
+        "harness": "claude",
+        "family": "skills",
+        "pathTemplate": ".claude/skills/{slug}",
+        "preferenceKeys": [],
+        "verification": "pending"
+      },
+      {
+        "harness": "claude",
+        "family": "agents",
+        "pathTemplate": ".claude/agents/{slug}.md",
+        "preferenceKeys": [],
+        "verification": "pending"
+      },
+      {
+        "harness": "claude",
+        "family": "slash_commands",
+        "pathTemplate": ".claude/commands/{slug}.md",
+        "preferenceKeys": [],
+        "verification": "pending"
+      },
+      {
+        "harness": "claude",
+        "family": "configs",
+        "pathTemplate": ".claude/settings.json",
+        "preferenceKeys": [
+          "showTurnDuration",
+          "spinnerTipsEnabled"
+        ],
+        "verification": "pending"
+      },
+      {
+        "harness": "codex",
+        "family": "skills",
+        "pathTemplate": ".agents/skills/{slug}",
+        "preferenceKeys": [],
+        "verification": "pending"
+      }
+    ]
+  },
+  "pinnedInventory": {
+    "scope": {
+      "kind": "project",
+      "projectId": "00000000-0000-4000-8000-00000000000a"
+    },
+    "harness": "claude",
+    "family": "skills",
+    "items": [
+      {
+        "locator": {
+          "scope": {
+            "kind": "project",
+            "projectId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "harness": "claude",
+          "family": "skills",
+          "slug": "demo"
+        },
+        "relativePath": ".claude/skills/demo",
+        "pin": {
+          "sourceId": "00000000-0000-4000-8000-00000000000c",
+          "revision": "sha256:23b6a824ccef57aaf21f93fc8b8f176f96a23f2293a2d58764e5b8c1a2d6994f",
+          "installedDigest": "sha256:23b6a824ccef57aaf21f93fc8b8f176f96a23f2293a2d58764e5b8c1a2d6994f"
+        },
+        "localStatus": "pinned",
+        "sourceStatus": "current",
+        "availableRevision": null
+      }
+    ],
+    "recoveryRequired": false
+  },
+  "changedInventory": {
+    "scope": {
+      "kind": "project",
+      "projectId": "00000000-0000-4000-8000-00000000000b"
+    },
+    "harness": "claude",
+    "family": "skills",
+    "items": [
+      {
+        "locator": {
+          "scope": {
+            "kind": "project",
+            "projectId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "harness": "claude",
+          "family": "skills",
+          "slug": "demo"
+        },
+        "relativePath": ".claude/skills/demo",
+        "pin": {
+          "sourceId": "00000000-0000-4000-8000-00000000000c",
+          "revision": "sha256:23b6a824ccef57aaf21f93fc8b8f176f96a23f2293a2d58764e5b8c1a2d6994f",
+          "installedDigest": "sha256:23b6a824ccef57aaf21f93fc8b8f176f96a23f2293a2d58764e5b8c1a2d6994f"
+        },
+        "localStatus": "modified",
+        "sourceStatus": "update_available",
+        "availableRevision": "sha256:9d1f284bda5d62daf25d0744f84b940c5ca74bb021c7cada84c53edc417a25bb"
+      }
+    ],
+    "recoveryRequired": false
+  },
+  "installPreviewRequest": {
+    "operation": "install",
+    "source": {
+      "scope": {
+        "kind": "project",
+        "projectId": "00000000-0000-4000-8000-00000000000a"
+      },
+      "harness": "claude",
+      "family": "skills",
+      "slug": "demo"
+    },
+    "destination": {
+      "scope": {
+        "kind": "project",
+        "projectId": "00000000-0000-4000-8000-00000000000b"
+      },
+      "harness": "claude",
+      "family": "skills",
+      "slug": "demo-copy"
+    },
+    "revision": "sha256:23b6a824ccef57aaf21f93fc8b8f176f96a23f2293a2d58764e5b8c1a2d6994f"
+  },
+  "installPreview": {
+    "token": "fixture-install-token",
+    "expiresAt": "2099-01-01T00:00:00Z",
+    "destinationPath": "/example/project-b/.claude/skills/demo-copy",
+    "operation": "install",
+    "destination": {
+      "scope": {
+        "kind": "project",
+        "projectId": "00000000-0000-4000-8000-00000000000b"
+      },
+      "harness": "claude",
+      "family": "skills",
+      "slug": "demo-copy"
+    },
+    "effect": "create",
+    "diff": "+ SKILL.md\n+ assets/bytes.bin\n",
+    "pin": {
+      "sourceId": "00000000-0000-4000-8000-00000000000c",
+      "revision": "sha256:23b6a824ccef57aaf21f93fc8b8f176f96a23f2293a2d58764e5b8c1a2d6994f",
+      "installedDigest": "sha256:23b6a824ccef57aaf21f93fc8b8f176f96a23f2293a2d58764e5b8c1a2d6994f"
+    },
+    "rendererVersion": "exact-v1"
+  },
+  "staleApply": {
+    "status": 409,
+    "body": {
+      "code": "stale_preview",
+      "error": "Destination changed since preview."
+    }
+  },
+  "preferencePreviewRequest": {
+    "operation": "copy_preferences",
+    "source": {
+      "scope": {
+        "kind": "user"
+      },
+      "harness": "claude",
+      "family": "configs",
+      "keys": [
+        "showTurnDuration",
+        "spinnerTipsEnabled"
+      ]
+    },
+    "destination": {
+      "scope": {
+        "kind": "project",
+        "projectId": "00000000-0000-4000-8000-00000000000b"
+      },
+      "harness": "claude",
+      "family": "configs",
+      "keys": [
+        "showTurnDuration",
+        "spinnerTipsEnabled"
+      ]
+    }
+  },
+  "preferencePreview": {
+    "token": "fixture-settings-token",
+    "expiresAt": "2099-01-01T00:00:00Z",
+    "destinationPath": "/example/project-b/.claude/settings.json",
+    "operation": "copy_preferences",
+    "destination": {
+      "scope": {
+        "kind": "project",
+        "projectId": "00000000-0000-4000-8000-00000000000b"
+      },
+      "harness": "claude",
+      "family": "configs",
+      "keys": [
+        "showTurnDuration",
+        "spinnerTipsEnabled"
+      ]
+    },
+    "effect": "patch",
+    "changes": [
+      {
+        "key": "showTurnDuration",
+        "before": false,
+        "after": true
+      },
+      {
+        "key": "spinnerTipsEnabled",
+        "before": null,
+        "after": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,313 @@
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+from contextlib import ExitStack, contextmanager
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+from typing import Iterator, Literal
+from uuid import UUID, uuid4
+
+from harness_asset_manager.atomic_files import atomic_write_text, file_lock
+from harness_asset_manager.errors import MutationError
+from harness_asset_manager.harness.catalog import (
+    PROJECT_CAPABILITIES,
+    ProjectFamily,
+    ProjectHarness,
+)
+
+RootStatus = Literal["available", "missing", "replaced", "unavailable"]
+
+
+@dataclass(frozen=True)
+class FileIdentity:
+    device: int
+    inode: int
+    birth_ns: int | None
+
+    @classmethod
+    def from_stat(cls, info: os.stat_result) -> FileIdentity:
+        birth = getattr(info, "st_birthtime", None)
+        birth_ns = getattr(info, "st_birthtime_ns", None)
+        if birth_ns is None and birth is not None:
+            birth_ns = round(birth * 1_000_000_000)
+        return cls(info.st_dev, info.st_ino, birth_ns)
+
+
+@dataclass(frozen=True)
+class CheckoutIdentity:
+    root: FileIdentity
+    marker: FileIdentity
+    git_dir: FileIdentity
+
+
+@dataclass(frozen=True)
+class Project:
+    id: UUID
+    root: Path
+    identity: CheckoutIdentity
+    name: str
+    enabled_harnesses: tuple[ProjectHarness, ...]
+
+
+@contextmanager
+def open_directory(path: Path) -> Iterator[int]:
+    """Open a canonical absolute path without following any component's symlink."""
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("Expected a canonical absolute directory.")
+    if os.open not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
+        raise OSError("Descriptor-relative directory walks are unavailable.")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        fd = os.open(path.anchor, flags)
+        stack.callback(os.close, fd)
+        for part in path.parts[1:]:
+            fd = os.open(part, flags, dir_fd=fd)
+            stack.callback(os.close, fd)
+        yield fd
+
+
+def _checkout_identity(root: Path, root_fd: int) -> CheckoutIdentity:
+    marker = os.stat(".git", dir_fd=root_fd, follow_symlinks=False)
+    if not (stat.S_ISDIR(marker.st_mode) or (stat.S_ISREG(marker.st_mode) and marker.st_nlink == 1)):
+        raise ValueError("Unsupported checkout marker.")
+
+    # rev-parse does not run hooks, filters, helpers, or network operations.
+    # Ignore inherited Git routing/config overrides and user/global config.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    result = subprocess.run(
+        ["git", "-C", str(root), "-c", "core.fsmonitor=false", "rev-parse",
+         "--show-toplevel", "--absolute-git-dir"],
+        env=env, capture_output=True, check=True, timeout=5,
+    )
+    worktree, git_dir = (Path(os.fsdecode(path)) for path in result.stdout.splitlines())
+    root_identity = FileIdentity.from_stat(os.fstat(root_fd))
+    if not worktree.is_absolute():
+        raise ValueError("Git did not report a checkout root.")
+    with open_directory(worktree.resolve(strict=True)) as git_root_fd:
+        if FileIdentity.from_stat(os.fstat(git_root_fd)) != root_identity:
+            raise ValueError("Path is not the root of this Git checkout.")
+    with open_directory(git_dir) as git_fd:
+        git_identity = FileIdentity.from_stat(os.fstat(git_fd))
+    marker_identity = FileIdentity.from_stat(marker)
+    with open_directory(root) as current_root:
+        if (
+            FileIdentity.from_stat(os.fstat(current_root)) != root_identity
+            or FileIdentity.from_stat(os.stat(".git", dir_fd=current_root, follow_symlinks=False)) != marker_identity
+        ):
+            raise ValueError("Checkout changed during validation.")
+    return CheckoutIdentity(root_identity, marker_identity, git_identity)
+
+
+def _enabled_harnesses(harnesses: tuple[str, ...]) -> tuple[ProjectHarness, ...]:
+    allowed: set[ProjectHarness] = {capability.harness for capability in PROJECT_CAPABILITIES}
+    if any(harness not in allowed for harness in harnesses) or len(set(harnesses)) != len(harnesses):
+        raise MutationError("Expected distinct harnesses with declared project targets.", 422)
+    selected: list[ProjectHarness] = [harness for harness in allowed if harness in harnesses]
+    selected.sort()
+    return tuple(selected)
+
+
+def _ancestor_identities(directory: Path) -> Iterator[FileIdentity]:
+    for ancestor in (directory, *directory.parents):
+        try:
+            yield FileIdentity.from_stat(ancestor.stat())
+        except FileNotFoundError:
+            continue
+
+
+def registry_path(state_dir: Path, data_dir: Path) -> Path | None:
+    # Default installations and --state-dir can co-locate state and portable data.
+    # Physical ancestor checks also handle case aliases on case-insensitive mounts.
+    try:
+        state = state_dir.resolve()
+        data = data_dir.resolve()
+        co_located = state.is_relative_to(data)
+        if not co_located and data.exists():
+            co_located = FileIdentity.from_stat(data.stat()) in _ancestor_identities(state)
+        local_dir = data.with_name(data.name + "-local") if co_located else state
+    except (OSError, RuntimeError, ValueError):
+        # Project registry path failures must not stop existing User APIs at boot.
+        return None
+    return local_dir / "project-registry.json"
+
+
+class ProjectRegistry:
+    def __init__(self, path: Path | None) -> None:
+        self._storage = path
+
+    @property
+    def _path(self) -> Path:
+        if self._storage is None:
+            raise MutationError("Machine-local project registry storage is unavailable.", 503)
+        return self._storage
+
+    @property
+    def _lock(self) -> Path:
+        return self._path.with_suffix(".lock")
+
+    def _check_storage(self) -> None:
+        if self._path.parent.resolve() != self._path.parent:
+            raise MutationError("Project registry storage must use a direct local path.", 503)
+        for path in (self._path, self._lock):
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise MutationError("Project registry storage requires regular single-link files.", 503)
+
+    def _load(self) -> dict[UUID, Project]:
+        try:
+            self._check_storage()
+            text = self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        except (OSError, RuntimeError, UnicodeError):
+            raise MutationError("Project registry is unreadable.", 503) from None
+        try:
+            payload = json.loads(text)
+            if type(payload["version"]) is not int or payload["version"] != 1:
+                raise ValueError
+            records: dict[UUID, Project] = {}
+            for row in payload["projects"]:
+                project_id = UUID(row["id"])
+                root = Path(row["root"])
+                name = row["name"]
+                harnesses = row["enabled_harnesses"]
+                if (
+                    not root.is_absolute() or ".." in root.parts or project_id in records
+                    or not isinstance(name, str) or not isinstance(harnesses, list)
+                    or not all(isinstance(harness, str) for harness in harnesses)
+                ):
+                    raise ValueError
+                records[project_id] = Project(
+                    project_id, root, CheckoutIdentity(
+                        root=FileIdentity(**row["identity"]["root"]),
+                        marker=FileIdentity(**row["identity"]["marker"]),
+                        git_dir=FileIdentity(**row["identity"]["git_dir"]),
+                    ), name, _enabled_harnesses(tuple(harnesses)),
+                )
+            return records
+        except (AttributeError, KeyError, MutationError, TypeError, ValueError):
+            raise MutationError("Project registry has an invalid or unsupported format.", 503) from None
+
+    def _save(self, projects: dict[UUID, Project]) -> None:
+        rows = [
+            {**asdict(project), "id": str(project.id), "root": str(project.root)}
+            for project in projects.values()
+        ]
+        atomic_write_text(self._path, json.dumps({"version": 1, "projects": rows}, indent=2) + "\n")
+
+    @contextmanager
+    def _edit(self) -> Iterator[dict[UUID, Project]]:
+        try:
+            self._check_storage()
+            with file_lock(self._lock):
+                yield self._load()
+        except (OSError, RuntimeError, ValueError):
+            raise MutationError("Could not update the machine-local project registry.", 503) from None
+
+    def list(self) -> list[Project]:
+        return list(self._load().values())
+
+    @staticmethod
+    def _require(projects: dict[UUID, Project], project_id: UUID) -> Project:
+        project = projects.get(project_id)
+        if project is None:
+            raise MutationError("Project is not registered.", 404)
+        return project
+
+    def get(self, project_id: UUID) -> Project:
+        return self._require(self._load(), project_id)
+
+    def register(self, path: str, name: str, enabled_harnesses: tuple[str, ...]) -> tuple[Project, bool]:
+        harnesses = _enabled_harnesses(enabled_harnesses)
+        try:
+            candidate = Path(path)
+            if not candidate.is_absolute():
+                raise ValueError
+            root = candidate.resolve(strict=True)
+            with open_directory(root) as fd:
+                identity = _checkout_identity(root, fd)
+            if any(
+                ancestor in {identity.root, identity.git_dir}
+                for ancestor in _ancestor_identities(self._path.parent)
+            ):
+                raise MutationError("A project cannot contain the machine-local registry.", 422)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            raise MutationError("Expected an accessible, verified Git checkout root.", 422) from None
+        with self._edit() as projects:
+            for project in projects.values():
+                if project.identity == identity:
+                    if self.status(project) != "available":
+                        raise MutationError("Checkout has moved. Unregister it before registering again.", 409)
+                    return project, False
+                if project.root == root:
+                    raise MutationError("Checkout identity changed. Unregister it before registering again.", 409)
+            project = Project(uuid4(), root, identity, name, harnesses)
+            projects[project.id] = project
+            self._save(projects)
+            return project, True
+
+    def update(self, project_id: UUID, name: str | None, enabled_harnesses: tuple[str, ...] | None) -> Project:
+        harnesses = _enabled_harnesses(enabled_harnesses) if enabled_harnesses is not None else None
+        # Avoid creating the local registry directory for an unknown project.
+        self.get(project_id)
+        with self._edit() as projects:
+            project = self._require(projects, project_id)
+            updated = replace(
+                project, name=project.name if name is None else name,
+                enabled_harnesses=project.enabled_harnesses if harnesses is None else harnesses,
+            )
+            if updated != project:
+                projects[project_id] = updated
+                self._save(projects)
+            return updated
+
+    def unregister(self, project_id: UUID) -> None:
+        self.get(project_id)
+        with self._edit() as projects:
+            self._require(projects, project_id)
+            del projects[project_id]
+            self._save(projects)
+
+    def status(self, project: Project) -> RootStatus:
+        try:
+            with open_directory(project.root) as fd:
+                if FileIdentity.from_stat(os.fstat(fd)) != project.identity.root:
+                    return "replaced"
+                try:
+                    marker = os.stat(".git", dir_fd=fd, follow_symlinks=False)
+                    if FileIdentity.from_stat(marker) != project.identity.marker:
+                        return "replaced"
+                    return "available" if _checkout_identity(project.root, fd) == project.identity else "replaced"
+                except FileNotFoundError:
+                    return "replaced"
+        except FileNotFoundError:
+            return "missing"
+        except NotADirectoryError:
+            return "replaced"
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            return "unavailable"
+
+    @contextmanager
+    def open_checkout(self, project_id: UUID, harness: ProjectHarness, family: ProjectFamily) -> Iterator[int]:
+        """Revalidate the registered identity and lend B a verified checkout root fd."""
+        project = self.get(project_id)
+        if not any(entry.harness == harness and entry.family == family for entry in PROJECT_CAPABILITIES):
+            raise MutationError("That harness and family have no project target.", 422)
+        if harness not in project.enabled_harnesses:
+            raise MutationError("That harness is disabled for this project.", 422)
+        with ExitStack() as stack:
+            try:
+                fd = stack.enter_context(open_directory(project.root))
+                identity = _checkout_identity(project.root, fd)
+                if identity != project.identity:
+                    raise ValueError
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                raise MutationError("The registered checkout is missing, replaced, or unavailable.", 409) from None
+            yield fd

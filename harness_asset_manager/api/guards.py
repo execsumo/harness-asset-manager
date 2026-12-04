@@ -33,6 +33,7 @@ import json
 import secrets
 from urllib.parse import urlsplit
 
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 _MUTATION_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -191,3 +192,48 @@ async def _reject_unauthorized(send: Send, message: str) -> None:
         }
     )
     await send({"type": "http.response.body", "body": body})
+
+
+def is_project_api_path(path: str) -> bool:
+    return path == "/api/projects" or path.startswith("/api/projects/")
+
+
+class ProjectLocalOnlyMiddleware:
+    """Apply the local boundary to the whole project namespace, even with remote auth."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not is_project_api_path(scope.get("path", "")):
+            await self.app(scope, receive, send)
+            return
+
+        hosts: list[str] = []
+        origins: list[str] = []
+        proxied = False
+        for key, value in scope.get("headers", ()):
+            if key == b"host":
+                hosts.append(value.decode("latin-1"))
+            elif key == b"origin":
+                origins.append(value.decode("latin-1"))
+            elif key in {b"tailscale-user-login", b"forwarded", b"x-forwarded-host", b"x-forwarded-for"}:
+                proxied = True
+        local_origin = not origins
+        if len(origins) == 1:
+            try:
+                origin = urlsplit(origins[0])
+                local_origin = origin.scheme in {"http", "https"} and is_loopback_host(origin.hostname or "")
+            except ValueError:
+                pass
+        if (
+            proxied or not is_loopback_client(scope.get("client"))
+            or len(hosts) != 1 or not is_loopback_host(hosts[0]) or not local_origin
+        ):
+            response = JSONResponse(
+                {"code": "forbidden", "error": "Project access requires a local request."},
+                status_code=403,
+            )
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
