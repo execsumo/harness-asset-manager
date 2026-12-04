@@ -18,6 +18,7 @@ from harness_asset_manager.harness import (
     ConfigSubtreeBindingProfile,
     HarnessKernelService,
 )
+from harness_asset_manager.portable_paths import to_portable_path
 
 from .extraction import extract_preferences
 from .model import ConfigRecord
@@ -64,9 +65,14 @@ class ConfigsService:
         )
         return extract_preferences(doc, family_owned_keys, home_dir)
 
+    def _portable_home(self) -> Path | None:
+        home = getattr(getattr(self.kernel, "context", None), "home", None)
+        return home if isinstance(home, Path) else None
+
     def capture(self, explicit: bool = False) -> None:
         """Capture local preferences to the manifest."""
         manifest = self.store.load()
+        portable_home = self._portable_home()
         for binding in self.kernel.bindings_for_family("configs"):
             harness = binding.definition.harness
             record = manifest.configs.get(harness)
@@ -82,7 +88,7 @@ class ConfigsService:
                 continue
 
             new_record = ConfigRecord(
-                sourceFile=str(config_path),
+                sourceFile=to_portable_path(config_path, home=portable_home),
                 preferences=local_prefs,
                 capturedAt=datetime.now(timezone.utc).isoformat(),
                 revision=local_hash,
@@ -110,7 +116,7 @@ class ConfigsService:
         local_prefs = self._extract_local(harness)
         local_hash = self._hash_prefs(local_prefs)
         new_record = ConfigRecord(
-            sourceFile=str(config_path),
+            sourceFile=to_portable_path(config_path, home=self._portable_home()),
             preferences=local_prefs,
             capturedAt=datetime.now(timezone.utc).isoformat(),
             revision=local_hash,
@@ -192,7 +198,7 @@ class ConfigsService:
                     "hasRecord": True,
                     "keyCount": key_count,
                     "driftState": drift_state,
-                    "sourceFile": record.sourceFile,
+                    "sourceFile": str(config_path),
                     "capturedAt": record.capturedAt,
                     "preferences": record.preferences,
                     "tags": self.asset_tag_service.get_tags("configs", harness)

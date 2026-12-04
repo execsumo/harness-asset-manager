@@ -33,6 +33,8 @@ build = [
 ]
 
 [project.scripts]
+ham = "harness_asset_manager.cli:main"
+harnessam = "harness_asset_manager.cli:main"
 harness-asset-manager = "harness_asset_manager.cli:main"
 
 [project.urls]

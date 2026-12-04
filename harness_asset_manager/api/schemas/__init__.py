@@ -118,6 +118,9 @@ from .permissions import (
     SetPermissionTagsRequest,
 )
 from .settings import (
+    FailedSymlinkDto,
+    RelocateStoreRequest,
+    RelocateStoreResponse,
     SetAutoAdoptHarnessesRequest,
     SetAutoAdoptRequest,
     SetDisplayPreferenceRequest,
@@ -227,6 +230,9 @@ __all__ = [
     "DisableMcpServerRequest",
     "DisableSkillRequest",
     "ErrorResponse",
+    "FailedSymlinkDto",
+    "RelocateStoreRequest",
+    "RelocateStoreResponse",
     "EnableMcpServerRequest",
     "EnableSkillRequest",
     "HarnessCellResponse",

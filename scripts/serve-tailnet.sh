@@ -38,7 +38,7 @@ fi
 echo "Tailnet DNS name: ${DNS_NAME}"
 
 if ! curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:${BACKEND}/api/health"; then
-  echo "error: nothing answering on http://127.0.0.1:${BACKEND}/ — start the app first (\`harnessam start\`)." >&2
+  echo "error: nothing answering on http://127.0.0.1:${BACKEND}/ — start the app first (\`ham start\`)." >&2
   exit 1
 fi
 

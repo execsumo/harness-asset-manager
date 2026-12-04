@@ -1,4 +1,5 @@
-import { Archive, Bot, Database } from "lucide-react";
+import { Archive, Bot, Database, FolderSync } from "lucide-react";
+import { useState } from "react";
 
 import { ErrorBanner } from "../../../components/ErrorBanner";
 import { LoadingSpinner } from "../../../components/LoadingSpinner";
@@ -6,6 +7,7 @@ import { PageHeader } from "../../../components/PageHeader";
 import { ToggleSwitch } from "../../../components/ToggleSwitch";
 import { ManageProjectsLink } from "../../projects/navigation";
 import { useFormatPath } from "../../../lib/paths";
+import { ChangeStoreLocationDialog } from "../components/ChangeStoreLocationDialog";
 import { SettingsHarnessMaintenanceMatrix } from "../components/SettingsHarnessMaintenanceMatrix";
 import { useSettingsCopy } from "../i18n";
 import { useSettingsPageController } from "../model/use-settings-page-controller";
@@ -19,6 +21,11 @@ export default function SettingsPage() {
   });
   const display = useDisplayPreferences();
   const displayMutation = useDisplayPreferenceMutation();
+  const [isStoreDialogOpen, setIsStoreDialogOpen] = useState(false);
+
+  const storage = controller.data?.storage;
+  const activeStoreDir = storage ? (storage.storeDir ?? storage.dataDir) : "";
+  const canChangeStore = storage ? (storage.canChangeStore ?? true) : false;
 
   return (
     <>
@@ -48,6 +55,30 @@ export default function SettingsPage() {
             <h2 className="settings-section__heading">{copy.storage.heading}</h2>
             <div className="settings-row">
               <span className="settings-row__icon">
+                <FolderSync size={15} />
+              </span>
+              <div className="settings-row__body">
+                <p className="settings-row__title">{copy.storage.locationTitle}</p>
+                <p className="settings-row__sub">
+                  {canChangeStore
+                    ? copy.storage.locationSubtitle
+                    : (storage?.changeStoreDisabledReason ?? copy.storage.locationLockedSubtitle)}
+                </p>
+              </div>
+              <div className="settings-row__controls">
+                <span className="settings-path">{formatPath(activeStoreDir)}</span>
+                <button
+                  type="button"
+                  className="action-pill"
+                  disabled={!canChangeStore}
+                  onClick={() => setIsStoreDialogOpen(true)}
+                >
+                  {copy.storage.changeLocation}
+                </button>
+              </div>
+            </div>
+            <div className="settings-row">
+              <span className="settings-row__icon">
                 <Database size={15} />
               </span>
               <div className="settings-row__body">
@@ -67,6 +98,13 @@ export default function SettingsPage() {
               <span className="settings-path">{formatPath(controller.data.storage.marketplaceCachePath)}</span>
             </div>
           </section>
+
+          {isStoreDialogOpen && storage ? (
+            <ChangeStoreLocationDialog
+              storage={storage}
+              onClose={() => setIsStoreDialogOpen(false)}
+            />
+          ) : null}
 
           <section className="settings-section">
             <h2 className="settings-section__heading">{copy.display.heading}</h2>

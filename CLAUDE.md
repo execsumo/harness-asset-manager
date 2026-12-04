@@ -52,7 +52,7 @@ Where the app is published to a tailnet, it stays on its loopback port and `tail
 terminates TLS in front of it. Ports and hostnames are a property of the host, not of this
 repo, and are never checked in.
 
-**This is now automatic.** Every `harnessam start`/`serve` best-effort applies the
+**This is now automatic.** Every `ham start`/`serve` best-effort applies the
 `tailscale serve --bg` mapping itself on launch (when the `tailscale` CLI and daemon are
 reachable — silently skipped otherwise) and tears down that one port again on clean shutdown
 (`--https=<port> off`, never a full `serve reset`, so other apps this host proxies on other
@@ -62,7 +62,7 @@ exists as the manual re-apply path for an instance that was launched by hand wit
 `--no-tailnet`, or after tailscaled state loss.
 
 The app also auto-detects this device's own Tailscale hostname and trusts it for `Host`/`Origin`
-with **no flag needed** — just `harnessam start`. Serve forwards the tailnet hostname in `Host`,
+with **no flag needed** — just `ham start`. Serve forwards the tailnet hostname in `Host`,
 which the loopback guard would otherwise reject; auto-detection (`runtime/tailscale.py`, a
 best-effort `tailscale status --json` read) fills the same role `--trusted-host` does, without
 disabling either guard. Never use `--allow-remote` here — it "fixes" the hostname mismatch by
@@ -72,7 +72,7 @@ requests authenticate on the `Tailscale-User-Login` header Serve injects and str
 incoming requests (so it cannot be forged), which is what keeps the tailnet front door
 paste-free.
 
-If the app is killed with SIGKILL (not a clean `harnessam stop`/SIGTERM), the teardown never
+If the app is killed with SIGKILL (not a clean `ham stop`/SIGTERM), the teardown never
 runs and the mapping is left pointing at a dead backend until the app is relaunched or
 `scripts/serve-tailnet.sh` is re-applied.
 
