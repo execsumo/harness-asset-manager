@@ -16,6 +16,7 @@ from .env_names import (
     OPENCODE_ROOT_ENV,
     SETTINGS_PATH_ENV,
     STATE_DIR_ENV,
+    STORE_DIR_ENV,
     env_get,
     legacy_name,
 )
@@ -80,6 +81,7 @@ def _isolate_state_dir_environment(env: dict[str, str], state_dir: str) -> dict[
     # intentionally supports it alongside our namespaced override.
     for name in (
         SETTINGS_PATH_ENV,
+        STORE_DIR_ENV,
         CLAUDE_ROOT_ENV,
         CODEX_ROOT_ENV,
         AGY_ROOT_ENV,

@@ -26,7 +26,7 @@ class HttpApiTests(unittest.TestCase):
             self.assertEqual(settings["storage"]["skillsStorePath"], str(harness.spec.skills_store_root))
             self.assertEqual(
                 settings["storage"]["marketplaceCachePath"],
-                str(harness.spec.xdg_data_home / APP_NAME / "marketplace"),
+                str(harness.spec.xdg_state_home / APP_NAME / "marketplace"),
             )
             self.assertEqual(
                 settings["storage"]["settingsPath"],

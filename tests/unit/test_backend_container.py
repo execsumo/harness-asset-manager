@@ -143,7 +143,7 @@ class BackendContainerServiceTests(unittest.TestCase):
             self.assertEqual(settings["storage"]["skillsStorePath"], str(spec.skills_store_root))
             self.assertEqual(
                 settings["storage"]["marketplaceCachePath"],
-                str(spec.xdg_data_home / APP_NAME / "marketplace"),
+                str(spec.xdg_state_home / APP_NAME / "marketplace"),
             )
             self.assertEqual(len(settings["harnesses"]), 8)
             codex = next(item for item in settings["harnesses"] if item["harness"] == "codex")
