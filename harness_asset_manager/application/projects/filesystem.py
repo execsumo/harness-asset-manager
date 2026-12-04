@@ -101,6 +101,13 @@ class _Intent:
     logical_paths: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class PublicationReview:
+    purpose: PublicationPurpose
+    paths: tuple[PurePosixPath, ...]
+    state: Literal["published", "partial", "changed", "complete"]
+
+
 _INTENT = TypeAdapter(_Intent)
 
 
@@ -484,6 +491,48 @@ class JournaledPublisher:
         """Inspect the journal without replaying it or creating any files."""
         with self._open_storage() as storage:
             return self._pending(storage)
+
+    def review_published(
+        self, transaction_id: UUID, *,
+        known_targets: Callable[[PublicationPurpose, tuple[PurePosixPath, ...]], bool],
+        confirm: bool = False,
+    ) -> PublicationReview:
+        """Verify a guarded journal and optionally finalize an already published write."""
+        try:
+            with (
+                self._open_storage(exclusive=confirm) as storage, self._open_root() as root,
+                _directory(storage, transaction_id.hex) as tx, ExitStack() as stack,
+            ):
+                intent = self._load(tx)
+                paths = tuple(PurePosixPath(step.path) for step in intent.steps)
+                if not intent.guarded or not known_targets(intent.purpose, paths):
+                    raise _recovery()
+                complete = self._complete(tx)
+                if complete and not confirm:
+                    return PublicationReview(intent.purpose, paths, "complete")
+                try:
+                    parents = tuple(stack.enter_context(_parent(root, path)) for path in paths)
+                    self._reachable(storage, root, tx, transaction_id, intent, parents)
+                    count = self._prefix(tx, intent, parents)
+                except (OSError, ValueError, MutationError):
+                    return PublicationReview(intent.purpose, paths, "changed")
+                if count != len(paths):
+                    return PublicationReview(intent.purpose, paths, "partial")
+                if complete:
+                    return PublicationReview(intent.purpose, paths, "complete")
+                if confirm:
+                    for parent in parents:
+                        os.fsync(parent)
+                    os.fsync(tx)
+                    os.fsync(storage)
+                    self._reachable(storage, root, tx, transaction_id, intent, parents)
+                    if self._prefix(tx, intent, parents) != len(paths):
+                        raise _recovery()
+                    _write(tx, "complete", b"")
+                    os.fsync(tx)
+                return PublicationReview(intent.purpose, paths, "published")
+        except (OSError, ValueError, MutationError):
+            raise _recovery() from None
 
     def apply(
         self, writes: tuple[Write, ...], *,

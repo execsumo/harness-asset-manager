@@ -25,6 +25,9 @@ from harness_asset_manager.application.projects.transfers import (
     ProjectTransfers,
     build_project_transfers,
 )
+from harness_asset_manager.application.projects.write_settings import (
+    ProjectWriteOptions,
+)
 
 from .errors import install_error_handlers
 from .guards import (
@@ -182,6 +185,9 @@ def create_app(
     app.state.container_holder = (store_config_stamp(container), container)
     app.state.frontend_dist = frontend_dist if frontend_dist is not None and frontend_dist.exists() else None
     app.state.api_token = resolved_token
+    app.state.project_write_options = ProjectWriteOptions(
+        enable_project_transfers, enable_project_user_imports, enable_project_preference_copies,
+    )
 
     app.add_middleware(
         ApiTokenMiddleware,

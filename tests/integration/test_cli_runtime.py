@@ -13,6 +13,73 @@ from tests.support.fake_home import create_fake_home_spec
 
 
 class CliRuntimeTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "requires native guarded publication")
+    def test_project_write_preferences_survive_start_without_restarting_running_daemon(self) -> None:
+        with TemporaryDirectory(prefix="harnessam-cli-") as temp_dir:
+            spec = create_fake_home_spec(Path(temp_dir))
+            state_dir = Path(temp_dir) / "runtime-state"
+            env = {**os.environ, **spec.env()}
+
+            def cli(command: str, *args: str) -> subprocess.CompletedProcess[str]:
+                result = subprocess.run(
+                    [sys.executable, "-m", "harness_asset_manager", command, "--state-dir", str(state_dir), *args],
+                    cwd=Path(__file__).resolve().parents[2], env=env, capture_output=True, text=True, timeout=25,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result
+
+            def state() -> dict:
+                return json.loads((state_dir / "runtime.json").read_text(encoding="utf-8"))
+
+            def capabilities() -> dict:
+                with urlopen(f"{state()['base_url']}/api/projects/write-settings", timeout=5) as response:
+                    return json.load(response)
+
+            start_flags = ("--port", "0", "--no-open-browser", "--no-tailnet", "--no-hermes-compat")
+            self.assertTrue(all(value is False for value in json.loads(cli("project-writes").stdout).values()))
+            self.assertFalse(state_dir.with_name("runtime-state-local").exists())
+
+            try:
+                first = cli("project-writes", "--enable-project-transfers")
+                self.assertEqual(list(json.loads(first.stdout).values()), [True, False, False])
+                cli("start", *start_flags)
+                initial_pid = state()["pid"]
+                self.assertEqual([item["reason"] for item in capabilities().values()], ["available", "disabled", "disabled"])
+
+                cli("project-writes", "--disable-project-transfers", "--enable-project-preference-copies")
+                self.assertIn("already running", cli("start", *start_flags, "--enable-project-user-imports").stdout)
+                self.assertEqual(state()["pid"], initial_pid)
+                pending = capabilities()
+                self.assertEqual((pending["transfers"]["available"], pending["transfers"]["reason"]), (True, "restart_required"))
+                self.assertEqual((pending["preferenceCopies"]["available"], pending["preferenceCopies"]["reason"]),
+                                 (False, "restart_required"))
+
+                # Simulate a packaged executable upgrade while this process is still owned.
+                old_state = state()
+                recorded = {**old_state, "executable": str(state_dir / "old-release" / "ham")}
+                (state_dir / "runtime.json").write_text(json.dumps(recorded), encoding="utf-8")
+                self.assertIn("older harness-asset-manager process", cli("start", *start_flags).stdout)
+                self.assertNotEqual(state()["pid"], initial_pid)
+                self.assertEqual(state()["base_url"], old_state["base_url"])
+                self.assertEqual(state()["launch"], old_state["launch"])
+                self.assertEqual(capabilities(), pending)
+
+                cli("stop")
+                cli("start", *start_flags, "--enable-project-transfers", "--disable-project-preference-copies")
+                overridden = capabilities()
+                self.assertTrue(overridden["transfers"]["available"])
+                self.assertFalse(overridden["preferenceCopies"]["available"])
+                self.assertEqual(list(json.loads(cli("project-writes").stdout).values()), [False, False, True])
+
+                cli("stop")
+                cli("start", *start_flags)
+                self.assertEqual([item["available"] for item in capabilities().values()], [False, False, True])
+                self.assertFalse((state_dir / "project-write-settings.json").exists())
+                self.assertTrue((state_dir.with_name("runtime-state-local") / "project-write-settings.json").is_file())
+            finally:
+                cli("stop")
+
     def test_start_status_and_stop_manage_one_owned_instance(self) -> None:
         with TemporaryDirectory(prefix="harnessam-cli-") as temp_dir:
             spec = create_fake_home_spec(Path(temp_dir))
