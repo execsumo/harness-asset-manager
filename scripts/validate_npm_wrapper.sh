@@ -45,8 +45,8 @@ if [[ -z "$PYTHON_BIN" ]]; then
 fi
 
 cleanup() {
-  if [[ -x "$TMP_DIR/node_modules/.bin/harnessam" ]]; then
-    "$TMP_DIR/node_modules/.bin/harnessam" stop --state-dir "$TMP_DIR/runtime" >/dev/null 2>&1 || true
+  if [[ -x "$TMP_DIR/node_modules/.bin/ham" ]]; then
+    "$TMP_DIR/node_modules/.bin/ham" stop --state-dir "$TMP_DIR/runtime" >/dev/null 2>&1 || true
   fi
   if [[ -n "$FIXTURE_PID" ]]; then
     kill "$FIXTURE_PID" >/dev/null 2>&1 || true
@@ -101,20 +101,25 @@ SSL_CERT_FILE="$("$PYTHON_BIN" -c 'import json, sys; print(json.load(open(sys.ar
 export HARNESS_ASSET_MANAGER_LOCAL_ARTIFACT_PATH="$ARTIFACT_PATH"
 npm install --no-package-lock "./$PACK_FILE" >/dev/null
 
-VERSION_OUTPUT="$("$TMP_DIR/node_modules/.bin/harnessam" --version)"
+VERSION_OUTPUT="$("$TMP_DIR/node_modules/.bin/ham" --version)"
 if [[ ! "$VERSION_OUTPUT" =~ ^harness-asset-manager[[:space:]][0-9]+\.[0-9]+\.[0-9]+ ]]; then
   echo "Unexpected npm wrapper version output: $VERSION_OUTPUT" >&2
   exit 1
 fi
+ALIAS_VERSION_OUTPUT="$("$TMP_DIR/node_modules/.bin/harnessam" --version)"
+if [[ "$ALIAS_VERSION_OUTPUT" != "$VERSION_OUTPUT" ]]; then
+  echo "Unexpected npm alias wrapper version output: $ALIAS_VERSION_OUTPUT" >&2
+  exit 1
+fi
 
 mkdir -p "$TMP_DIR/runtime"
-START_OUTPUT="$("$TMP_DIR/node_modules/.bin/harnessam" start --state-dir "$TMP_DIR/runtime" --no-open-browser --port 0)"
+START_OUTPUT="$("$TMP_DIR/node_modules/.bin/ham" start --state-dir "$TMP_DIR/runtime" --no-open-browser --port 0)"
 if [[ "$START_OUTPUT" != *"harness-asset-manager started at http://127.0.0.1:"* ]]; then
   echo "Unexpected npm wrapper start output: $START_OUTPUT" >&2
   exit 1
 fi
 
-STATUS_OUTPUT="$("$TMP_DIR/node_modules/.bin/harnessam" status --state-dir "$TMP_DIR/runtime")"
+STATUS_OUTPUT="$("$TMP_DIR/node_modules/.bin/ham" status --state-dir "$TMP_DIR/runtime")"
 if [[ "$STATUS_OUTPUT" != *"harness-asset-manager is running at http://127.0.0.1:"* ]]; then
   echo "Unexpected npm wrapper status output: $STATUS_OUTPUT" >&2
   exit 1
@@ -221,7 +226,7 @@ EOF
 
   TAPPED_VERSION_OUTPUT="$(
     PATH="$TAPPED_BIN_DIR:$PATH" \
-    "$TMP_DIR/tapped-global-prefix/bin/harnessam" --version
+    "$TMP_DIR/tapped-global-prefix/bin/ham" --version
   )"
   if [[ ! "$TAPPED_VERSION_OUTPUT" =~ ^harness-asset-manager[[:space:]][0-9]+\.[0-9]+\.[0-9]+ ]]; then
     echo "Tapped-but-uninstalled Homebrew case unexpectedly blocked npm wrapper: $TAPPED_VERSION_OUTPUT" >&2
@@ -229,4 +234,4 @@ EOF
   fi
 fi
 
-"$TMP_DIR/node_modules/.bin/harnessam" stop --state-dir "$TMP_DIR/runtime" >/dev/null
+"$TMP_DIR/node_modules/.bin/ham" stop --state-dir "$TMP_DIR/runtime" >/dev/null
