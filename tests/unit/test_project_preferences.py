@@ -8,6 +8,7 @@ from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
+from typing import Literal
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
@@ -55,7 +56,7 @@ PATCHED = DESTINATION.replace(b": false  ,", b": true  ,", 1).replace(
 
 
 class FixtureJournal:
-    """Model the new journal hooks while using the real durable publisher."""
+    """Inject external changes around the real journal's publication checks."""
 
     def __init__(self, root: Path, storage: Path) -> None:
         self.publisher = JournaledPublisher(root, identity(root), storage, identity(storage))
@@ -67,21 +68,20 @@ class FixtureJournal:
         self.error: MutationError | None = None
 
     def apply(
-        self, writes: tuple[Write, ...], *, before_publish: Callable[[PurePosixPath], None], purpose: str,
+        self, writes: tuple[Write, ...], *, before_publish: Callable[[PurePosixPath], None],
+        purpose: Literal["copy_preferences"],
     ) -> UUID:
         assert purpose == "copy_preferences"
         (write,) = writes
         if self.error is not None:
             raise self.error
-        native_publish = filesystem._NativePublisher.publish
         native_rename = filesystem._NativeRename.__call__
 
-        def guarded_publish(publisher, **kwargs):
+        def guarded_publish(path: PurePosixPath) -> None:
             if self.on_staged is not None:
                 self.on_staged()
-            before_publish(write.path)
+            before_publish(path)
             self.calls.append(write)
-            return native_publish(publisher, **kwargs)
 
         def rename(rename, source_fd, source, target_fd, target, *, exchange):
             publishing = source == "0" and target == write.path.name
@@ -91,26 +91,14 @@ class FixtureJournal:
             if publishing and self.after_rename is not None:
                 self.after_rename()
 
-        with (
-            patch.object(filesystem._NativePublisher, "publish", guarded_publish),
-            patch.object(filesystem._NativeRename, "__call__", rename),
-        ):
-            return self.publisher.apply(writes)
+        with patch.object(filesystem._NativeRename, "__call__", rename):
+            return self.publisher.apply(writes, before_publish=guarded_publish, purpose=purpose)
 
-    def recover(self, transaction_id: UUID, *, confirm_published: frozenset[PurePosixPath], purpose: str) -> None:
-        assert purpose == "copy_preferences"
-        resume = self.publisher._resume
-
-        def confirm(rename, storage, root, tx, tx_id, intent, parents):
-            if (
-                len(intent.steps) != 1 or PurePosixPath(intent.steps[0].path) not in confirm_published
-                or self.publisher._prefix(tx, intent, parents) != 1
-            ):
-                raise MutationError("Fixture transaction requires manual recovery.", 409)
-            resume(rename, storage, root, tx, tx_id, intent, parents)
-
-        with patch.object(self.publisher, "_resume", confirm):
-            self.publisher.recover(transaction_id)
+    def recover(
+        self, transaction_id: UUID, *, confirm_published: frozenset[PurePosixPath],
+        purpose: Literal["copy_preferences"],
+    ) -> None:
+        self.publisher.recover(transaction_id, confirm_published=confirm_published, purpose=purpose)
 
 
 def identity(path: Path) -> FileIdentity:
@@ -412,6 +400,8 @@ class ProjectPreferencesTests(unittest.TestCase):
         self.assertEqual(candidate.read_bytes(), PATCHED)
         self.assertEqual(self.project_path.read_bytes(), DESTINATION)
         with self.assertRaises(MutationError):
+            self.journal.publisher.recover(transaction)
+        with self.assertRaises(MutationError):
             self.transactions.confirm_published(self.project.id, self.checkout, identity(self.checkout), transaction)
         self.assertEqual(self.project_path.read_bytes(), DESTINATION)
         self.assertEqual(candidate.read_bytes(), PATCHED)
@@ -548,6 +538,12 @@ class ProjectPreferencesTests(unittest.TestCase):
         self.assertEqual(self.audit.read_recent()[-1]["outcome"], "failed")
         (transaction,) = self.journal.publisher.pending()
         self.user_path.write_bytes(SOURCE + b" ")
+        with self.assertRaises(MutationError):
+            self.journal.publisher.recover(transaction)
+        with self.assertRaises(MutationError):
+            self.journal.publisher.recover(
+                transaction, confirm_published=frozenset({PurePosixPath("other")}), purpose="copy_preferences",
+            )
         self.transactions.confirm_published(self.project.id, self.checkout, identity(self.checkout), transaction)
         self.assertEqual(self.journal.publisher.pending(), ())
         self.assertEqual(self.project_path.read_bytes(), PATCHED)
