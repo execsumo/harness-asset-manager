@@ -1392,6 +1392,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Relocate Store */
+        put: operations["relocate_store_api_settings_store_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/skills": {
         parameters: {
             query?: never;
@@ -2801,6 +2818,13 @@ export interface components {
             /** Error */
             error: string;
         };
+        /** FailedSymlinkDto */
+        FailedSymlinkDto: {
+            /** Error */
+            error: string;
+            /** Linkpath */
+            linkPath: string;
+        };
         /** HarnessCellResponse */
         HarnessCellResponse: {
             /** Harness */
@@ -4023,6 +4047,44 @@ export interface components {
             pin: components["schemas"]["RevisionPin"];
             target: components["schemas"]["AssetLocator"];
         };
+        /** RelocateStoreRequest */
+        RelocateStoreRequest: {
+            /**
+             * Create
+             * @default false
+             */
+            create: boolean;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "move" | "use";
+            /** Path */
+            path: string;
+        };
+        /** RelocateStoreResponse */
+        RelocateStoreResponse: {
+            /** Bootstraplinkablecount */
+            bootstrapLinkableCount: number;
+            /** Failedlinks */
+            failedLinks: components["schemas"]["FailedSymlinkDto"][];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "move" | "use";
+            /** Ok */
+            ok: boolean;
+            /** Previousstoredir */
+            previousStoreDir: string;
+            /** Repointedlinks */
+            repointedLinks: number;
+            storage: components["schemas"]["SettingsStorageResponse"];
+            /** Storedir */
+            storeDir: string;
+            /** Warnings */
+            warnings: string[];
+        };
         /** RenameTagRequest */
         RenameTagRequest: {
             /** From */
@@ -4247,10 +4309,18 @@ export interface components {
         };
         /** SettingsStorageResponse */
         SettingsStorageResponse: {
+            /** Canchangestore */
+            canChangeStore: boolean;
+            /** Changestoredisabledreason */
+            changeStoreDisabledReason?: string | null;
             /** Configdir */
             configDir: string;
             /** Datadir */
             dataDir: string;
+            /** Defaultstoredir */
+            defaultStoreDir: string;
+            /** Iscustomstore */
+            isCustomStore: boolean;
             /** Marketplacecachepath */
             marketplaceCachePath: string;
             /**
@@ -4264,6 +4334,15 @@ export interface components {
             skillsStorePath: string;
             /** Statedir */
             stateDir: string;
+            /** Storeconfigpath */
+            storeConfigPath: string;
+            /** Storedir */
+            storeDir: string;
+            /**
+             * Storesource
+             * @enum {string}
+             */
+            storeSource: "default" | "config" | "env" | "xdg" | "state_dir";
         };
         /**
          * SkillConformanceIssueResponse
@@ -11942,6 +12021,84 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    relocate_store_api_settings_store_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelocateStoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelocateStoreResponse"];
                 };
             };
             /** @description Bad Request */

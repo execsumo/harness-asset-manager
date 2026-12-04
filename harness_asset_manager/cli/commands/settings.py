@@ -73,6 +73,9 @@ def show_settings(container: "BackendContainer", args: argparse.Namespace) -> in
     print_fields(
         [
             ("platform", storage["platform"]),
+            ("store dir", storage["storeDir"]),
+            ("store source", storage["storeSource"]),
+            ("store config", storage["storeConfigPath"]),
             ("config dir", storage["configDir"]),
             ("data dir", storage["dataDir"]),
             ("state dir", storage["stateDir"]),

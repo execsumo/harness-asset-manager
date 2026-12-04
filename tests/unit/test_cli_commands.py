@@ -16,6 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from harness_asset_manager import __version__
 from harness_asset_manager.cli.main import build_parser, main, normalize_argv
 from harness_asset_manager.paths import APP_NAME
 from tests.support.fake_home import create_fake_home_spec
@@ -54,6 +55,7 @@ class ParserTests(unittest.TestCase):
             "permissions",
             "commands",
             "settings",
+            "store",
             "refresh",
         ):
             self.assertEqual(normalize_argv([group, "list"])[0], group)
@@ -63,11 +65,20 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(normalize_argv([]), ["serve"])
 
     def test_runtime_commands_have_no_asset_handler(self) -> None:
-        # `serve`/`start`/`stop`/`status`/`token` must keep their own dispatch path so they
+        # `serve`/`start`/`stop`/`status`/`token`/`update` must keep their own dispatch path so they
         # never pay for building a backend container.
-        for command in ("serve", "start", "stop", "status", "token"):
+        for command in ("serve", "start", "stop", "status", "token", "update"):
             args = build_parser().parse_args([command])
             self.assertIsNone(getattr(args, "handler", None), msg=command)
+
+    def test_parser_prog_is_ham_and_version_stays_canonical(self) -> None:
+        parser = build_parser()
+        self.assertEqual(parser.prog, "ham")
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit) as exit_ctx:
+            parser.parse_args(["--version"])
+        self.assertEqual(exit_ctx.exception.code, 0)
+        self.assertEqual(out.getvalue().strip(), f"harness-asset-manager {__version__}")
 
     def test_refresh_dispatches_through_the_asset_runner(self) -> None:
         args = build_parser().parse_args(["refresh"])
@@ -304,7 +315,7 @@ class AgentCommandTests(CliCommandTestCase):
         )
         self.assertEqual(code, 0, msg=err)
 
-        audit_path = self.spec.xdg_data_home / APP_NAME / "audit.log"
+        audit_path = self.spec.xdg_state_home / APP_NAME / "audit.log"
         event = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
         self.assertEqual(event["family"], "agents")
         self.assertEqual(event["operation"], "create")
@@ -479,6 +490,92 @@ class McpCommandTests(CliCommandTestCase):
         self.assertIs(entry["disabled"], True)
         self.assertEqual(entry["autoApprove"], ["read"])
         registry_fetch.assert_not_called()
+
+
+class StoreCommandTests(CliCommandTestCase):
+    def test_store_show_move_use_reset_and_env_lock_round_trip(self) -> None:
+        default_data_dir = self.spec.xdg_data_home / APP_NAME
+        store_config_path = self.spec.xdg_config_home / APP_NAME / "store.json"
+
+        # 1. store show --json on default store
+        initial = self.run_json("store", "show")
+        self.assertEqual(initial["storeDir"], str(default_data_dir))
+        self.assertEqual(initial["defaultStoreDir"], str(default_data_dir))
+        self.assertEqual(initial["storeSource"], "xdg")
+        self.assertFalse(initial["isCustomStore"])
+        self.assertTrue(initial["canChangeStore"])
+
+        # Seed a real agent binding via CLI
+        code, _, err = self.run_cli(
+            "agents", "create", "--name", "Release Bot", "--description", "Cuts releases",
+            "--prompt", "You cut releases.",
+        )
+        self.assertEqual(code, 0, msg=err)
+        code, _, err = self.run_cli("agents", "enable", "release-bot", "--harness", "claude")
+        self.assertEqual(code, 0, msg=err)
+        agent_link = self.spec.home / ".claude" / "agents" / "release-bot.md"
+        self.assertTrue(agent_link.is_symlink())
+
+        # 2. store move ~/hq/harness --yes --json
+        moved = self.run_json("store", "move", "~/hq/harness", "--yes")
+        hq_dir = self.spec.home / "hq" / "harness"
+        self.assertTrue(moved["ok"])
+        self.assertEqual(moved["mode"], "move")
+        self.assertEqual(moved["previousStoreDir"], str(default_data_dir))
+        self.assertEqual(moved["storeDir"], str(hq_dir))
+        self.assertEqual(moved["repointedLinks"], 1)
+        self.assertEqual(moved["failedLinks"], [])
+        self.assertEqual(agent_link.resolve(), (hq_dir / "agents" / "release-bot.md").resolve())
+        self.assertTrue(store_config_path.is_file())
+        self.assertEqual(
+            json.loads(store_config_path.read_text(encoding="utf-8"))["storeDir"],
+            "~/hq/harness",
+        )
+
+        # 3. store reset --move --yes --json moves back and removes store.json
+        reset = self.run_json("store", "reset", "--move", "--yes")
+        self.assertTrue(reset["ok"])
+        self.assertEqual(reset["mode"], "move")
+        self.assertEqual(reset["storeDir"], str(default_data_dir))
+        self.assertEqual(agent_link.resolve(), (default_data_dir / "agents" / "release-bot.md").resolve())
+        self.assertFalse(store_config_path.exists())
+
+        # 4. store use <path> --create --json creates and switches without copying files
+        new_store = self.spec.root / "synced-empty"
+        created = self.run_json("store", "use", str(new_store), "--create")
+        self.assertTrue(created["ok"])
+        self.assertEqual(created["mode"], "use")
+        self.assertEqual(created["storeDir"], str(new_store))
+        self.assertTrue(new_store.is_dir())
+        self.assertEqual(created["bootstrapLinkableCount"], 0)
+        self.assertTrue(any("empty store layout" in w for w in created["warnings"]))
+        # Previous agent stayed in default store, was not copied to new_store
+        self.assertFalse((new_store / "agents" / "release-bot.md").exists())
+        self.assertTrue((default_data_dir / "agents" / "release-bot.md").is_file())
+
+        # 5. --store-dir overrides storeSource=env, locks changes, and rejects conflicts
+        override_dir = self.spec.root / "override-store"
+        override_dir.mkdir(parents=True, exist_ok=True)
+        shown_override = self.run_json("store", "show", "--store-dir", str(override_dir))
+        self.assertEqual(shown_override["storeDir"], str(override_dir))
+        self.assertEqual(shown_override["storeSource"], "env")
+        self.assertFalse(shown_override["canChangeStore"])
+
+        code_locked, _, err_locked = self.run_cli(
+            "store", "move", str(self.spec.root / "other"), "--yes", "--store-dir", str(override_dir)
+        )
+        self.assertEqual(code_locked, 1, msg=err_locked)
+
+        code_conflict, _, err_conflict = self.run_cli(
+            "store",
+            "show",
+            "--state-dir",
+            str(self.spec.root / "iso"),
+            "--store-dir",
+            str(override_dir),
+        )
+        self.assertEqual(code_conflict, 1)
+        self.assertIn("cannot pass both", err_conflict)
 
 
 if __name__ == "__main__":

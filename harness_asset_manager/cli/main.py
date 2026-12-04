@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import socket
 import subprocess
@@ -9,6 +10,7 @@ import time
 from typing import TYPE_CHECKING, Callable
 
 from harness_asset_manager import __version__
+from harness_asset_manager.env_names import STORE_DIR_ENV, legacy_name
 from harness_asset_manager.platform_context import _isolate_state_dir_environment
 from harness_asset_manager.runtime.browser import maybe_open_browser
 from harness_asset_manager.runtime.process import (
@@ -37,19 +39,19 @@ AssetHandler = Callable[["BackendContainer", argparse.Namespace], int]
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
-RUNTIME_COMMANDS = {"serve", "start", "stop", "status", "token"}
+RUNTIME_COMMANDS = {"serve", "start", "stop", "status", "token", "update"}
 COMMANDS = RUNTIME_COMMANDS | commands.GROUP_NAMES
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="harness-asset-manager",
+        prog="ham",
         description=(
             "Run the local harness-asset-manager app, or manage harness assets headlessly "
             "from the command line."
         ),
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--version", action="version", version=f"harness-asset-manager {__version__}")
     subparsers = parser.add_subparsers(dest="command")
 
     serve_parser = subparsers.add_parser("serve", help="Run the app server in the foreground.")
@@ -67,6 +69,48 @@ def build_parser() -> argparse.ArgumentParser:
     token_parser = subparsers.add_parser("token", help="Print or rotate the API bearer token.")
     token_parser.add_argument("--rotate", action="store_true", help="Rotate the API bearer token and print the new token.")
     token_parser.add_argument("--state-dir", help="Isolate this run in one directory (config, data, state) so nothing else is touched.")
+
+    update_parser = subparsers.add_parser("update", help="Check for or install a new harness-asset-manager release.")
+    update_parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Check whether a newer release is available without installing.",
+    )
+    update_parser.add_argument(
+        "--version",
+        dest="target_version",
+        default=None,
+        help="Install a specific release version (for example 0.6.0 or v0.6.0).",
+    )
+    update_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Reinstall even if already on the target version.",
+    )
+    update_parser.add_argument(
+        "--restart",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Restart a running background daemon after updating (default: on).",
+    )
+    update_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="Emit the update result as JSON.",
+    )
+    update_parser.add_argument(
+        "--state-dir",
+        help="Isolate runtime state lookup when restarting a running daemon.",
+    )
+    update_parser.add_argument(
+        "--install-dir",
+        help="Override standalone install root (default: ~/.local/lib/harness-asset-manager).",
+    )
+    update_parser.add_argument(
+        "--bin-dir",
+        help="Override standalone symlink directory (default: ~/.local/bin).",
+    )
 
     common = asset_flags()
 
@@ -111,6 +155,7 @@ def add_server_options(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument("--state-dir", help="Isolate this run in one directory (config, data, state) so nothing else is touched.")
+    parser.add_argument("--store-dir", help="Override the portable store directory for this launch.")
     parser.add_argument(
         "--enable-project-transfers", action="store_true",
         help="Enable local project asset install, update, and resync for this server launch.",
@@ -163,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
         return status_command(args)
     if args.command == "token":
         return token_command(args)
+    if args.command == "update":
+        return update_command(args)
     return serve_command(args)
 
 
@@ -178,10 +225,10 @@ def run_asset_command(handler: AssetHandler, args: argparse.Namespace) -> int:
     from harness_asset_manager.application import build_backend_container
     from harness_asset_manager.errors import MarketplaceUpstreamError, MutationError
 
-    env = runtime_env(getattr(args, "state_dir", None))
     try:
+        env = runtime_env(getattr(args, "state_dir", None), getattr(args, "store_dir", None))
         container = build_backend_container(env)
-    except (CliError, MutationError) as error:
+    except (CliError, MutationError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     try:
@@ -231,8 +278,12 @@ def serve_command(args: argparse.Namespace) -> int:
     refusal = guard_remote_host(args)
     if refusal is not None:
         return refusal
-    env = runtime_env(args.state_dir)
-    container = build_backend_container(env)
+    try:
+        env = runtime_env(args.state_dir, getattr(args, "store_dir", None))
+        container = build_backend_container(env)
+    except (CliError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     token = resolve_api_token(container.paths, env)
     prebound_socket = socket.socket(fileno=args.socket_fd) if args.socket_fd is not None else None
     return serve_foreground(
@@ -258,8 +309,12 @@ def start_command(args: argparse.Namespace) -> int:
     refusal = guard_remote_host(args)
     if refusal is not None:
         return refusal
-    env = runtime_env(args.state_dir)
-    existing = load_runtime_state(env)
+    try:
+        env = runtime_env(args.state_dir, getattr(args, "store_dir", None))
+        existing = load_runtime_state(env)
+    except (CliError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     if existing is not None and is_owned_runtime_process(existing):
         if not runtime_executable_changed(existing):
             print(f"harness-asset-manager is already running at {existing.base_url} (pid {existing.pid})")
@@ -291,6 +346,7 @@ def start_command(args: argparse.Namespace) -> int:
         *trusted_host_args(getattr(args, "trusted_hosts", None)),
         *frontend_dist_args(args.frontend_dist),
         *state_dir_args(args.state_dir),
+        *store_dir_args(getattr(args, "store_dir", None)),
         *(["--tailnet"] if args.tailnet else ["--no-tailnet"]),
         *tailnet_port_args(args.tailnet_port),
         *(["--hermes-compat"] if args.hermes_compat else ["--no-hermes-compat"]),
@@ -397,10 +453,47 @@ def token_command(args: argparse.Namespace) -> int:
     return 0
 
 
-def runtime_env(state_dir: str | None) -> dict[str, str]:
+def update_command(args: argparse.Namespace) -> int:
+    from harness_asset_manager.runtime.updater import UpdateError, perform_update
+
+    try:
+        result = perform_update(
+            target_version=getattr(args, "target_version", None),
+            check_only=bool(getattr(args, "check", False)),
+            force=bool(getattr(args, "force", False)),
+            restart=bool(getattr(args, "restart", True)),
+            state_dir=getattr(args, "state_dir", None),
+            install_dir=getattr(args, "install_dir", None),
+            bin_dir=getattr(args, "bin_dir", None),
+            argv0=sys.argv[0] if sys.argv else None,
+        )
+    except (CliError, UpdateError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json_output", False):
+        print(json.dumps(result.to_dict(), indent=2))
+        return 0
+
+    print(result.message)
+    if result.updated and result.install_dir:
+        print(f"installed: {result.install_dir}")
+    if result.symlinks:
+        print(f"symlinks: {', '.join(result.symlinks)}")
+    if result.restarted:
+        print("daemon restarted")
+    return 0
+
+
+def runtime_env(state_dir: str | None, store_dir: str | None = None) -> dict[str, str]:
+    if state_dir and store_dir:
+        raise CliError("cannot pass both --state-dir and --store-dir")
     env = dict(os.environ)
     if state_dir:
         env = _isolate_state_dir_environment(env, state_dir)
+    elif store_dir:
+        env[STORE_DIR_ENV] = store_dir
+        env.pop(legacy_name(STORE_DIR_ENV), None)
     return env
 
 
@@ -488,3 +581,9 @@ def state_dir_args(state_dir: str | None) -> list[str]:
     if not state_dir:
         return []
     return ["--state-dir", state_dir]
+
+
+def store_dir_args(store_dir: str | None) -> list[str]:
+    if not store_dir:
+        return []
+    return ["--store-dir", store_dir]

@@ -35,9 +35,14 @@ class AgentBindingRecord:
     rendered_size: int | None = None
     rendered_mtime_ns: int | None = None
 
-    def to_dict(self, *, home: Path | None = None) -> dict[str, object]:
+    def to_dict(
+        self,
+        *,
+        home: Path | None = None,
+        store_root: Path | None = None,
+    ) -> dict[str, object]:
         return {
-            "target": to_portable_path(self.target, home=home),
+            "target": to_portable_path(self.target, home=home, store_root=store_root),
             "linkedAt": self.linked_at,
             "storeSha256": self.store_sha256,
             "renderedSha256": self.rendered_sha256,
@@ -67,10 +72,12 @@ class AgentBindingLedger:
         *,
         home: Path | None = None,
         extra_local_roots: tuple[Path, ...] = (),
+        store_root: Path | None = None,
     ) -> None:
         self.path = path
         self.home = home
         self.extra_local_roots = extra_local_roots
+        self.store_root = store_root
 
     @property
     def lock_path(self) -> Path:
@@ -102,6 +109,7 @@ class AgentBindingLedger:
                     raw_record,
                     home=self.home,
                     extra_local_roots=self.extra_local_roots,
+                    store_root=self.store_root,
                 )
                 if record is not None:
                     records[record.harness] = record
@@ -119,7 +127,7 @@ class AgentBindingLedger:
             "version": LEDGER_VERSION,
             "agents": {
                 slug: {
-                    harness: record.to_dict(home=self.home)
+                    harness: record.to_dict(home=self.home, store_root=self.store_root)
                     for harness, record in sorted(records.items())
                 }
                 for slug, records in sorted(state.items())
@@ -263,6 +271,7 @@ def _parse_record(
     *,
     home: Path | None = None,
     extra_local_roots: tuple[Path, ...] = (),
+    store_root: Path | None = None,
 ) -> AgentBindingRecord | None:
     if not isinstance(raw_record, dict) or not harness:
         return None
@@ -270,7 +279,12 @@ def _parse_record(
     linked_at = raw_record.get("linkedAt")
     if not isinstance(target_raw, str) or not isinstance(linked_at, (int, float)):
         return None
-    target = from_portable_path(target_raw, home=home, extra_local_roots=extra_local_roots)
+    target = from_portable_path(
+        target_raw,
+        home=home,
+        extra_local_roots=extra_local_roots,
+        store_root=store_root,
+    )
     if target is None:
         return None
     return AgentBindingRecord(

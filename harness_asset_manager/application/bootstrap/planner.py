@@ -185,6 +185,13 @@ class BootstrapPlanner:
             or AgentBindingLedger(
                 container.paths.bindings_ledger_path,
                 home=container.app_home,
+                extra_local_roots=(
+                    container.paths.data_dir,
+                    container.paths.default_data_dir.parent,
+                    container.paths.config_dir.parent,
+                    container.paths.state_dir.parent,
+                ),
+                store_root=container.paths.data_dir,
             ),
             agents_mutations=container.agents_mutations,
             slash_command_store=container.slash_command_store,
