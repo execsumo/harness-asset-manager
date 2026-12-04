@@ -18,6 +18,7 @@ from harness_asset_manager.harness import (
     HarnessKernelService,
 )
 from harness_asset_manager.harness.binding_targets import BindingTarget
+from harness_asset_manager.harness.contracts import InstallProbe, is_cli_available
 
 from .contracts import SkillsHarnessAdapter, SkillsHarnessStatus
 from .identity import SourceDescriptor
@@ -36,7 +37,7 @@ class FileTreeSkillsAdapter(SkillsHarnessAdapter):
         harness: str,
         label: str,
         logo_key: str | None,
-        install_probe: str,
+        install_probe: InstallProbe,
         path_env: str | None,
         managed_root: Path,
         discovery_roots: tuple["_ResolvedRoot", ...],
@@ -442,7 +443,7 @@ class FileTreeSkillsAdapter(SkillsHarnessAdapter):
         return None
 
     def _is_installed(self) -> bool:
-        cli_available = shutil.which(self._install_probe, path=self._path_env) is not None
+        cli_available = is_cli_available(self._install_probe, path=self._path_env)
         if self._availability == "cli":
             return cli_available
         if self._availability == "cli_or_app":

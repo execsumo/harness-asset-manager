@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Literal, Mapping, TypeAlias
@@ -28,10 +29,16 @@ CommandFileRenderFormat = Literal["frontmatter_markdown", "cursor_plaintext"]
 CommandFileScope = Literal["global", "project"]
 FileTreeAvailability = Literal["cli", "cli_or_app"]
 FileTreeLayout = Literal["flat", "categorized"]
+InstallProbe: TypeAlias = str | tuple[str, ...]
 PathResolver = Callable[[ResolutionContext], Path]
 ScopedPathResolver = Callable[[ResolutionContext, str], Path]
 SubtreePath: TypeAlias = tuple[str, ...]
 SubtreePathResolver = Callable[[ResolutionContext], SubtreePath]
+
+
+def is_cli_available(probe: InstallProbe, *, path: str | None) -> bool:
+    executables = (probe,) if isinstance(probe, str) else probe
+    return any(shutil.which(executable, path=path) is not None for executable in executables)
 
 
 @dataclass(frozen=True)
@@ -211,7 +218,7 @@ class HarnessDefinition:
     harness: str
     label: str
     logo_key: str | None
-    install_probe: str
+    install_probe: InstallProbe
     support_tier: SupportTier = "best_effort"
     family_support_tiers: Mapping[FamilyKey, SupportTier] = field(default_factory=dict)
     bindings: Mapping[FamilyKey, BindingProfile] = field(default_factory=dict)
@@ -268,8 +275,10 @@ __all__ = [
     "FileTreeDiscoveryRoot",
     "HarnessDefinition",
     "HarnessStatus",
+    "InstallProbe",
     "PathResolver",
     "SubtreePath",
     "SubtreePathResolver",
     "SupportTier",
+    "is_cli_available",
 ]

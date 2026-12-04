@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -18,6 +17,7 @@ from harness_asset_manager.harness import (
     HarnessKernelService,
     ResolutionContext,
 )
+from harness_asset_manager.harness.contracts import is_cli_available
 
 from .contracts import (
     HookHarnessAdapter,
@@ -246,7 +246,7 @@ class FileBackedHooksAdapter(HookHarnessAdapter):
         return None
 
     def _is_installed(self) -> bool:
-        return shutil.which(self._install_probe, path=self._path_env) is not None
+        return is_cli_available(self._install_probe, path=self._path_env)
 
     def _lock_path(self, config_path: Path) -> Path:
         return config_path.with_suffix(config_path.suffix + ".lock")

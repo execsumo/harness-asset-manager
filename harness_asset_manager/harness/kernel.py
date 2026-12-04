@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 from dataclasses import dataclass
 
 from .catalog import (
@@ -14,6 +13,7 @@ from .contracts import (
     FileTreeBindingProfile,
     HarnessDefinition,
     HarnessStatus,
+    is_cli_available,
 )
 from .resolution import ResolutionContext, resolve_context
 from .support_store import HarnessSupportStore
@@ -104,11 +104,7 @@ class HarnessKernelService:
         definition: HarnessDefinition,
         skills_binding: BindingProfile | None,
     ) -> bool:
-        cli_available = shutil.which(
-            definition.install_probe,
-            path=self.context.env.get("PATH"),
-        ) is not None
-        if cli_available:
+        if is_cli_available(definition.install_probe, path=self.context.env.get("PATH")):
             return True
         if not isinstance(skills_binding, FileTreeBindingProfile):
             return False
