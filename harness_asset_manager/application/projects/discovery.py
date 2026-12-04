@@ -421,7 +421,10 @@ def _read_file(fd: int, name: str, logical_name: str, limit: int, budget: _ScanB
     return RevisionFile(logical_name, probe.content, bool(before.st_mode & stat.S_IXUSR))
 
 
-def _read_package(parent_fd: int, name: str, device: int, budget: _ScanBudget) -> list[RevisionFile]:
+def _read_package(
+    parent_fd: int, name: str, device: int, budget: _ScanBudget, *,
+    stamps: dict[str, tuple[int, ...]] | None = None,
+) -> list[RevisionFile]:
     files: list[RevisionFile] = []
     entries_left = _MAX_PACKAGE_ENTRIES
     bytes_left = _MAX_PACKAGE_BYTES
@@ -433,6 +436,8 @@ def _read_package(parent_fd: int, name: str, device: int, budget: _ScanBudget) -
         with ExitStack() as stack:
             fd = _open_child(stack, parent, name, device)
             initial = _stamp(os.fstat(fd))
+            if stamps is not None:
+                stamps[prefix] = initial
             children = _names(fd, entries_left, budget)
             entries_left -= len(children)
             if len({_fold(child) for child in children}) != len(children):
@@ -448,6 +453,10 @@ def _read_package(parent_fd: int, name: str, device: int, budget: _ScanBudget) -
                 if info.st_size > bytes_left:
                     raise MutationError("Skill package exceeds the total byte limit.", 422)
                 file = _read_file(fd, child, logical_name, min(file_limit, bytes_left), budget)
+                if stamps is not None:
+                    if _stamp(info) != _stamp(os.stat(child, dir_fd=fd, follow_symlinks=False)):
+                        raise MutationError("Skill package changed during discovery.", 409)
+                    stamps[logical_name] = _stamp(info)
                 bytes_left -= len(file.content)
                 files.append(file)
             if (initial != _stamp(os.fstat(fd))

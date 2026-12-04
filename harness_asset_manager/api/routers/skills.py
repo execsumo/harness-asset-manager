@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from harness_asset_manager.api.deps import get_container
+from harness_asset_manager.api.deps import get_container, get_user_read_container
 from harness_asset_manager.api.schemas import (
     AttachAgentsRequest,
     AttachAgentsResponse,
@@ -27,8 +27,11 @@ router = APIRouter(prefix="/api/skills")
 
 
 @router.get("", response_model=SkillsPageResponse)
-def list_skills(include_archived: bool = False, container: BackendContainer = Depends(get_container)) -> dict[str, object]:
-    return container.skills_queries.list_skills(include_archived=include_archived)
+def list_skills(
+    include_archived: bool = False, snapshot: bool = False,
+    container: BackendContainer = Depends(get_user_read_container),
+) -> dict[str, object]:
+    return container.skills_queries.list_skills(include_archived=include_archived, snapshot=snapshot)
 
 
 @router.post("", response_model=CreateSkillResponse)
@@ -46,8 +49,10 @@ def create_skill(
 
 
 @router.get("/{skill_ref}/source-status", response_model=SkillSourceStatusResponse)
-def get_skill_source_status(skill_ref: str, container: BackendContainer = Depends(get_container)) -> dict[str, object]:
-    payload = container.skills_queries.get_skill_source_status(skill_ref)
+def get_skill_source_status(
+    skill_ref: str, snapshot: bool = False, container: BackendContainer = Depends(get_user_read_container),
+) -> dict[str, object]:
+    payload = container.skills_queries.get_skill_source_status(skill_ref, snapshot=snapshot)
     if payload is None:
         raise HTTPException(
             status_code=404,
@@ -57,8 +62,10 @@ def get_skill_source_status(skill_ref: str, container: BackendContainer = Depend
 
 
 @router.get("/{skill_ref}", response_model=SkillDetailResponse)
-def get_skill_detail(skill_ref: str, container: BackendContainer = Depends(get_container)) -> dict[str, object]:
-    payload = container.skills_queries.get_skill_detail(skill_ref)
+def get_skill_detail(
+    skill_ref: str, snapshot: bool = False, container: BackendContainer = Depends(get_user_read_container),
+) -> dict[str, object]:
+    payload = container.skills_queries.get_skill_detail(skill_ref, snapshot=snapshot)
     if payload is None:
         raise HTTPException(
             status_code=404,

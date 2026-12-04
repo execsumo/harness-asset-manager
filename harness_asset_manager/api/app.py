@@ -48,6 +48,7 @@ from .routers import (
     marketplace,
     mcp,
     permissions,
+    project_editing,
     project_effects,
     project_transfers,
     projects,
@@ -197,12 +198,14 @@ def create_app(
     app.include_router(health.router)
     app.include_router(configs.router)
     app.include_router(projects.router)
+    app.include_router(project_editing.read_router)
     if enable_project_transfers or enable_project_user_imports or enable_project_preference_copies:
         app.state.project_store_lock_workers = CapacityLimiter(1)
     if enable_project_transfers:
         app.state.get_project_transfers = _project_transfer_provider()
         app.state.get_project_transfers(container)
         app.include_router(project_transfers.router)
+        app.include_router(project_editing.asset_write_router)
     if enable_project_user_imports or enable_project_preference_copies:
         app.state.get_project_effects = _project_effect_provider(
             imports_enabled=enable_project_user_imports, preferences_enabled=enable_project_preference_copies,
@@ -212,6 +215,7 @@ def create_app(
             app.include_router(project_effects.import_router)
         if enable_project_preference_copies:
             app.include_router(project_effects.preference_router)
+            app.include_router(project_editing.preference_write_router)
     app.include_router(settings.router)
     app.include_router(skills.router)
     app.include_router(slash_commands.router)
