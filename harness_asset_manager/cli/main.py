@@ -160,6 +160,14 @@ def add_server_options(parser: argparse.ArgumentParser) -> None:
         "--enable-project-transfers", action="store_true",
         help="Enable local project asset install, update, and resync for this server launch.",
     )
+    parser.add_argument(
+        "--enable-project-user-imports", action="store_true",
+        help="Enable local, create-only imports from projects into the User store.",
+    )
+    parser.add_argument(
+        "--enable-project-preference-copies", action="store_true",
+        help="Enable local copies of allowlisted Claude preferences between scopes.",
+    )
     parser.add_argument("--socket-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument(
         "--tailnet",
@@ -300,6 +308,8 @@ def serve_command(args: argparse.Namespace) -> int:
         tailnet_port=resolved_tailnet_port(args, env),
         hermes_compat=args.hermes_compat,
         enable_project_transfers=args.enable_project_transfers,
+        enable_project_user_imports=args.enable_project_user_imports,
+        enable_project_preference_copies=args.enable_project_preference_copies,
     )
 
 
@@ -351,6 +361,8 @@ def start_command(args: argparse.Namespace) -> int:
         *tailnet_port_args(args.tailnet_port),
         *(["--hermes-compat"] if args.hermes_compat else ["--no-hermes-compat"]),
         *(["--enable-project-transfers"] if args.enable_project_transfers else []),
+        *(["--enable-project-user-imports"] if args.enable_project_user_imports else []),
+        *(["--enable-project-preference-copies"] if args.enable_project_preference_copies else []),
     )
     try:
         with log_path.open("ab") as log_file:

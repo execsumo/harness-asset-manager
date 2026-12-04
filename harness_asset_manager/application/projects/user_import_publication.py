@@ -18,12 +18,15 @@ from .user_imports import ImportPublicationPlan, ImportStage
 
 
 class JournaledUserImportPublication:
-    def __init__(self, root: Path, journal: JournaledPublisher) -> None:
+    def __init__(
+        self, root: Path, journal: Callable[[], JournaledPublisher], *, pending: Callable[[], tuple[UUID, ...]],
+    ) -> None:
         self._root = root
         self._journal = journal
+        self._pending = pending
 
     def pending(self) -> tuple[UUID, ...]:
-        return self._journal.pending()
+        return self._pending()
 
     def apply(self, plan: ImportPublicationPlan, *, before_publish: Callable[[ImportStage], None]) -> UUID:
         try:
@@ -33,8 +36,8 @@ class JournaledUserImportPublication:
             )
             logical = (self._relative(plan.asset.logical_path), self._relative(plan.receipt.logical_path))
             stages: dict[PurePosixPath, ImportStage] = {writes[0].path: "asset", writes[1].path: "receipt"}
-            with _family_locks(plan.locks):
-                return self._journal.apply(
+            with publication_locks(plan.locks):
+                return self._journal().apply(
                     writes, before_publish=lambda path: before_publish(stages[path]),
                     purpose="user_import", logical_paths=logical,
                 )
@@ -46,8 +49,8 @@ class JournaledUserImportPublication:
     ) -> None:
         try:
             logical = (self._relative(asset), self._relative(receipt))
-            with _family_locks(locks):
-                self._journal.recover(transaction_id, purpose="user_import", confirm_logical_paths=logical)
+            with publication_locks(locks):
+                self._journal().recover(transaction_id, purpose="user_import", confirm_logical_paths=logical)
         except (OSError, ValueError):
             raise MutationError("User import requires recovery.", 409, code="recovery_required") from None
 
@@ -59,11 +62,14 @@ class JournaledUserImportPublication:
 
 
 @contextmanager
-def _family_locks(paths: tuple[Path, ...]) -> Iterator[None]:
+def publication_locks(paths: tuple[Path, ...], *, expected_parent: FileIdentity | None = None) -> Iterator[None]:
     """Acquire the same advisory locks as existing User mutation services."""
     with ExitStack() as stack:
         for path in paths:
             parent = stack.enter_context(open_directory(path.parent))
+            parent_identity = FileIdentity.from_stat(os.fstat(parent))
+            if expected_parent is not None and parent_identity != expected_parent:
+                raise MutationError("The settings directory changed after preview.", 409, code="stale_preview")
             descriptor = os.open(
                 path.name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=parent,
             )
@@ -74,7 +80,7 @@ def _family_locks(paths: tuple[Path, ...]) -> Iterator[None]:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
             with open_directory(path.parent) as current:
                 if (
-                    FileIdentity.from_stat(os.fstat(current)) != FileIdentity.from_stat(os.fstat(parent))
+                    FileIdentity.from_stat(os.fstat(current)) != parent_identity
                     or FileIdentity.from_stat(os.stat(path.name, dir_fd=current, follow_symlinks=False))
                     != FileIdentity.from_stat(opened)
                 ):

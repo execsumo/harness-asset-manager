@@ -8,7 +8,7 @@ import { sameLocator, type ProjectActionRequest } from "./actions";
 import { captureProjectRevision, checkProjectUpdates, projectTransferWriter, reconnectProjectSource } from "./api";
 import { describeLocator, ProjectActionDialog } from "./ProjectActions";
 import {
-  projectFamilies, projectHarnessLabels, projectKeys, readScopedProjectInventory,
+  projectSlugPattern, projectFamilies, projectHarnessLabels, projectKeys, readScopedProjectInventory,
   type ProjectAsset, type ProjectAssetsInventory, type ProjectInventoryLocator, type ProjectInventoryReader, type ProjectRegistry,
 } from "./model";
 
@@ -17,7 +17,7 @@ type TransferRequest = Extract<ProjectActionRequest, { operation: "install" | "u
 type UpdateCheck = Awaited<ReturnType<typeof checkProjectUpdates>>;
 type SourceContext = { inventory: ProjectAssetsInventory; registry: ProjectRegistry; readInventory: ProjectInventoryReader };
 
-const slugPattern = String.raw`[a-z0-9](?:[a-z0-9_\-]{0,126}[a-z0-9])?`;
+const slugPattern = projectSlugPattern;
 const slugRegex = new RegExp(`^${slugPattern}$`);
 const digestRegex = /^sha256:[0-9a-f]{64}$/;
 const button = "action-pill action-pill--md";

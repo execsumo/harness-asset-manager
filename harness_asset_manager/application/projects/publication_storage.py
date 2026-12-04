@@ -24,29 +24,40 @@ class PublicationStorage:
     def journal_for(
         self, project_id: UUID | None, root: Path, root_identity: FileIdentity,
     ) -> JournaledPublisher:
-        with self._open_scope(project_id, root_identity, create=True) as (directory, identity):
+        return self._journal("user" if project_id is None else project_id.hex, root, root_identity)
+
+    def user_import_journal(self, root: Path, root_identity: FileIdentity, *, store_key: str | None = None) -> JournaledPublisher:
+        return self._journal(_user_import_scope(store_key), root, root_identity)
+
+    def _journal(self, scope: str, root: Path, root_identity: FileIdentity) -> JournaledPublisher:
+        with self._open_scope(scope, root_identity, create=True) as (directory, identity):
             return JournaledPublisher(root, root_identity, directory, identity)
 
     def pending(
         self, project_id: UUID | None, root: Path, root_identity: FileIdentity,
     ) -> tuple[UUID, ...]:
+        return self._pending("user" if project_id is None else project_id.hex, root, root_identity)
+
+    def pending_user_imports(self, root: Path, root_identity: FileIdentity, *, store_key: str | None = None) -> tuple[UUID, ...]:
+        return self._pending(_user_import_scope(store_key), root, root_identity)
+
+    def _pending(self, scope: str, root: Path, root_identity: FileIdentity) -> tuple[UUID, ...]:
         with ExitStack() as stack:
             try:
-                directory, identity = stack.enter_context(self._open_scope(project_id, root_identity, create=False))
+                directory, identity = stack.enter_context(self._open_scope(scope, root_identity, create=False))
             except FileNotFoundError:
                 return ()
             return JournaledPublisher(root, root_identity, directory, identity).pending()
 
     @contextmanager
     def _open_scope(
-        self, project_id: UUID | None, root_identity: FileIdentity, *, create: bool,
+        self, scope: str, root_identity: FileIdentity, *, create: bool,
     ) -> Iterator[tuple[Path, FileIdentity]]:
-        scope = "user" if project_id is None else project_id.hex
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         with ExitStack() as stack:
             try:
                 fd = stack.enter_context(open_directory(self._local_directory))
-                if os.fstat(fd).st_dev != root_identity.device:
+                if create and os.fstat(fd).st_dev != root_identity.device:
                     raise MutationError("A same-filesystem recovery directory is unavailable.", 422)
                 for name in (_DIRECTORY, scope):
                     if create:
@@ -71,6 +82,14 @@ class PublicationStorage:
             except (OSError, ValueError):
                 raise MutationError("Publication storage could not be opened safely.", 422) from None
             yield self._local_directory / _DIRECTORY / scope, FileIdentity.from_stat(os.fstat(fd))
+
+
+def _user_import_scope(store_key: str | None) -> str:
+    if store_key is None:
+        return "user-import"
+    if len(store_key) != 64 or any(char not in "0123456789abcdef" for char in store_key):
+        raise ValueError("Invalid User store identity.")
+    return f"user-import-{store_key}"
 
 
 def verify_project_preference_candidate(

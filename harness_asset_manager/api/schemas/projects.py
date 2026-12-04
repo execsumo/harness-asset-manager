@@ -61,6 +61,12 @@ class ProjectRegistryResponse(ProjectModel):
     projects: list[ProjectRecord]
     targets: list[ProjectTarget]
     transferWritesAvailable: StrictBool = Field(default_factory=bool)
+    userImportWritesAvailable: StrictBool = Field(
+        default_factory=bool, description="Create-only canonical User imports are enabled.",
+    )
+    preferenceCopyWritesAvailable: StrictBool = Field(
+        default_factory=bool, description="The local allowlisted Claude preference copy routes are enabled.",
+    )
 
 
 class UserScope(ProjectModel):
@@ -164,6 +170,13 @@ class ProjectTransferPreviewRequest(AssetPreviewRequest):
     operation: Literal["install", "update", "resync"]
 
 
+class UserImportPreviewRequest(ProjectModel):
+    operation: Literal["import_to_user"]
+    source: AssetLocator
+    destination: AssetLocator
+    revision: Digest | None = None
+
+
 class PreferencePreviewRequest(ProjectModel):
     operation: Literal["copy_preferences"]
     source: PreferenceLocator
@@ -221,6 +234,29 @@ class ApplyRequest(ProjectModel):
         default_factory=bool,
         description="Explicit confirmation of the reviewed replacement. Required when effect is replace.",
     )
+
+
+class ConfirmedProjectEffect(ProjectModel):
+    confirmed: Literal[True]
+
+    @field_validator("confirmed", mode="before")
+    @classmethod
+    def explicit_confirmation(cls, value: object) -> object:
+        if value is not True:
+            raise ValueError("Explicit confirmation is required.")
+        return value
+
+
+class UserImportApplyRequest(ConfirmedProjectEffect):
+    token: UUID
+    source: AssetLocator
+    destination: AssetLocator
+
+
+class PreferenceApplyRequest(ConfirmedProjectEffect):
+    token: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    source: PreferenceLocator
+    destination: PreferenceLocator
 
 
 class AffectedTarget(ProjectModel):

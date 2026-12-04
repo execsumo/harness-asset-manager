@@ -66,6 +66,7 @@ export const projectRootLabels = {
 } satisfies Record<Project["rootStatus"], string>;
 
 export const projectFamilyOrder = Object.keys(projectFamilies) as ProjectFamily[];
+export const projectSlugPattern = String.raw`[a-z0-9](?:[a-z0-9_\-]{0,126}[a-z0-9])?`;
 export const PROJECT_SETTINGS_PATH = "/settings/projects";
 export const PROJECT_ADD_PATH = `${PROJECT_SETTINGS_PATH}?add=1`;
 export const PROJECT_WORKSPACE_ROUTE = "/projects/:projectId/:family?/:harness?";

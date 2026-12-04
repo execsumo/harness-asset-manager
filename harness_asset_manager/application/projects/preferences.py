@@ -165,12 +165,18 @@ class ProjectPreferencesService:
             self._pending[token] = _Pending(anchor, expires_at, source, destination, origin.stamp, target.stamp)
         return PreferencePreview(token, expires_at, destination, target.path, effect, changes)
 
-    def apply(self, project_id: UUID, token: str) -> PreferenceApplyResult:
+    def apply(
+        self, project_id: UUID, token: str, *,
+        endpoints: tuple[PreferenceLocator, PreferenceLocator] | None = None,
+    ) -> PreferenceApplyResult:
         pending: _Pending | None = None
         try:
             with self._pending_lock:
                 entry = self._pending.get(token)
-                if entry is None or entry.anchor != project_id or entry.expires_at <= self._now():
+                if (
+                    entry is None or entry.anchor != project_id or entry.expires_at <= self._now()
+                    or (endpoints is not None and endpoints != (entry.source, entry.destination))
+                ):
                     raise _stale()
                 pending = self._pending.pop(token)
             result = self._apply(pending)
@@ -194,7 +200,10 @@ class ProjectPreferencesService:
             def revalidate() -> None:
                 # Reopen both endpoints after staging and the Git policy check.
                 with self._open(pending.destination) as current_target, self._open(pending.source) as current_source:
-                    if (current_source.stamp, current_target.stamp) != (source.stamp, target.stamp):
+                    if (
+                        self._now() >= pending.expires_at
+                        or (current_source.stamp, current_target.stamp) != (source.stamp, target.stamp)
+                    ):
                         raise _stale()
 
             try:

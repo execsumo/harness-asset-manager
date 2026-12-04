@@ -4,7 +4,8 @@ import type { ProjectInventory, ProjectInventoryLocator, ProjectRegistry, Projec
 type Schema = components["schemas"];
 export type ProjectActionRequest = (Schema["AssetPreviewRequest"] & {
   operation: "install" | "update" | "resync";
-}) | Schema["PreferencePreviewRequest"];
+}) | Schema["PreferencePreviewRequest"] | Schema["UserImportPreviewRequest"];
+export type ProjectEffectRequest = Extract<ProjectActionRequest, { operation: "import_to_user" | "copy_preferences" }>;
 export type ProjectActionPreview = Schema["AssetPreview"] | Schema["PreferencePreview"];
 export type ProjectActionLocator = ProjectActionRequest["destination"];
 export type ProjectPreferenceKey = Schema["PreferenceLocator"]["keys"][number];
@@ -12,7 +13,7 @@ const preferenceKeys = ["showTurnDuration", "spinnerTipsEnabled"] satisfies Proj
 
 export interface ProjectWriter {
   preview(projectId: string, request: ProjectActionRequest, signal: AbortSignal): Promise<ProjectActionPreview>;
-  apply(projectId: string, request: Schema["ApplyRequest"]): Promise<Schema["ApplyResult"]>;
+  apply(projectId: string, request: Schema["ApplyRequest"], effect?: ProjectEffectRequest): Promise<Schema["ApplyResult"]>;
 }
 
 export interface ProjectActions {
@@ -58,6 +59,12 @@ export function actionFitsInventory(option: ProjectActionRequest, locator: Proje
       && destination.keys.every((key) => preferenceKeys.includes(key) && target.preferenceKeys.includes(key));
   }
   const { destination, source } = option;
+  if (option.operation === "import_to_user") {
+    return inventory.family !== "configs" && inView(option.source) && option.destination.scope.kind === "user"
+      && option.source.harness === option.destination.harness && option.source.family === option.destination.family
+      && inventory.items.some((item) => sameLocator(item.locator, option.source)
+        && (item.localStatus === "unmanaged" || item.localStatus === "pinned"));
+  }
   if (!inView(destination) || inventory.family === "configs") return false;
   const asset = inventory.items.find((item) => sameLocator(item.locator, destination));
   if (option.operation === "install") {
@@ -76,6 +83,9 @@ export function previewMatches(request: ProjectActionRequest, preview: ProjectAc
       request.destination.keys.includes(key) && (before === null || typeof before === "boolean") && typeof after === "boolean");
   }
   if (request.operation === "copy_preferences" || preview.operation === "copy_preferences") return false;
+  if (request.operation === "import_to_user") {
+    return preview.effect === "create" && (!request.revision || preview.pin.revision === request.revision);
+  }
   if (preview.effect !== "no_change" && (preview.effect === "link") !== request.linkExisting) return false;
   if (request.operation !== "resync") return preview.pin.revision === request.revision;
   const pin = inventory.family !== "configs"

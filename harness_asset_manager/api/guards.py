@@ -34,10 +34,11 @@ import secrets
 from urllib.parse import urlsplit
 
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _MUTATION_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _LOOPBACK_HOSTNAMES = frozenset({"localhost", "localhost."})
+_MAX_PROJECT_EFFECT_BODY = 8 * 1024
 
 
 def _extract_hostname(host: str) -> str:
@@ -236,4 +237,40 @@ class ProjectLocalOnlyMiddleware:
             )
             await response(scope, receive, send)
             return
+        parts = scope["path"].rstrip("/").split("/")
+        if (
+            scope["method"] == "POST" and len(parts) == 6
+            and parts[4] in {"import-to-user", "copy-preferences"} and parts[5] in {"preview", "apply"}
+        ):
+            await _bounded_project_effect(self.app, scope, receive, send)
+            return
         await self.app(scope, receive, send)
+
+
+async def _bounded_project_effect(app: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+    body = bytearray()
+    while True:
+        message = await receive()
+        if message["type"] == "http.disconnect":
+            return
+        chunk = message.get("body", b"")
+        if len(body) + len(chunk) > _MAX_PROJECT_EFFECT_BODY:
+            response = JSONResponse(
+                {"code": "request_too_large", "error": "Project request exceeds the size limit."}, status_code=413,
+            )
+            await response(scope, receive, send)
+            return
+        body.extend(chunk)
+        if not message.get("more_body", False):
+            break
+
+    buffered = True
+
+    async def receive_body() -> Message:
+        nonlocal buffered
+        if buffered:
+            buffered = False
+            return {"type": "http.request", "body": bytes(body), "more_body": False}
+        return await receive()
+
+    await app(scope, receive_body, send)

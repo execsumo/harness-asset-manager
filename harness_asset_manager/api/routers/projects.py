@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, Response
 
 from harness_asset_manager.api.deps import get_container
+from harness_asset_manager.api.project_effects import project_effects_for
 from harness_asset_manager.api.routers.project_transfers import (
     optional_project_transfers,
 )
@@ -72,6 +73,7 @@ def _present(registry: ProjectRegistry, project: Project) -> ProjectRecord:
 
 @router.get("", response_model=ProjectRegistryResponse)
 def list_projects(request: Request, registry: ProjectRegistry = Depends(_registry)) -> ProjectRegistryResponse:
+    effects = project_effects_for(request)
     return ProjectRegistryResponse(
         projects=[_present(registry, project) for project in registry.list()],
         targets=[
@@ -82,6 +84,8 @@ def list_projects(request: Request, registry: ProjectRegistry = Depends(_registr
             for entry in PROJECT_CAPABILITIES
         ],
         transferWritesAvailable=optional_project_transfers(request) is not None,
+        userImportWritesAvailable=effects is not None and effects.imports is not None,
+        preferenceCopyWritesAvailable=effects is not None and effects.preferences is not None,
     )
 
 
@@ -129,6 +133,16 @@ def project_inventory(
             if error.code != "recovery_required":
                 raise
             recovery_required = True
+    effects = project_effects_for(request) if transfers is None else None
+    if effects is not None:
+        project = registry.get(project_id)
+        with registry.open_checkout(project_id, harness, family):
+            try:
+                recovery_required = bool(effects.storage.pending(project_id, project.root, project.identity.root))
+            except MutationError as error:
+                if error.code != "recovery_required":
+                    raise
+                recovery_required = True
     if family == "configs":
         if harness != "claude":
             raise MutationError("That harness and family have no project target.", 422)
