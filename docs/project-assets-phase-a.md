@@ -69,3 +69,7 @@ Transfer tests independently staged and committed an installed file and its lock
 Launch a local server using `harnessam serve --enable-project-transfers` to enable the guarded project-destination API. Use the same flag with `start` when starting a new background server. The registry and inventory work without the flag, and the project API rejects remote requests with or without it. The flag covers install, update, and resync into projects. User import and preference copies have separate publication paths.
 
 Moving the User store moves its revision snapshots. Switching to another store uses that store's snapshots and requires a fresh transfer preview. Project registrations stay in their machine-local directory across either operation.
+
+## Interrupted publication
+
+When a checkout reports that it requires recovery, preserve its live files and the matching transaction directory before making manual edits. The checkout journal is under `project-publication/<project UUID without hyphens>` next to `project-registry.json`. Each transaction has its own directory. Its `intent-…` file identifies the affected paths and the expected staged and displaced objects. Numbered entries may contain the staged payload or the displaced local file. Keep the journal private because those entries may contain complete local files.
