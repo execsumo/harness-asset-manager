@@ -5,6 +5,7 @@
   "license": "MIT",
   "private": false,
   "bin": {
+    "ham": "bin/harness-asset-manager.js",
     "harnessam": "bin/harness-asset-manager.js"
   },
   "scripts": {
