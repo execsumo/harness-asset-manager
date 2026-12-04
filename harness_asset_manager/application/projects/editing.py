@@ -220,7 +220,7 @@ class ProjectAssetEditing:
                         raise stale_edit()
 
             storage.journal_for(project.id, project.root, project.identity.root).apply(
-                (write,), before_publish=before_publish, purpose="asset_transfer",
+                (write,), before_publish=before_publish, purpose="project_asset_edit", logical_paths=(primary,),
             )
         # Open the published document afresh to obtain the new filesystem stamp.
         result = self._read(project, locator, path)

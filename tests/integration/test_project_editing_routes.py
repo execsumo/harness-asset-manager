@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import stat
@@ -13,12 +14,14 @@ from uuid import uuid4
 
 from harness_asset_manager.api.app import create_app
 from harness_asset_manager.application import build_backend_container
+from harness_asset_manager.application.projects import filesystem
 from harness_asset_manager.application.projects.filesystem import JournaledPublisher
 from harness_asset_manager.application.projects.lockfile import (
     LOCKFILE_NAME,
     InstallPin,
     encode_lockfile,
 )
+from harness_asset_manager.application.projects.registry import registry_path
 from harness_asset_manager.application.skills.marketplace import MarketplaceCatalog
 from tests.integration.test_api_token import asgi_request
 from tests.support.fake_home import create_fake_home_spec, seed_skill_package
@@ -27,6 +30,13 @@ from tests.unit.test_project_registry import file_snapshot, git
 _SKILL = b"---\nname: demo\ndescription: Demo skill\n---\nProject skill\n"
 _AGENT = b"---\nname: Demo\ndescription: Demo agent\nskills: [demo]\n---\nProject agent\n"
 _COMMAND = b"---\ndescription: Demo command\n---\nProject command\n"
+_write = filesystem._write
+
+
+def _fail_complete(fd, name, content, mode=0o600):
+    if name == "complete":
+        raise OSError("fixture interruption after publication")
+    _write(fd, name, content, mode)
 
 
 def _put(path: Path, content: bytes) -> Path:
@@ -65,7 +75,7 @@ class _ProjectRoutesFixture(unittest.IsolatedAsyncioTestCase):
             headers={"Host": "localhost", "Content-Type": "application/json", **(headers or {})}, client=client,
         )
         self.assertEqual(code, status, raw)
-        return json.loads(raw)
+        return json.loads(raw) if raw else None
 
     async def checkout(self, name: str):
         root = self.spec.home / name
@@ -171,6 +181,116 @@ class ProjectEditRoutesTests(_ProjectRoutesFixture):
             self.route(target, project=project),
             {"content": content, "expectedDigest": expected, **extra}, method="PUT", status=status,
         )
+
+    def retained_transaction(self, entry) -> Path:
+        paths = self.container.paths
+        registry = registry_path(paths.state_dir, paths.data_dir, paths.default_data_dir)
+        assert registry is not None
+        return registry.parent / entry["retainedPath"]
+
+    async def test_recovery_confirms_only_matching_live_and_retained_edit(self) -> None:
+        for case in ("unchanged", "live", "retained", "spelling"):
+            with self.subTest(case=case):
+                root, project, _ = await self.checkout(f"recovery-{case}")
+                target = "claude/skills/demo"
+                primary = ".claude/skills/demo/SKILL.md"
+                live = _put(root / primary, _SKILL)
+                original = live.stat().st_ino
+                a = await self.request(self.route(target, project=project))
+                updated = _SKILL + b"Updated.\n"
+                with patch.object(filesystem, "_write", side_effect=_fail_complete):
+                    error = await self.save(target, updated.decode(), a["digest"], project=project, status=409)
+                self.assertEqual(error["code"], "recovery_required")
+                recovery = f"/api/projects/{project}/recovery"
+                (entry,) = (await self.request(recovery))["transactions"]
+                self.assertEqual((entry["purpose"], entry["status"], entry["relativePaths"]),
+                                 ("project_asset_edit", "confirmable", [primary]))
+                transaction = self.retained_transaction(entry)
+                retained = transaction / "0"
+                self.assertEqual(live.read_bytes(), updated)
+                self.assertEqual(retained.read_bytes(), _SKILL)
+                self.assertEqual(retained.stat().st_ino, original)
+                confirm = f"{recovery}/{entry['transactionId']}/confirm"
+                if case != "unchanged":
+                    # An outside edit after GET must be discovered afresh by POST.
+                    if case == "spelling":
+                        moved = live.rename(live.with_name("temp.md"))
+                        moved.rename(live.with_name("skill.md"))
+                    else:
+                        (live if case == "live" else retained).write_bytes(b"outside bytes")
+                    before = (_tree(root), _tree(transaction))
+                    with patch.object(filesystem, "_NativeRename", side_effect=AssertionError("replayed edit")):
+                        await self.request(confirm, {"confirmed": True}, method="POST", status=409)
+                    (changed,) = (await self.request(recovery))["transactions"]
+                    self.assertEqual((changed["purpose"], changed["status"]), ("project_asset_edit", "manual"))
+                    self.assertEqual((_tree(root), _tree(transaction)), before)
+                    continue
+
+                before = (_tree(root), file_snapshot(transaction), live.stat().st_ino)
+                with patch.object(filesystem, "_NativeRename", side_effect=AssertionError("replayed edit")):
+                    for _ in range(2):
+                        await self.request(confirm, {"confirmed": True}, method="POST", status=204)
+                self.assertEqual((await self.request(recovery))["transactions"], [])
+                self.assertEqual((_tree(root), file_snapshot(transaction), live.stat().st_ino),
+                                 (before[0], {**before[1], "complete": b""}, before[2]))
+                self.assertEqual(retained.stat().st_ino, original)
+
+    async def test_recovery_of_missing_parent_create_requires_published_subtree(self) -> None:
+        rename = filesystem._NativeRename.__call__
+
+        def fail_publication(native, src, source, dst, target, *, exchange):
+            if target == ".agents":
+                raise OSError("fixture interruption before publication")
+            rename(native, src, source, dst, target, exchange=exchange)
+
+        for project, root, published in ((self.a_id, self.a, True), (self.b_id, self.b, False)):
+            fault = (
+                patch.object(filesystem, "_write", side_effect=_fail_complete) if published else
+                patch.object(filesystem._NativeRename, "__call__", fail_publication)
+            )
+            with fault:
+                error = await self.save("codex/skills/demo", _SKILL.decode(), None,
+                                        project=project, expectedLocationRevision=self.generation, status=409)
+            self.assertEqual(error["code"], "recovery_required")
+            recovery = f"/api/projects/{project}/recovery"
+            (entry,) = (await self.request(recovery))["transactions"]
+            self.assertEqual(entry["relativePaths"], [".agents/skills/demo/SKILL.md"])
+            self.assertEqual(entry["status"], "confirmable" if published else "manual")
+            live = root / entry["relativePaths"][0]
+            tx = self.retained_transaction(entry)
+            confirm = f"{recovery}/{entry['transactionId']}/confirm"
+            before = (_tree(root), file_snapshot(tx))
+            await self.request(confirm, {"confirmed": True}, method="POST", status=204 if published else 409)
+            self.assertEqual(_tree(root), before[0])
+            if published:
+                self.assertEqual(live.read_bytes(), _SKILL)
+                self.assertEqual(file_snapshot(tx), {**before[1], "complete": b""})
+                self.assertFalse((tx / "0").exists())
+            else:
+                self.assertFalse((root / ".agents").exists())
+                self.assertEqual((tx / "0/skills/demo/SKILL.md").read_bytes(), _SKILL)
+                self.assertEqual(file_snapshot(tx), before[1])
+
+    async def test_recovery_rejects_ancestor_that_does_not_compose_declared_primary(self) -> None:
+        with patch.object(filesystem, "_write", side_effect=_fail_complete):
+            await self.save("codex/skills/demo", _SKILL.decode(), None, expectedLocationRevision=self.generation,
+                            status=409)
+        recovery = f"/api/projects/{self.a_id}/recovery"
+        (entry,) = (await self.request(recovery))["transactions"]
+        self.assertEqual(entry["status"], "confirmable")
+        tx = self.retained_transaction(entry)
+        intent, = tx.glob("intent-*")
+        data = json.loads(intent.read_bytes())
+        data["logical_paths"] = [".agents/skills/other/SKILL.md"]
+        payload = json.dumps(data).encode()
+        intent.write_bytes(payload)
+        intent.rename(tx / f"intent-{hashlib.sha256(payload).hexdigest()}")
+
+        before = (_tree(self.a), _tree(tx))
+        (changed,) = (await self.request(recovery))["transactions"]
+        self.assertEqual(changed["status"], "manual")
+        await self.request(f"{recovery}/{entry['transactionId']}/confirm", {"confirmed": True}, method="POST", status=409)
+        self.assertEqual((_tree(self.a), _tree(tx)), before)
 
     async def test_skill_edit_is_scoped_and_preserves_package_bytes_modes_and_pin(self) -> None:
         relative = ".claude/skills/demo/SKILL.md"
