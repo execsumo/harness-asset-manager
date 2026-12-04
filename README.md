@@ -797,7 +797,7 @@ Every asset family the Web UI manages is also available as a CLI command. Nothin
 
 ### Command Reference
 
-Every command takes `--json` and `--state-dir`. `--harness` names a harness id (`claude`, `codex`, `agy`, `cursor`, `opencode`, `hermes`, `droid`), and `set-harnesses --target enabled|disabled` applies one state to every interactive cell in that row. Run `harnessam <group> <verb> --help` for the full flag list.
+Every command takes `--json`, `--state-dir`, and `--store-dir`. `--harness` names a harness id (`claude`, `codex`, `agy`, `cursor`, `opencode`, `hermes`, `droid`), and `set-harnesses --target enabled|disabled` applies one state to every interactive cell in that row. Run `harnessam <group> <verb> --help` for the full flag list.
 
 **`skills`** — Skills inventory and the skills marketplace.
 
@@ -890,6 +890,10 @@ Every command takes `--json` and `--state-dir`. `--harness` names a harness id (
 | `settings show` | Storage paths, per-harness support and install state, auto-adopt |
 | `settings harness <h> --enable\|--disable` | Turn support for a harness on or off |
 | `settings auto-adopt <agents\|skills\|slash_commands\|mcp\|hooks\|permissions> --enable\|--disable` | Control opt-in automatic adoption and repair |
+| `store show` | Show active portable store directory, pointer config, and source |
+| `store move <path> [--yes]` | Move portable store files to a new directory and repoint live symlinks |
+| `store use <path> [--create]` | Switch to an existing (for example synced) store directory without copying |
+| `store reset [--move] [--yes]` | Reset the store location pointer back to the default `~/.harnessam` directory |
 | `bootstrap [--dry-run] [-y]` | Bootstrap synced store assets onto this device by creating local bindings |
 | `refresh [--sync-all]` | Run inventory pass; `--sync-all` enables auto-adoption & drift reconciliation across all asset families |
 | `configs list` | Captured portable preferences per harness |
@@ -964,65 +968,75 @@ around a hostname mismatch that `--trusted-host` (or auto-detection) solves prec
 
 ## Configuration
 
-On macOS and Linux, app-owned files live under `~/.harnessam`. Explicit XDG overrides remain supported for isolated/test runs. Existing `harnessam` and `harness-asset-manager` directories are migrated automatically on first use.
+On macOS and Linux, Harness Asset Manager defaults to `~/.harnessam` for both device-local state and the portable asset store. Explicit XDG overrides remain supported for isolated/test runs, and existing `harnessam` and `harness-asset-manager` directories are migrated automatically on first use.
 
-### Path Locations
+You can also point Harness Asset Manager at a **user-defined portable store directory** (for example `~/hq/harness`):
 
-Useful macOS paths:
+- **UI**: **Settings → Local storage → Portable store location → Change location**
+- **CLI**: `harnessam store move ~/hq/harness` (moves portable files and repoints live symlinks), `harnessam store use ~/hq/harness` (connects to an already-synced store on another device), `harnessam store reset [--move]`
+- **Device-local pointer file**: `~/.harnessam/store.json` (written automatically by `store move` / `store use` / Settings)
+- **One-off overrides**: `HARNESS_ASSET_MANAGER_STORE_DIR` or `--store-dir <path>` (takes precedence over `store.json` without rewriting it)
 
-- API bearer token: `~/.harnessam/api-token`
-- skills store: `~/.harnessam/skills`
-- agents store: `~/.harnessam/agents`
-- agent binding ledger: `~/.harnessam/bindings.json`
-- agent repair audit log: `~/.harnessam/agents-audit.json`
-- mutation audit journal: `~/.harnessam/audit.log` (append-only JSON Lines)
-- preserved conflicting agent copies: `~/.harnessam/agents/conflicts`
-- MCP manifest: `~/.harnessam/mcp/manifest.json`
-- hooks manifest: `~/.harnessam/hooks/manifest.json`
-- slash command library: `~/.harnessam/slash-commands/commands`
-- slash command sync state: `~/.harnessam/slash-commands/sync-state.json`
-- marketplace cache: `~/.harnessam/marketplace`
-- app settings: `~/.harnessam/settings.json`
+When a custom store directory is active, portable assets and manifests live in the custom store while device-local secrets, logs, caches, and state stay in `~/.harnessam` (`$XDG_STATE_HOME/harnessam` / `$XDG_CONFIG_HOME/harnessam` when XDG overrides are set):
 
-Useful Linux paths:
+- **Portable store** (`~/.harnessam` by default, or your configured store directory such as `~/hq/harness`):
+  - `skills/`, `skills-manifest.json`
+  - `agents/` (including `.codex.toml`, `.hermes.toml`, `.mcp.json` sidecars)
+  - `bindings.json`
+  - `mcp/manifest.json`, `hooks/manifest.json`, `permissions/manifest.json`, `permissions/default-policy.json`
+  - `slash-commands/commands/`, `slash-commands/sync-state.json`
+  - `configs/manifest.json`
+  - `asset-tags.json`, `asset-archive.json`
+  - `settings.json` (unless overridden by `HARNESS_ASSET_MANAGER_SETTINGS_PATH`)
+- **Device-local state** (`~/.harnessam` by default, never moved into the synced store):
+  - `store.json` (custom store pointer)
+  - `api-token` (device API bearer token)
+  - `runtime.json`, `server.log` (daemon PID, port, and server log)
+  - `audit.log`, `agents-audit.json` (device-local journals)
+  - `agents/conflicts/` (local reconciliation conflict snapshots)
+  - `marketplace/` (downloaded marketplace cache)
+  - `bootstrap_dismissal.json` (per-device bootstrap banner dismissal)
 
-- API bearer token: `~/.harnessam/api-token`
-- skills store: `~/.harnessam/skills`
-- agents store: `~/.harnessam/agents`
-- agent binding ledger: `~/.harnessam/bindings.json`
-- agent repair audit log: `~/.harnessam/agents-audit.json`
-- mutation audit journal: `~/.harnessam/audit.log`
-- MCP manifest: `~/.harnessam/mcp/manifest.json`
-- hooks manifest: `~/.harnessam/hooks/manifest.json`
-- slash command library: `~/.harnessam/slash-commands/commands`
-- slash command sync state: `~/.harnessam/slash-commands/sync-state.json`
-- marketplace cache: `~/.harnessam/marketplace`
-- app settings: `~/.harnessam/settings.json`
+Precedence order: `--state-dir` / `HARNESS_ASSET_MANAGER_STATE_DIR` > `--store-dir` / `HARNESS_ASSET_MANAGER_STORE_DIR` > `~/.harnessam/store.json` > `XDG_DATA_HOME` > `~/.harnessam`.
 
 ### Carrying the store between your own devices
 
-The Harness Asset Manager store (`~/.harnessam` on macOS and Linux, or your explicit XDG roots — the same paths described above) is designed to be portable across your own machines using standard dotfile or folder synchronization tools (a Git dotfile repo, Syncthing, Dropbox, iCloud, Nextcloud, rsync). This is a supported workflow, not an accident: every persisted reference that names a file stores it home-relative (`~/...`), so the store survives different usernames, operating systems, and home locations (`/Users/alice` ↔ `/home/bob`).
+The portable store (`~/.harnessam` by default, or a custom directory such as `~/hq/harness`) is designed to sync across your own machines using Git, Syncthing, Dropbox, iCloud, Nextcloud, or `rsync`.
+
+#### Moving an existing store into a synced folder (first machine)
+
+1. Move your store from `~/.harnessam` to your synced folder:
+   ```bash
+   harnessam store move ~/hq/harness
+   ```
+   (Or use **Settings → Portable store location → Change location** in the Web UI.)
+2. HAM copies portable assets, manifests, and settings into `~/hq/harness`, updates `~/.harnessam/store.json`, atomically repoints live harness symlinks, and leaves `api-token`, logs, and caches behind in `~/.harnessam`.
+3. Commit or sync `~/hq/harness` with your other devices.
 
 #### Portable Paths
-All persisted references (such as agent binding ledgers and slash command sync state) store home-relative paths (`~/...`). This allows your store to travel seamlessly between devices with different usernames, operating systems, or home locations (for example, `/Users/alice` on macOS and `/home/bob` on Linux).
+Persisted references store home-relative paths (`~/...`) when under `$HOME`, or `$STORE/...` when the store itself lives outside `$HOME`. That lets the store travel seamlessly across devices with different usernames, operating systems, home paths (`/Users/alice` ↔ `/home/bob`), or even different store locations (`~/hq/harness` ↔ `~/sync/harness`).
 
 #### What to Sync vs Ignore
 
-HAM automatically creates a default `.gitignore` inside `~/.harnessam` on first start to keep sync repositories clean:
+HAM automatically creates a default `.gitignore` inside the store on first start to keep sync repositories clean:
 
 - **Sync (portable assets & configuration)**:
   - `skills/` and `skills-manifest.json` (Skill packages and metadata)
-  - `agents/` (Subagent Markdown definitions)
+  - `agents/` (Subagent Markdown definitions and metadata sidecars)
   - `mcp/manifest.json` (Normalized MCP server configurations)
   - `hooks/manifest.json` (Hook rules)
-  - `permissions/manifest.json` (Denylist policies)
+  - `permissions/manifest.json` and `permissions/default-policy.json` (Denylist policies)
   - `slash-commands/commands/` (Prompt library)
   - `slash-commands/sync-state.json` (Slash command sync state)
   - `bindings.json` (Agent binding cache)
+  - `configs/manifest.json` (Portable harness preferences)
+  - `asset-tags.json`, `asset-archive.json` (Tags and archive state)
   - `settings.json` (App preferences and harness support toggles)
 
 - **Ignore (device-local & ephemeral state)**:
   - `*.lock` (File locks)
+  - `store.json` (Device-local store pointer)
+  - `api-token` (Device-local API bearer token)
   - `runtime.json` (Local server PID and port info)
   - `server.log` (Local daemon log)
   - `*-audit.json*`, `audit.log` (Machine-local activity journals)
@@ -1036,10 +1050,14 @@ HAM automatically creates a default `.gitignore` inside `~/.harnessam` on first 
 MCP `env`/`headers` values and hook `command` strings live in the manifests, so they cross machines with everything else. Only sync the store to repositories and devices you control and trust — a public dotfile repo leaks credentials exactly like any other dotfile would.
 
 #### Arrival on a New Machine
-When you sync or copy your store to a new machine:
-1. HAM starts immediately and discovers all stored skills, agents, commands, and configs.
+When you sync `~/hq/harness` onto another device:
+1. Point HAM on the new machine at the synced store:
+   ```bash
+   harnessam store use ~/hq/harness
+   ```
+   (Or open **Settings → Portable store location → Change location → Switch to an existing store**.)
 2. Harnesses on the new machine initially show up as **disabled** (since symlinks and rendered target files have not been generated on the new machine yet), not in an error state.
-3. Run `harnessam bootstrap` in your terminal (or click "Review & Bootstrap" on the workspace banner in the web UI) to inspect and instantiate the bindings recorded in your synced store on the new device.
+3. Run `harnessam bootstrap --dry-run` then `harnessam bootstrap` in your terminal (or click "Review & Bootstrap" on the workspace banner in the web UI) to instantiate the bindings recorded in your synced store on the new device.
 4. Auto-adoption and integrity checks tolerate sync conflict files and unreadable artifacts without crashing or corrupting the store.
 
 ### Environment Variable Overrides

@@ -66,6 +66,33 @@ class PortablePathsTests(unittest.TestCase):
         )
         self.assertIsNone(from_portable_path(str(outside), home=home, extra_local_roots=(store,)))
 
+    def test_store_root_round_trip_outside_home(self) -> None:
+        home_a = Path("/home/alice")
+        store_a = Path("/srv/harnessam-store")
+        agent_a = store_a / "agents" / "auditor.md"
+
+        serialized = to_portable_path(agent_a, home=home_a, store_root=store_a)
+        self.assertEqual(serialized, "$STORE/agents/auditor.md")
+        self.assertEqual(to_portable_path(store_a, home=home_a, store_root=store_a), "$STORE")
+        self.assertEqual(to_portable_path("$STORE/agents/auditor.md", home=home_a, store_root=store_a), "$STORE/agents/auditor.md")
+
+        # Inside HOME retains ~/ priority over $STORE
+        inside_home_store = home_a / "hq" / "harness"
+        self.assertEqual(
+            to_portable_path(inside_home_store / "agents" / "auditor.md", home=home_a, store_root=inside_home_store),
+            "~/hq/harness/agents/auditor.md",
+        )
+
+        home_b = Path("/Users/bob")
+        store_b = Path("/Volumes/sync/harness")
+        self.assertEqual(
+            from_portable_path(serialized, home=home_b, store_root=store_b),
+            store_b / "agents" / "auditor.md",
+        )
+        self.assertEqual(from_portable_path("$STORE", home=home_b, store_root=store_b), store_b)
+        self.assertIsNone(from_portable_path(serialized, home=home_b, store_root=None))
+        self.assertIsNone(from_portable_path("/Users/alice/other/file.md", home=home_b, store_root=store_b))
+
     def test_from_portable_path_empty_or_whitespace(self) -> None:
         home = Path("/home/bob")
         self.assertIsNone(from_portable_path("", home=home))

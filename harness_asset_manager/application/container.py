@@ -4,6 +4,7 @@ import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from harness_asset_manager.atomic_files import file_lock
 from harness_asset_manager.harness import HarnessKernelService, HarnessSupportStore
@@ -11,6 +12,9 @@ from harness_asset_manager.harness.catalog import _hermes_root
 from harness_asset_manager.harness.resolution import resolve_context
 from harness_asset_manager.hashing import hash_file
 from harness_asset_manager.paths import AppPaths, resolve_app_paths
+from harness_asset_manager.store_config import (
+    ensure_default_gitignore,
+)
 
 from .agents import (
     AgentAuditLog,
@@ -65,7 +69,12 @@ from .permissions import (
 )
 from .permissions.default_policy import default_policy_path
 from .scaffold import ScaffoldService
-from .settings import AutoAdoptStore, SettingsMutationService, SettingsQueryService
+from .settings import (
+    AutoAdoptStore,
+    SettingsMutationService,
+    SettingsQueryService,
+    StoreLocationService,
+)
 from .skills import SkillsMutationService, SkillsQueryService
 from .skills.auto_adopt import SkillsAutoAdoptService
 from .skills.marketplace import (
@@ -144,9 +153,23 @@ class BackendContainer:
     bootstrap_applier: BootstrapApplier
     bootstrap_dismissal: BootstrapDismissalStore
     app_home: Path
+    store_location: StoreLocationService
+    _rebuild: Callable[[], "BackendContainer"] | None = None
+    _owns_marketplace_catalog: bool = False
+
+    def rebuild(self) -> "BackendContainer":
+        if self._rebuild is None:
+            raise RuntimeError("backend container cannot be rebuilt without a factory")
+        return self._rebuild()
 
 
-def _migrate_legacy_layouts(data_dir: Path, skills_store_root: Path, agents_root: Path) -> None:
+def _migrate_legacy_layouts(
+    data_dir: Path,
+    skills_store_root: Path,
+    agents_root: Path,
+    *,
+    lock_dir: Path | None = None,
+) -> None:
     """Migrate old storage layouts into the new flat layout.
 
     Handles two old shapes:
@@ -158,14 +181,25 @@ def _migrate_legacy_layouts(data_dir: Path, skills_store_root: Path, agents_root
     skills_store_root.mkdir(parents=True, exist_ok=True)
     agents_root.mkdir(parents=True, exist_ok=True)
 
-    lock_path = data_dir / ".migration.lock"
-    with file_lock(lock_path):
-        # Skills migration
-        legacy_shared = data_dir / "shared"
-        legacy_pkg_skills = data_dir / "packages" / "local" / "skills"
-        legacy_manifest = data_dir / "manifest.json"
-        legacy_pkg_manifest = data_dir / "packages" / "local" / "manifest.json"
+    legacy_shared = data_dir / "shared"
+    legacy_pkg_skills = data_dir / "packages" / "local" / "skills"
+    legacy_manifest = data_dir / "manifest.json"
+    legacy_pkg_manifest = data_dir / "packages" / "local" / "manifest.json"
+    legacy_agents_dir = data_dir / "packages" / "local" / "agents"
+    if not any(
+        candidate.exists()
+        for candidate in (
+            legacy_shared,
+            legacy_pkg_skills,
+            legacy_manifest,
+            legacy_pkg_manifest,
+            legacy_agents_dir,
+        )
+    ):
+        return
 
+    lock_path = (lock_dir or data_dir) / ".migration.lock"
+    with file_lock(lock_path):
         # Migrate skills from old shapes if the new directory looks empty
         skills_populated = any(skills_store_root.iterdir()) if skills_store_root.is_dir() else False
         if not skills_populated:
@@ -187,7 +221,6 @@ def _migrate_legacy_layouts(data_dir: Path, skills_store_root: Path, agents_root
         # Agents migration
         agents_populated = any(agents_root.iterdir()) if agents_root.is_dir() else False
         if not agents_populated:
-            legacy_agents_dir = data_dir / "packages" / "local" / "agents"
             if legacy_agents_dir.is_dir():
                 for item in legacy_agents_dir.iterdir():
                     target = agents_root / item.name
@@ -195,45 +228,7 @@ def _migrate_legacy_layouts(data_dir: Path, skills_store_root: Path, agents_root
                         shutil.move(str(item), str(target))
 
 
-DEFAULT_STORE_GITIGNORE = """# Harness Asset Manager — local / ephemeral state
-*.lock
-runtime.json
-server.log
-audit.log
-*-audit.json*
-configs/*
-!configs/manifest.json
-agents/conflicts/
-cache/
-tmp/
-marketplace/
-.sync-conflict-*
-*.sync-conflict-*
-.syncthing.*
-
-# Credentials — never commit
-api-token
-"""
-
-
-def _ensure_default_gitignore(data_dir: Path) -> None:
-    gitignore_path = data_dir / ".gitignore"
-    try:
-        if not gitignore_path.exists():
-            data_dir.mkdir(parents=True, exist_ok=True)
-            gitignore_path.write_text(DEFAULT_STORE_GITIGNORE, encoding="utf-8")
-            return
-        # Existing stores predate the api-token exclusion above and are never
-        # rewritten wholesale (a user's own edits to this file must survive an
-        # upgrade), so patch just the missing line in rather than skipping it.
-        existing = gitignore_path.read_text(encoding="utf-8")
-        if "api-token" not in existing.splitlines():
-            with gitignore_path.open("a", encoding="utf-8") as handle:
-                if existing and not existing.endswith("\n"):
-                    handle.write("\n")
-                handle.write("\n# Credentials — never commit\napi-token\n")
-    except OSError:
-        pass
+_ensure_default_gitignore = ensure_default_gitignore
 
 
 def build_backend_container(
@@ -257,12 +252,18 @@ def build_backend_container(
     # dirs (not the harnessam subdirs) because harness files live in sibling
     # directories of the store ($XDG_CONFIG_HOME/opencode, ~/.claude, ...).
     portable_extra_roots = (
-        paths.data_dir.parent,
+        paths.data_dir,
+        paths.default_data_dir.parent,
         paths.config_dir.parent,
         paths.state_dir.parent,
     )
     
-    _migrate_legacy_layouts(paths.data_dir, paths.skills_store_root, paths.agents_root)
+    _migrate_legacy_layouts(
+        paths.data_dir,
+        paths.skills_store_root,
+        paths.agents_root,
+        lock_dir=paths.state_dir,
+    )
     _ensure_default_gitignore(paths.data_dir)
 
     support_store = HarnessSupportStore(paths.settings_path)
@@ -449,6 +450,7 @@ def build_backend_container(
         paths.bindings_ledger_path,
         home=app_home,
         extra_local_roots=portable_extra_roots,
+        store_root=paths.data_dir,
     )
 
     def resolve_agents_snapshot():
@@ -530,7 +532,7 @@ def build_backend_container(
         mutations=skills_mutations,
         is_enabled=lambda: auto_adopt_store.is_enabled("skills"),
         journal=mutation_audit,
-        lock_path=paths.data_dir / "auto-adopt.lock",
+        lock_path=paths.state_dir / "auto-adopt.lock",
         default_harnesses=lambda: auto_adopt_defaults("skills"),
     )
     skills_queries.set_reconcile(skills_auto_adopt.reconcile)
@@ -737,6 +739,22 @@ def build_backend_container(
         permissions_mutations=audited_permissions_mutations,
     )
     bootstrap_dismissal = BootstrapDismissalStore(paths.state_dir)
+    store_location = StoreLocationService(
+        paths=paths,
+        harness_kernel=harness_kernel,
+        mutation_audit=mutation_audit,
+        app_home=app_home,
+    )
+
+    def _rebuild_container() -> BackendContainer:
+        return build_backend_container(
+            env,
+            marketplace_catalog=marketplace_catalog,
+            mcp_marketplace_catalog=mcp_marketplace_catalog,
+            cli_marketplace_catalog=cli_marketplace_catalog,
+            source_fetcher=source_fetcher,
+            mcp_availability_probe=mcp_availability_probe,
+        )
 
     return BackendContainer(
         paths=paths,
@@ -789,4 +807,7 @@ def build_backend_container(
         bootstrap_applier=bootstrap_applier,
         bootstrap_dismissal=bootstrap_dismissal,
         app_home=app_home,
+        store_location=store_location,
+        _rebuild=_rebuild_container,
+        _owns_marketplace_catalog=marketplace_catalog is None,
     )

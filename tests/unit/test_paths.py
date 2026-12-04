@@ -10,9 +10,11 @@ from harness_asset_manager.env_names import (
     ALL_ENV_NAMES,
     SETTINGS_PATH_ENV,
     STATE_DIR_ENV,
+    STORE_DIR_ENV,
     legacy_name,
 )
 from harness_asset_manager.paths import APP_NAME, LEGACY_APP_NAME, resolve_app_paths
+from harness_asset_manager.store_config import save_configured_store_dir
 
 
 @contextmanager
@@ -101,7 +103,11 @@ class ResolveAppPathsTests(unittest.TestCase):
             self.assertEqual(paths.data_dir, root / "data" / APP_NAME)
             self.assertEqual(paths.state_dir, root / "state" / APP_NAME)
             self.assertEqual(paths.skills_store_root, root / "data" / APP_NAME / "skills")
-            self.assertEqual(paths.mutation_audit_path, root / "data" / APP_NAME / "audit.log")
+            self.assertEqual(paths.mutation_audit_path, root / "state" / APP_NAME / "audit.log")
+            self.assertEqual(paths.api_token_path, root / "state" / APP_NAME / "api-token")
+            self.assertEqual(paths.marketplace_cache_root, root / "state" / APP_NAME / "marketplace")
+            self.assertEqual(paths.agents_audit_path, root / "state" / APP_NAME / "agents-audit.json")
+            self.assertEqual(paths.agents_conflicts_root, root / "state" / APP_NAME / "agents" / "conflicts")
             self.assertEqual(paths.slash_command_store_root, root / "data" / APP_NAME / "slash-commands")
             self.assertEqual(paths.settings_path, root / "data" / APP_NAME / "settings.json")
 
@@ -275,6 +281,111 @@ class ResolveAppPathsTests(unittest.TestCase):
         with isolated_env("win32"), TemporaryDirectory() as temp:
             with self.assertRaisesRegex(RuntimeError, "unsupported platform: win32"):
                 resolve_app_paths({"HOME": str(Path(temp) / "home")})
+
+    def test_store_config_file_redirects_portable_store_while_keeping_state_local(self) -> None:
+        with isolated_env("linux"), TemporaryDirectory() as temp:
+            home = Path(temp) / "home"
+            custom = home / "hq" / "harness"
+            default_store = home / ".harnessam"
+            save_configured_store_dir(default_store / "store.json", custom, home=home)
+
+            paths = resolve_app_paths({"HOME": str(home)})
+
+            self.assertEqual(paths.store_source, "config")
+            self.assertEqual(paths.default_data_dir, default_store)
+            self.assertEqual(paths.data_dir, custom)
+            self.assertEqual(paths.config_dir, default_store)
+            self.assertEqual(paths.state_dir, default_store)
+            self.assertEqual(paths.skills_store_root, custom / "skills")
+            self.assertEqual(paths.agents_root, custom / "agents")
+            self.assertEqual(paths.bindings_ledger_path, custom / "bindings.json")
+            self.assertEqual(paths.settings_path, custom / "settings.json")
+            # Device-local state remains in ~/.harnessam
+            self.assertEqual(paths.store_config_path, default_store / "store.json")
+            self.assertEqual(paths.api_token_path, default_store / "api-token")
+            self.assertEqual(paths.marketplace_cache_root, default_store / "marketplace")
+            self.assertEqual(paths.mutation_audit_path, default_store / "audit.log")
+            self.assertEqual(paths.agents_audit_path, default_store / "agents-audit.json")
+            self.assertEqual(paths.agents_conflicts_root, default_store / "agents" / "conflicts")
+            self.assertEqual(paths.runtime_state_path, default_store / "runtime.json")
+            self.assertEqual(paths.server_log_path, default_store / "server.log")
+
+    def test_store_config_outside_home_and_corrupt_fallback(self) -> None:
+        with isolated_env("darwin"), TemporaryDirectory() as temp:
+            root = Path(temp)
+            home = root / "home"
+            outside = root / "external-store"
+            config_path = home / ".harnessam" / "store.json"
+            save_configured_store_dir(config_path, outside, home=home)
+
+            paths = resolve_app_paths({"HOME": str(home)})
+            self.assertEqual(paths.store_source, "config")
+            self.assertEqual(paths.data_dir, outside)
+
+            # Corrupt store.json degrades safely to default store
+            config_path.write_text("{corrupt", encoding="utf-8")
+            fallback = resolve_app_paths({"HOME": str(home)})
+            self.assertEqual(fallback.store_source, "default")
+            self.assertEqual(fallback.data_dir, home / ".harnessam")
+
+    def test_store_dir_precedence_and_no_legacy_migration(self) -> None:
+        with isolated_env("linux"), TemporaryDirectory() as temp:
+            root = Path(temp)
+            home = root / "home"
+            xdg_data = root / "xdg-data"
+            legacy_xdg = home / ".local" / "share" / APP_NAME
+            legacy_xdg.mkdir(parents=True)
+            config_store = home / "hq" / "harness"
+            env_store = root / "env-store"
+            state_dir = root / "isolated"
+            save_configured_store_dir(
+                root / "xdg-cfg" / APP_NAME / "store.json",
+                config_store,
+                home=home,
+            )
+
+            # XDG_DATA_HOME loses to store.json
+            paths_cfg = resolve_app_paths(
+                {
+                    "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(root / "xdg-cfg"),
+                    "XDG_DATA_HOME": str(xdg_data),
+                    "XDG_STATE_HOME": str(root / "xdg-state"),
+                }
+            )
+            self.assertEqual(paths_cfg.store_source, "config")
+            self.assertEqual(paths_cfg.data_dir, config_store)
+
+            # STORE_DIR_ENV beats store.json and XDG_DATA_HOME without migrating legacy store
+            paths_env = resolve_app_paths(
+                {
+                    "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(root / "xdg-cfg"),
+                    "XDG_DATA_HOME": str(xdg_data),
+                    "XDG_STATE_HOME": str(root / "xdg-state"),
+                    STORE_DIR_ENV: str(env_store),
+                }
+            )
+            self.assertEqual(paths_env.store_source, "env")
+            self.assertEqual(paths_env.data_dir, env_store)
+            self.assertFalse(legacy_xdg.is_symlink())
+            self.assertTrue(legacy_xdg.is_dir())
+
+            # STATE_DIR_ENV beats everything including STORE_DIR_ENV and store.json
+            paths_state = resolve_app_paths(
+                {
+                    "HOME": str(home),
+                    "XDG_CONFIG_HOME": str(root / "xdg-cfg"),
+                    "XDG_DATA_HOME": str(xdg_data),
+                    "XDG_STATE_HOME": str(root / "xdg-state"),
+                    STORE_DIR_ENV: str(env_store),
+                    STATE_DIR_ENV: str(state_dir),
+                }
+            )
+            self.assertEqual(paths_state.store_source, "state_dir")
+            self.assertEqual(paths_state.data_dir, state_dir)
+            self.assertEqual(paths_state.config_dir, state_dir)
+            self.assertEqual(paths_state.state_dir, state_dir)
 
 
 if __name__ == "__main__":

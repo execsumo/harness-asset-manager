@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { okJson } from "../../../test/fetch";
+import { errorJson, okJson } from "../../../test/fetch";
 import { renderWithAppProviders } from "../../../test/render";
 import SettingsPage from "./SettingsPage";
 
@@ -27,6 +27,13 @@ describe("SettingsPage", () => {
             configDir: "/tmp/config/harnessam",
             dataDir: "/tmp/data/harnessam",
             stateDir: "/tmp/state/harnessam",
+            storeDir: "/tmp/data/harnessam",
+            defaultStoreDir: "/tmp/data/harnessam",
+            storeConfigPath: "/tmp/config/harnessam/store.json",
+            storeSource: "default",
+            isCustomStore: false,
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
             skillsStorePath: "/tmp/data/harnessam/shared",
             marketplaceCachePath: "/tmp/data/harnessam/marketplace",
             settingsPath: "/tmp/config/harnessam/settings.json",
@@ -59,6 +66,13 @@ describe("SettingsPage", () => {
             configDir: "/tmp/config",
             dataDir: "/tmp/data",
             stateDir: "/tmp/state",
+            storeDir: "/tmp/data",
+            defaultStoreDir: "/tmp/data",
+            storeConfigPath: "/tmp/config/store.json",
+            storeSource: "xdg",
+            isCustomStore: false,
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
             skillsStorePath: "/tmp/data/skills",
             marketplaceCachePath: "/tmp/data/marketplace",
             settingsPath: "/tmp/config/settings.json",
@@ -105,6 +119,13 @@ describe("SettingsPage", () => {
             configDir: "/tmp/config/harnessam",
             dataDir: "/tmp/data/harnessam",
             stateDir: "/tmp/state/harnessam",
+            storeDir: "/tmp/data/harnessam",
+            defaultStoreDir: "/tmp/data/harnessam",
+            storeConfigPath: "/tmp/config/harnessam/store.json",
+            storeSource: "default",
+            isCustomStore: false,
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
             skillsStorePath: "/tmp/data/harnessam/shared",
             marketplaceCachePath: "/tmp/data/harnessam/marketplace",
             settingsPath: "/tmp/config/harnessam/settings.json",
@@ -151,6 +172,13 @@ describe("SettingsPage", () => {
             configDir: "/tmp/config/harnessam",
             dataDir: "/tmp/data/harnessam",
             stateDir: "/tmp/state/harnessam",
+            storeDir: "/tmp/data/harnessam",
+            defaultStoreDir: "/tmp/data/harnessam",
+            storeConfigPath: "/tmp/config/harnessam/store.json",
+            storeSource: "default",
+            isCustomStore: false,
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
             skillsStorePath: "/tmp/data/harnessam/skills",
             marketplaceCachePath: "/tmp/data/harnessam/marketplace",
             settingsPath: "/tmp/config/harnessam/settings.json",
@@ -184,6 +212,13 @@ describe("SettingsPage", () => {
             configDir: "/tmp/config",
             dataDir: "/tmp/data",
             stateDir: "/tmp/state",
+            storeDir: "/tmp/data",
+            defaultStoreDir: "/tmp/data",
+            storeConfigPath: "/tmp/config/store.json",
+            storeSource: "xdg",
+            isCustomStore: false,
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
             skillsStorePath: "/tmp/data/skills",
             marketplaceCachePath: "/tmp/data/marketplace",
             settingsPath: "/tmp/config/settings.json",
@@ -253,6 +288,13 @@ describe("SettingsPage", () => {
             configDir: "/tmp/config/harnessam",
             dataDir: "/tmp/data/harnessam",
             stateDir: "/tmp/state/harnessam",
+            storeDir: "/tmp/data/harnessam",
+            defaultStoreDir: "/tmp/data/harnessam",
+            storeConfigPath: "/tmp/config/harnessam/store.json",
+            storeSource: "default",
+            isCustomStore: false,
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
             skillsStorePath: "/tmp/data/harnessam/shared",
             marketplaceCachePath: "/tmp/data/harnessam/marketplace",
             settingsPath: "/tmp/config/harnessam/settings.json",
@@ -279,5 +321,251 @@ describe("SettingsPage", () => {
     await waitFor(() =>
       expect(screen.getByRole("switch", { name: "Show agents as tags on Skills" })).toHaveAttribute("aria-checked", "false"),
     );
+  });
+
+  it("opens ChangeStoreLocationDialog, submits move, closes dialog, and renders toast", async () => {
+    let storeDir = "/tmp/data/harnessam";
+    let requestBody: unknown = null;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/settings") {
+        return okJson({
+          storage: {
+            platform: "linux",
+            configDir: "/tmp/config/harnessam",
+            dataDir: storeDir,
+            stateDir: "/tmp/state/harnessam",
+            storeDir,
+            defaultStoreDir: "/tmp/data/harnessam",
+            storeConfigPath: "/tmp/config/harnessam/store.json",
+            storeSource: storeDir === "/tmp/data/harnessam" ? "default" : "config",
+            isCustomStore: storeDir !== "/tmp/data/harnessam",
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
+            skillsStorePath: `${storeDir}/skills`,
+            marketplaceCachePath: "/tmp/state/harnessam/marketplace",
+            settingsPath: `${storeDir}/settings.json`,
+          },
+          harnesses: [],
+          autoAdopt: {},
+        });
+      }
+      if (url === "/api/settings/store" && init?.method === "PUT") {
+        requestBody = JSON.parse(String(init.body));
+        storeDir = "/tmp/hq/harness";
+        return okJson({
+          ok: true,
+          mode: "move",
+          previousStoreDir: "/tmp/data/harnessam",
+          storeDir,
+          repointedLinks: 3,
+          failedLinks: [],
+          warnings: [],
+          bootstrapLinkableCount: 0,
+          storage: {
+            platform: "linux",
+            configDir: "/tmp/config/harnessam",
+            dataDir: storeDir,
+            stateDir: "/tmp/state/harnessam",
+            storeDir,
+            defaultStoreDir: "/tmp/data/harnessam",
+            storeConfigPath: "/tmp/config/harnessam/store.json",
+            storeSource: "config",
+            isCustomStore: true,
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
+            skillsStorePath: `${storeDir}/skills`,
+            marketplaceCachePath: "/tmp/state/harnessam/marketplace",
+            settingsPath: `${storeDir}/settings.json`,
+          },
+        });
+      }
+      throw new Error(`Unhandled URL ${url}`);
+    });
+
+    renderWithAppProviders(<SettingsPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Change location" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Store directory"), {
+      target: { value: "~/hq/harness" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move store" }));
+
+    await waitFor(() => {
+      expect(requestBody).toEqual({ mode: "move", path: "~/hq/harness", create: false });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(
+      await screen.findByText("Moved store to /tmp/hq/harness (3 links updated)."),
+    ).toBeInTheDocument();
+  });
+
+  it("submits switch mode with create checkbox checked and pre-fills default path on custom stores", async () => {
+    let requestBody: unknown = null;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/settings") {
+        return okJson({
+          storage: {
+            platform: "linux",
+            configDir: "/tmp/config/harnessam",
+            dataDir: "/tmp/hq/harness",
+            stateDir: "/tmp/state/harnessam",
+            storeDir: "/tmp/hq/harness",
+            defaultStoreDir: "/tmp/data/harnessam",
+            storeConfigPath: "/tmp/config/harnessam/store.json",
+            storeSource: "config",
+            isCustomStore: true,
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
+            skillsStorePath: "/tmp/hq/harness/skills",
+            marketplaceCachePath: "/tmp/state/harnessam/marketplace",
+            settingsPath: "/tmp/hq/harness/settings.json",
+          },
+          harnesses: [],
+          autoAdopt: {},
+        });
+      }
+      if (url === "/api/settings/store" && init?.method === "PUT") {
+        requestBody = JSON.parse(String(init.body));
+        return okJson({
+          ok: true,
+          mode: "use",
+          previousStoreDir: "/tmp/hq/harness",
+          storeDir: "/tmp/synced/harness",
+          repointedLinks: 0,
+          failedLinks: [],
+          warnings: [],
+          bootstrapLinkableCount: 2,
+          storage: {
+            platform: "linux",
+            configDir: "/tmp/config/harnessam",
+            dataDir: "/tmp/synced/harness",
+            stateDir: "/tmp/state/harnessam",
+            storeDir: "/tmp/synced/harness",
+            defaultStoreDir: "/tmp/data/harnessam",
+            storeConfigPath: "/tmp/config/harnessam/store.json",
+            storeSource: "config",
+            isCustomStore: true,
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
+            skillsStorePath: "/tmp/synced/harness/skills",
+            marketplaceCachePath: "/tmp/state/harnessam/marketplace",
+            settingsPath: "/tmp/synced/harness/settings.json",
+          },
+        });
+      }
+      throw new Error(`Unhandled URL ${url}`);
+    });
+
+    renderWithAppProviders(<SettingsPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Change location" }));
+
+    const input = screen.getByLabelText("Store directory") as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: "Use default" }));
+    expect(input.value).toBe("/tmp/data/harnessam");
+
+    fireEvent.click(screen.getByRole("radio", { name: /Switch to an existing store/i }));
+    fireEvent.change(input, { target: { value: "~/synced/harness" } });
+    fireEvent.click(screen.getByLabelText("Create folder if it does not exist"));
+    fireEvent.click(screen.getByRole("button", { name: "Switch store" }));
+
+    await waitFor(() => {
+      expect(requestBody).toEqual({
+        mode: "use",
+        path: "~/synced/harness",
+        create: true,
+      });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(
+      await screen.findByText("Switched store to /tmp/synced/harness. 2 bindings ready to bootstrap."),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps dialog open with inline alert when store relocation fails", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/settings") {
+        return okJson({
+          storage: {
+            platform: "linux",
+            configDir: "/tmp/config/harnessam",
+            dataDir: "/tmp/data/harnessam",
+            stateDir: "/tmp/state/harnessam",
+            storeDir: "/tmp/data/harnessam",
+            defaultStoreDir: "/tmp/data/harnessam",
+            storeConfigPath: "/tmp/config/harnessam/store.json",
+            storeSource: "default",
+            isCustomStore: false,
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
+            skillsStorePath: "/tmp/data/harnessam/skills",
+            marketplaceCachePath: "/tmp/state/harnessam/marketplace",
+            settingsPath: "/tmp/data/harnessam/settings.json",
+          },
+          harnesses: [],
+          autoAdopt: {},
+        });
+      }
+      if (url === "/api/settings/store" && init?.method === "PUT") {
+        return errorJson("destination directory is not empty", {
+          status: 409,
+          field: "error",
+        });
+      }
+      throw new Error(`Unhandled URL ${url}`);
+    });
+
+    renderWithAppProviders(<SettingsPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Change location" }));
+    fireEvent.change(screen.getByLabelText("Store directory"), {
+      target: { value: "~/occupied" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move store" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("destination directory is not empty");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("disables Change location and shows reason when canChangeStore is false", async () => {
+    const lockedReason = "Store location is controlled by HARNESS_ASSET_MANAGER_STORE_DIR or --store-dir for this process.";
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/settings") {
+        return okJson({
+          storage: {
+            platform: "linux",
+            configDir: "/tmp/config/harnessam",
+            dataDir: "/tmp/env-store",
+            stateDir: "/tmp/state/harnessam",
+            storeDir: "/tmp/env-store",
+            defaultStoreDir: "/tmp/data/harnessam",
+            storeConfigPath: "/tmp/config/harnessam/store.json",
+            storeSource: "env",
+            isCustomStore: true,
+            canChangeStore: false,
+            changeStoreDisabledReason: lockedReason,
+            skillsStorePath: "/tmp/env-store/skills",
+            marketplaceCachePath: "/tmp/state/harnessam/marketplace",
+            settingsPath: "/tmp/env-store/settings.json",
+          },
+          harnesses: [],
+          autoAdopt: {},
+        });
+      }
+      throw new Error(`Unhandled URL ${url}`);
+    });
+
+    renderWithAppProviders(<SettingsPage />);
+
+    const button = await screen.findByRole("button", { name: "Change location" });
+    expect(button).toBeDisabled();
+    expect(screen.getByText(lockedReason)).toBeInTheDocument();
   });
 });

@@ -5,8 +5,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from harness_asset_manager.cli.main import runtime_env
-from harness_asset_manager.env_names import CLAUDE_ROOT_ENV, STATE_DIR_ENV, legacy_name
+from harness_asset_manager.cli.main import main, runtime_env
+from harness_asset_manager.cli.support import CliError
+from harness_asset_manager.env_names import (
+    CLAUDE_ROOT_ENV,
+    STATE_DIR_ENV,
+    STORE_DIR_ENV,
+    legacy_name,
+)
 from harness_asset_manager.paths import resolve_app_paths
 from tests.unit.test_paths import isolated_env
 
@@ -53,6 +59,33 @@ class CliMainTests(unittest.TestCase):
 
             self.assertNotIn(CLAUDE_ROOT_ENV, env)
             self.assertEqual(env["HOME"], str(flag_dir))
+
+    def test_store_dir_flag_sets_env_and_strips_legacy_name(self) -> None:
+        with TemporaryDirectory() as temp:
+            home = Path(temp) / "home"
+            with mock.patch.dict(
+                "os.environ",
+                {
+                    "HOME": str(home),
+                    legacy_name(STORE_DIR_ENV): str(Path(temp) / "legacy-store"),
+                },
+                clear=True,
+            ):
+                env = runtime_env(None, "~/hq/harness")
+                paths = resolve_app_paths(env)
+
+            self.assertEqual(env[STORE_DIR_ENV], "~/hq/harness")
+            self.assertNotIn(legacy_name(STORE_DIR_ENV), env)
+            self.assertEqual(paths.store_source, "env")
+            self.assertEqual(paths.data_dir, home / "hq" / "harness")
+
+    def test_state_dir_and_store_dir_together_raise_cli_error(self) -> None:
+        with self.assertRaises(CliError):
+            runtime_env("/tmp/s", "~/hq/harness")
+
+    def test_start_rejects_conflicting_dir_flags_or_bad_tilde(self) -> None:
+        self.assertEqual(main(["start", "--state-dir", "/tmp/a", "--store-dir", "/tmp/b"]), 1)
+        self.assertEqual(main(["start", "--store-dir", "~baduser/store"]), 1)
 
 
 if __name__ == "__main__":
