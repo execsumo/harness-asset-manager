@@ -57,7 +57,7 @@ _MAX_STEPS = 16
 _JOURNAL_LIMIT = 128 * 1024
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _INTENT_NAME = re.compile(r"intent-[0-9a-f]{64}")
-PublicationPurpose = Literal["asset_transfer", "copy_preferences"]
+PublicationPurpose = Literal["asset_transfer", "copy_preferences", "user_import"]
 
 
 @dataclass(frozen=True)
@@ -98,6 +98,7 @@ class _Intent:
     storage: FileIdentity
     transaction: FileIdentity
     steps: tuple[_Step, ...]
+    logical_paths: tuple[str, ...]
 
 
 _INTENT = TypeAdapter(_Intent)
@@ -488,12 +489,18 @@ class JournaledPublisher:
         self, writes: tuple[Write, ...], *,
         before_publish: Callable[[PurePosixPath], None] | None = None,
         purpose: PublicationPurpose = "asset_transfer",
+        logical_paths: tuple[PurePosixPath, ...] = (),
     ) -> UUID:
         rename = _NativeRename()
         if not 0 < len(writes) <= _MAX_STEPS:
             raise ValueError("Invalid number of publication targets.")
         if purpose == "copy_preferences" and (len(writes) != 1 or before_publish is None):
             raise ValueError("Preference publication requires one guarded target.")
+        if purpose == "user_import" and (
+            len(writes) != 2 or before_publish is None or any(write.expected is not None for write in writes)
+        ):
+            raise ValueError("User import requires two guarded exclusive creates.")
+        self._check_logical_paths(purpose, logical_paths, tuple(write.path for write in writes))
         self._check_targets(tuple(write.path for write in writes))
         for write in writes:
             required = 0o400 if isinstance(write.content, bytes) else 0o500
@@ -539,7 +546,7 @@ class JournaledPublisher:
             )
             intent = _Intent(
                 1, purpose, before_publish is not None, self._root_identity, marker,
-                self._storage_identity, _identity(tx), steps,
+                self._storage_identity, _identity(tx), steps, tuple(path.as_posix() for path in logical_paths),
             )
             journal = _INTENT.dump_json(intent)
             if len(journal) > _JOURNAL_LIMIT:
@@ -558,6 +565,7 @@ class JournaledPublisher:
     def recover(
         self, transaction_id: UUID, *,
         confirm_published: frozenset[PurePosixPath] | None = None,
+        confirm_logical_paths: tuple[PurePosixPath, ...] = (),
         purpose: PublicationPurpose = "asset_transfer",
     ) -> None:
         """Resume an interrupted transaction only when both sides match known objects."""
@@ -569,6 +577,10 @@ class JournaledPublisher:
             ):
                 intent = self._load(tx)
                 if intent.purpose != purpose:
+                    raise _recovery()
+                if purpose == "user_import" and (
+                    tuple(path.as_posix() for path in confirm_logical_paths) != intent.logical_paths
+                ):
                     raise _recovery()
                 if purpose == "copy_preferences" and (
                     confirm_published is None or len(intent.steps) != 1
@@ -662,12 +674,31 @@ class JournaledPublisher:
             raise _recovery()
         paths = tuple(PurePosixPath(step.path) for step in intent.steps)
         self._check_targets(paths)
+        logical_paths = tuple(PurePosixPath(path) for path in intent.logical_paths)
+        if tuple(path.as_posix() for path in logical_paths) != intent.logical_paths:
+            raise _recovery()
+        self._check_logical_paths(intent.purpose, logical_paths, paths)
+        if intent.purpose == "user_import" and (not intent.guarded or any(step.before is not None for step in intent.steps)):
+            raise _recovery()
         for path, step in zip(paths, intent.steps, strict=True):
             if path.as_posix() != step.path or not _DIGEST.fullmatch(step.candidate.stamp.digest):
                 raise _recovery()
             if step.before is not None and not _DIGEST.fullmatch(step.before.stamp.digest):
                 raise _recovery()
         return intent
+
+    def _check_logical_paths(
+        self, purpose: PublicationPurpose, logical: tuple[PurePosixPath, ...], physical: tuple[PurePosixPath, ...],
+    ) -> None:
+        if purpose != "user_import":
+            if logical:
+                raise ValueError("Only User imports use separate logical targets.")
+            return
+        if len(logical) != 2 or len(physical) != 2:
+            raise ValueError("User import requires an asset and receipt.")
+        self._check_targets(logical)
+        if any(not target.is_relative_to(entry) for target, entry in zip(logical, physical, strict=True)):
+            raise ValueError("User import targets must be contained in their publication entries.")
 
     def _reachable(
         self, storage: int, root: int, tx: int, transaction_id: UUID,

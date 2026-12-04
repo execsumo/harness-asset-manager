@@ -6,9 +6,8 @@ import subprocess
 import sys
 import unittest
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
-from dataclasses import replace
-from pathlib import Path, PurePosixPath
+from contextlib import contextmanager
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -36,6 +35,9 @@ from harness_asset_manager.application.projects.registry import (
 )
 from harness_asset_manager.application.projects.revisions import snapshot_digest
 from harness_asset_manager.application.projects.transfers import UserAsset
+from harness_asset_manager.application.projects.user_import_publication import (
+    JournaledUserImportPublication,
+)
 from harness_asset_manager.application.projects.user_imports import (
     ImportPublicationPlan,
     ImportStage,
@@ -49,7 +51,6 @@ from harness_asset_manager.application.slash_commands.store import (
 from harness_asset_manager.application.slash_commands.sync_state import (
     SlashCommandSyncStateStore,
 )
-from harness_asset_manager.atomic_files import file_lock
 from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness.catalog import ProjectHarness
 from harness_asset_manager.harness.kernel import HarnessKernelService
@@ -60,39 +61,24 @@ _SKILL = b"---\nname: audit\ndescription: Audit package\n---\nRun when requested
 _COMMAND = b'---\r\ndescription: "Review"\r\n# local metadata\r\nallowed-tools: Read\r\n---\r\n\r\nReview $ARGUMENTS.\r\n'
 
 
-class FixturePublication:
-    """Exercise native guarded renames and intent with an import-specific fixture adapter.
-
-    This adapter's scope is the isolated fixture root. Its public recovery
-    checks purpose-equivalent target paths and requires a complete exact prefix.
-    The fixture uses the base journal's asset_transfer purpose internally.
-    """
+class FixturePublication(JournaledUserImportPublication):
+    """Inject external changes while exercising the real import journal."""
 
     def __init__(self, root: Path, storage: Path) -> None:
-        self.root = root
         storage.mkdir(mode=0o700)
         self.journal = filesystem.JournaledPublisher(
             root, FileIdentity.from_stat(root.stat()), storage, FileIdentity.from_stat(storage.stat()),
         )
+        super().__init__(root, self.journal)
         self.calls: list[ImportPublicationPlan] = []
-        self.targets: dict[UUID, tuple[Path, Path]] = {}
         self.before_guard: Callable[[ImportStage], None] = lambda _stage: None
         self.after_guard: Callable[[ImportStage], None] = lambda _stage: None
         self.interrupt_completion = False
 
-    def pending(self) -> tuple[UUID, ...]:
-        return self.journal.pending()
-
     def apply(self, plan: ImportPublicationPlan, *, before_publish: Callable[[ImportStage], None]) -> UUID:
         self.calls.append(plan)
-        writes = tuple(
-            replace(creation.write, path=PurePosixPath((creation.parent / creation.write.path).relative_to(self.root)))
-            for creation in (plan.asset, plan.receipt)
-        )
-        stages: dict[PurePosixPath, ImportStage] = {writes[0].path: "asset", writes[1].path: "receipt"}
 
-        def guard(path: PurePosixPath) -> None:
-            stage = stages[path]
+        def guard(stage: ImportStage) -> None:
             self.before_guard(stage)
             before_publish(stage)
             self.after_guard(stage)
@@ -104,38 +90,8 @@ class FixturePublication:
                 raise OSError("fixture interrupted after receipt publication")
             write(fd, name, content, mode)
 
-        with ExitStack() as stack:
-            for lock in plan.locks:
-                stack.enter_context(file_lock(lock))
-            with patch.object(filesystem, "_write", write_or_interrupt):
-                try:
-                    return self.journal.apply(writes, before_publish=guard)
-                except MutationError:
-                    for transaction_id in self.journal.pending():
-                        self.targets.setdefault(transaction_id, (plan.asset.logical_path, plan.receipt.logical_path))
-                    raise
-
-    def confirm_published(self, transaction_id: UUID, *, asset: Path, receipt: Path, locks: tuple[Path, ...]) -> None:
-        journal = self.journal
-        try:
-            with ExitStack() as stack:
-                for lock in locks:
-                    stack.enter_context(file_lock(lock))
-                storage = stack.enter_context(journal._open_storage(exclusive=True))
-                root = stack.enter_context(journal._open_root())
-                tx = stack.enter_context(filesystem._directory(storage, transaction_id.hex))
-                intent = journal._load(tx)
-                paths = tuple(PurePosixPath(step.path) for step in intent.steps)
-                parents = tuple(stack.enter_context(filesystem._parent(root, path)) for path in paths)
-                if len(paths) != 2 or self.targets.get(transaction_id) != (asset, receipt):
-                    raise ValueError("Unexpected fixture recovery paths.")
-                journal._reachable(storage, root, tx, transaction_id, intent, parents)
-                if journal._prefix(tx, intent, parents) != 2:
-                    raise ValueError("Incomplete fixture recovery prefix.")
-                if not journal._complete(tx):
-                    journal._resume(filesystem._NativeRename(), storage, root, tx, transaction_id, intent, parents)
-        except (OSError, ValueError, MutationError):
-            raise MutationError("Fixture recovery requires inspection.", 409, code="recovery_required") from None
+        with patch.object(filesystem, "_write", write_or_interrupt):
+            return super().apply(plan, before_publish=guard)
 
 
 @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "requires native guarded publication")
@@ -476,6 +432,8 @@ class ProjectUserImportTests(unittest.TestCase):
         (intent,) = self.imports.pending()
         restarted = self.make_service()
         self.assertEqual(restarted.pending(), (intent,))
+        with self.code("recovery_required"):
+            self.publisher.journal.recover(intent)
         receipt = preview.receipt_path.read_bytes()
         with self.code("recovery_required"):
             restarted.confirm_published(UserAsset("agents", "different"), intent)
