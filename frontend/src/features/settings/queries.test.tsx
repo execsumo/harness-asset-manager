@@ -1,11 +1,17 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BOOTSTRAP_PLAN_QUERY_KEY } from "../bootstrap";
 import { mcpManagementKeys } from "../mcp/public";
 import { skillsKeys } from "../skills/public";
 import { okJson } from "../../test/fetch";
 import { renderWithAppProviders } from "../../test/render";
-import { settingsKeys, useAutoAdoptMutation, useHarnessSupportMutation } from "./queries";
+import {
+  settingsKeys,
+  useAutoAdoptMutation,
+  useHarnessSupportMutation,
+  useRelocateStoreMutation,
+} from "./queries";
 
 const fetchMock = vi.fn();
 
@@ -50,6 +56,13 @@ describe("settings queries", () => {
         configDir: "/tmp/config/harnessam",
         dataDir: "/tmp/data/harnessam",
         stateDir: "/tmp/state/harnessam",
+        storeDir: "/tmp/data/harnessam",
+        defaultStoreDir: "/tmp/data/harnessam",
+        storeConfigPath: "/tmp/config/harnessam/store.json",
+        storeSource: "default",
+        isCustomStore: false,
+        canChangeStore: true,
+        changeStoreDisabledReason: null,
         skillsStorePath: "/tmp/data/harnessam/shared",
         marketplaceCachePath: "/tmp/data/harnessam/marketplace",
         settingsPath: "/tmp/config/harnessam/settings.json",
@@ -114,5 +127,72 @@ describe("settings queries", () => {
       if (!call) return;
       expect(typeof call[0] === "string" ? call[0] : call[0].toString()).toBe("/api/settings/auto-adopt/agents");
     });
+  });
+
+  it("calls PUT /api/settings/store and invalidates settings, capability families, and bootstrap plan", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/settings/store") {
+        expect(init?.method).toBe("PUT");
+        expect(JSON.parse(String(init?.body))).toEqual({
+          mode: "move",
+          path: "~/hq/harness",
+          create: false,
+        });
+        return okJson({
+          ok: true,
+          mode: "move",
+          previousStoreDir: "/tmp/data/harnessam",
+          storeDir: "/tmp/hq/harness",
+          repointedLinks: 2,
+          failedLinks: [],
+          warnings: [],
+          bootstrapLinkableCount: 0,
+          storage: {
+            platform: "linux",
+            configDir: "/tmp/config/harnessam",
+            dataDir: "/tmp/hq/harness",
+            stateDir: "/tmp/state/harnessam",
+            storeDir: "/tmp/hq/harness",
+            defaultStoreDir: "/tmp/data/harnessam",
+            storeConfigPath: "/tmp/config/harnessam/store.json",
+            storeSource: "config",
+            isCustomStore: true,
+            canChangeStore: true,
+            changeStoreDisabledReason: null,
+            skillsStorePath: "/tmp/hq/harness/skills",
+            marketplaceCachePath: "/tmp/state/harnessam/marketplace",
+            settingsPath: "/tmp/hq/harness/settings.json",
+          },
+        });
+      }
+      throw new Error(`Unhandled URL ${url}`);
+    });
+
+    function RelocateProbe() {
+      const mutation = useRelocateStoreMutation();
+      return (
+        <button
+          type="button"
+          onClick={() => mutation.mutate({ mode: "move", path: "~/hq/harness", create: false })}
+        >
+          Move store
+        </button>
+      );
+    }
+
+    const { queryClient } = renderWithAppProviders(<RelocateProbe />);
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    fireEvent.click(screen.getByRole("button", { name: "Move store" }));
+
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: BOOTSTRAP_PLAN_QUERY_KEY }),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: settingsKeys.all });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: skillsKeys.list() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: skillsKeys.detailPrefix() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: skillsKeys.sourceStatusPrefix() });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: mcpManagementKeys.all });
   });
 });

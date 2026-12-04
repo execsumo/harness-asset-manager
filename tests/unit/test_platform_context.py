@@ -8,6 +8,7 @@ from harness_asset_manager.env_names import (
     CLAUDE_ROOT_ENV,
     SETTINGS_PATH_ENV,
     STATE_DIR_ENV,
+    STORE_DIR_ENV,
 )
 from harness_asset_manager.platform_context import resolve_platform_context
 
@@ -67,6 +68,7 @@ class PlatformContextTests(unittest.TestCase):
                     "XDG_DATA_HOME": str(root / "real-data"),
                     "XDG_STATE_HOME": str(root / "real-state"),
                     STATE_DIR_ENV: str(isolated),
+                    STORE_DIR_ENV: str(root / "real-store"),
                     SETTINGS_PATH_ENV: str(root / "real-settings.json"),
                     CLAUDE_ROOT_ENV: str(root / "real-claude"),
                 },
@@ -78,6 +80,7 @@ class PlatformContextTests(unittest.TestCase):
             self.assertEqual(context.xdg_data_home, isolated)
             self.assertEqual(context.xdg_state_home, isolated)
             self.assertEqual(context.env["HOME"], str(isolated))
+            self.assertNotIn(STORE_DIR_ENV, context.env)
             self.assertNotIn(SETTINGS_PATH_ENV, context.env)
             self.assertNotIn(CLAUDE_ROOT_ENV, context.env)
 

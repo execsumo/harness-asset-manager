@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from harness_asset_manager.application.container import build_backend_container
 from harness_asset_manager.application.hooks.store import HookSpec
 from harness_asset_manager.application.mcp.store import McpServerSpec, McpSource
 from harness_asset_manager.application.permissions.store import PermissionSpec
 from harness_asset_manager.application.slash_commands.models import SlashCommand
+from harness_asset_manager.env_names import ALL_ENV_NAMES
 from harness_asset_manager.paths import APP_NAME
+from harness_asset_manager.portable_paths import from_portable_path
 from tests.support.fake_home import (
     FakeHomeSpec,
     seed_skill_package,
@@ -445,6 +449,275 @@ class CrossDeviceArrivalTests(unittest.TestCase):
             degraded_plan = container_b.bootstrap_planner.plan()
             # Degrades safely without raising; returns whatever else is valid or empty
             self.assertTrue(isinstance(degraded_plan.actions, tuple))
+
+    def _clean_machine_env(self, home: Path, bin_dir: Path):
+        cleaned = dict(os.environ)
+        for key in (
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            *ALL_ENV_NAMES,
+        ):
+            cleaned.pop(key, None)
+        cleaned["HOME"] = str(home)
+        cleaned["PATH"] = f"{bin_dir}:{os.environ.get('PATH', '')}"
+        return mock.patch.dict("os.environ", cleaned, clear=True)
+
+    def _init_clean_machine_dirs(self, machine_root: Path) -> tuple[Path, Path]:
+        home = machine_root / "home"
+        bin_dir = machine_root / "bin"
+        for p in (
+            home / ".claude" / "skills",
+            home / ".claude" / "agents",
+            home / ".codex" / "skills",
+            home / ".codex" / "agents",
+            home / ".codex" / "prompts",
+            bin_dir,
+        ):
+            p.mkdir(parents=True, exist_ok=True)
+        for executable in ("claude", "codex"):
+            write_cli_stub(bin_dir / executable, executable)
+        (home / ".claude" / "settings.json").write_text(
+            json.dumps({"theme": "light", "model": "sonnet"}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return home, bin_dir
+
+    def _populate_all_families(self, home: Path, container) -> None:
+        (home / ".claude" / "settings.json").write_text(
+            json.dumps({"theme": "dark", "model": "opus"}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+        # Skills + tags + archive
+        skill_src = seed_skill_package(home / "downloads", "shared-audit", "Shared Audit", body="Audit pkg")
+        skill_dest = container.skills_store.ingest(
+            source_path=skill_src,
+            declared_name="Shared Audit",
+            source_kind="github",
+            source_locator="github:org/shared-audit",
+            source_ref="main",
+        )
+        container.skills_mutations.enable_managed_package(skill_dest, "claude")
+        container.skills_mutations.set_skill_tags("shared:shared-audit", ["starred", "core"])
+        container.skills_queries.archive.set_archived("skills", "old:archived-skill", archived=True)
+
+        # Agents + codex sidecar
+        container.agents_store.create(name="Auditor", description="audits", prompt="audit prompt")
+        container.agents_store.write_codex_extras("auditor", {"model": "gpt-5"})
+        container.agents_mutations.enable("auditor", "claude")
+        container.agents_mutations.enable("auditor", "codex")
+
+        # Slash commands
+        container.slash_command_store.create_command(
+            SlashCommand(name="code-review", description="review code", prompt="$ARGUMENTS")
+        )
+        container.slash_command_mutations.sync_command("code-review", targets=["codex"])
+
+        # MCP
+        container.mcp_store.upsert_from_spec(
+            McpServerSpec(
+                name="exa",
+                display_name="Exa",
+                source=McpSource.manual("exa"),
+                transport="stdio",
+                command="npx",
+                args=("-y", "exa-mcp-server"),
+            )
+        )
+        container.mcp_mutations.enable_server("exa", "claude")
+
+        # Hooks
+        container.hooks_store.upsert_managed(
+            HookSpec(id="lint-hook", event="pre_tool_use", command="flake8", match="file_write")
+        )
+        container.hooks_mutations.enable_hook("lint-hook", "claude")
+
+        # Permissions
+        container.permissions_store.upsert_managed(
+            PermissionSpec(id="deny-secrets", decision="deny", scope="file_read", pattern="/secrets/**")
+        )
+        container.permissions_mutations.enable_permission("deny-secrets", "claude")
+
+        # Configs
+        container.configs_mutations.enable("claude")
+
+    def test_move_store_and_cross_device_sync_portability(self) -> None:
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            home_a, bin_a = self._init_clean_machine_dirs(tmp_path / "machine-a")
+
+            # === Machine A: populate ~/.harnessam then move to ~/hq/harness ===
+            with self._clean_machine_env(home_a, bin_a):
+                container_a = build_backend_container()
+                self._populate_all_families(home_a, container_a)
+                default_a = home_a / f".{APP_NAME}"
+                self.assertEqual(container_a.paths.data_dir, default_a)
+                (default_a / "api-token").write_text("device-a-token\n", encoding="utf-8")
+
+                move_res = container_a.store_location.move_store("~/hq/harness")
+                hq_a = home_a / "hq" / "harness"
+                self.assertEqual(move_res.store_dir, hq_a)
+                self.assertFalse(move_res.failed_links)
+                container_a = container_a.rebuild()
+
+                # Symlinks on Machine A repointed to ~/hq/harness
+                skill_link_a = home_a / ".claude" / "skills" / "shared-audit"
+                agent_link_a = home_a / ".claude" / "agents" / "auditor.md"
+                self.assertEqual(skill_link_a.resolve(), (hq_a / "skills" / "shared-audit").resolve())
+                self.assertEqual(agent_link_a.resolve(), (hq_a / "agents" / "auditor.md").resolve())
+
+                # Device-local artifacts stay in ~/.harnessam and stay out of ~/hq/harness
+                self.assertEqual((default_a / "api-token").read_text(encoding="utf-8"), "device-a-token\n")
+                self.assertTrue((default_a / "audit.log").is_file())
+                self.assertFalse((hq_a / "api-token").exists())
+                self.assertFalse((hq_a / "audit.log").exists())
+                self.assertFalse((hq_a / "store.json").exists())
+
+                # Zero machine-A home paths inside synced store files
+                for file_path in hq_a.rglob("*"):
+                    if file_path.is_file():
+                        content = file_path.read_text(encoding="utf-8", errors="ignore")
+                        self.assertNotIn(
+                            str(home_a),
+                            content,
+                            f"Found machine-A home path leaked in {file_path}",
+                        )
+
+            # === Machine B scenarios (a) same path, (b) different path, (c) outside HOME ===
+            scenarios = [
+                ("machine-b-same", "~/hq/harness", lambda h: h / "hq" / "harness"),
+                ("machine-b-diff", "~/sync/harness", lambda h: h / "sync" / "harness"),
+                ("machine-b-ext", None, lambda _h: tmp_path / "ext-b" / "external-store"),
+            ]
+            for label, spec_arg, dest_fn in scenarios:
+                home_b, bin_b = self._init_clean_machine_dirs(tmp_path / label)
+                dest_b = dest_fn(home_b)
+                dest_b.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(hq_a, dest_b)
+                arg = spec_arg if spec_arg is not None else str(dest_b)
+
+                with self._clean_machine_env(home_b, bin_b):
+                    container_b = build_backend_container()
+                    use_res = container_b.store_location.use_store(arg)
+                    self.assertEqual(use_res.store_dir, dest_b)
+                    container_b = container_b.rebuild()
+                    self.assertEqual(container_b.paths.data_dir, dest_b)
+
+                    plan_b = container_b.bootstrap_planner.plan()
+                    self.assertEqual(
+                        {(a.family, a.ref, a.harness) for a in plan_b.linkable},
+                        {
+                            ("skills", "shared:shared-audit", "claude"),
+                            ("agents", "auditor", "claude"),
+                            ("agents", "auditor", "codex"),
+                            ("slash_commands", "code-review", "codex"),
+                            ("mcp", "exa", "claude"),
+                            ("hooks", "lint-hook", "claude"),
+                            ("permissions", "deny-secrets", "claude"),
+                        },
+                    )
+                    results_b = container_b.bootstrap_applier.apply(plan_b.linkable)
+                    self.assertTrue(all(r.status == "applied" for r in results_b))
+
+                    # Verify bindings resolve against Machine B's dest_b
+                    self.assertEqual(
+                        (home_b / ".claude" / "skills" / "shared-audit").resolve(),
+                        (dest_b / "skills" / "shared-audit").resolve(),
+                    )
+                    self.assertEqual(
+                        (home_b / ".claude" / "agents" / "auditor.md").resolve(),
+                        (dest_b / "agents" / "auditor.md").resolve(),
+                    )
+                    self.assertTrue((home_b / ".codex" / "agents" / "auditor.toml").is_file())
+                    self.assertTrue((home_b / ".codex" / "prompts" / "code-review.md").is_file())
+
+                    # Verify tags, archive, and config restore/list on Machine B
+                    audit_row = next(
+                        r for r in container_b.skills_queries.list_skills()["rows"]
+                        if r["skillRef"] == "shared:shared-audit"
+                    )
+                    self.assertEqual(audit_row["tags"], ["starred", "core"])
+                    self.assertTrue(container_b.skills_queries.archive.is_archived("skills", "old:archived-skill"))
+
+                    container_b.configs_mutations.restore("claude")
+                    cfg_entry = container_b.configs_queries.list_configs()["claude"]
+                    self.assertTrue(cfg_entry["managed"])
+                    self.assertEqual(cfg_entry["driftState"], "—")
+                    self.assertEqual(cfg_entry["sourceFile"], str(home_b / ".claude" / "settings.json"))
+                    self.assertEqual(cfg_entry["preferences"], {"theme": "dark", "model": "opus"})
+
+                    if label == "machine-b-ext":
+                        # Outside-HOME store uses $STORE/... in bindings.json when new bindings are saved
+                        container_b.agents_store.create(name="ExtAgent", description="ext", prompt="ext")
+                        container_b.agents_mutations.enable("extagent", "claude")
+                        raw_ledger = container_b.paths.bindings_ledger_path.read_text(encoding="utf-8")
+                        self.assertIn("$STORE/agents/extagent.md", raw_ledger)
+
+                        # Foreign sibling directory next to external store is NOT treated as local
+                        sibling_foreign = dest_b.parent / "other-machine" / "agents" / "rival.md"
+                        self.assertIsNone(
+                            from_portable_path(
+                                str(sibling_foreign),
+                                home=home_b,
+                                extra_local_roots=(
+                                    container_b.paths.data_dir,
+                                    container_b.paths.default_data_dir.parent,
+                                    container_b.paths.config_dir.parent,
+                                    container_b.paths.state_dir.parent,
+                                ),
+                                store_root=container_b.paths.data_dir,
+                            )
+                        )
+                        container_b.agents_store.create(name="Rival", description="rival", prompt="rival")
+                        ledger_data = json.loads(raw_ledger)
+                        ledger_data["agents"]["rival"] = {
+                            "claude": {
+                                "target": str(sibling_foreign),
+                                "linkedAt": 1.0,
+                                "storeSha256": None,
+                                "renderedSha256": None,
+                                "renderedSize": None,
+                                "renderedMtimeNs": None,
+                            }
+                        }
+                        container_b.paths.bindings_ledger_path.write_text(
+                            json.dumps(ledger_data, indent=2) + "\n",
+                            encoding="utf-8",
+                        )
+                        rival_action = next(
+                            a for a in container_b.bootstrap_planner.plan().actions
+                            if a.family == "agents" and a.ref == "rival" and a.harness == "claude"
+                        )
+                        self.assertEqual(rival_action.action, "skip")
+                        self.assertEqual(rival_action.reason, "asset-missing-from-store")
+
+            # === (d) Machine A outside-HOME store ($STORE/...) synced to Machine B ~/hq/harness ===
+            home_a2, bin_a2 = self._init_clean_machine_dirs(tmp_path / "machine-a2")
+            ext_a2 = tmp_path / "ext-a2" / "shared-store"
+            with self._clean_machine_env(home_a2, bin_a2):
+                container_a2 = build_backend_container()
+                self._populate_all_families(home_a2, container_a2)
+                container_a2.store_location.move_store(str(ext_a2))
+                a2_ledger = (ext_a2 / "bindings.json").read_text(encoding="utf-8")
+                self.assertIn("$STORE/agents/auditor.md", a2_ledger)
+
+            home_b4, bin_b4 = self._init_clean_machine_dirs(tmp_path / "machine-b4")
+            hq_b4 = home_b4 / "hq" / "harness"
+            hq_b4.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(ext_a2, hq_b4)
+            with self._clean_machine_env(home_b4, bin_b4):
+                container_b4 = build_backend_container()
+                container_b4.store_location.use_store("~/hq/harness")
+                container_b4 = container_b4.rebuild()
+                plan_b4 = container_b4.bootstrap_planner.plan()
+                self.assertEqual(len(plan_b4.linkable), 7)
+                apply_b4 = container_b4.bootstrap_applier.apply(plan_b4.linkable)
+                self.assertTrue(all(r.status == "applied" for r in apply_b4))
+                self.assertEqual(
+                    (home_b4 / ".claude" / "agents" / "auditor.md").resolve(),
+                    (hq_b4 / "agents" / "auditor.md").resolve(),
+                )
 
 
 if __name__ == "__main__":

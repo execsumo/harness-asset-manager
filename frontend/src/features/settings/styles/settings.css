@@ -82,6 +82,105 @@
   color: var(--color-text);
 }
 
+.settings-row__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.store-dialog {
+  width: min(540px, calc(100vw - 32px));
+}
+
+.store-dialog__current {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin: var(--space-3) 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.store-dialog__form {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.store-dialog__modes {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.store-dialog__modes > legend {
+  margin-bottom: var(--space-1);
+}
+
+.store-dialog__mode {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.store-dialog__mode[data-selected="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-softer);
+}
+
+.store-dialog__mode input[type="radio"] {
+  margin-top: 2px;
+  accent-color: var(--color-accent);
+}
+
+.store-dialog__mode-copy {
+  display: grid;
+  gap: 2px;
+}
+
+.store-dialog__mode-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text);
+}
+
+.store-dialog__mode-hint {
+  font-size: var(--font-size-xs);
+  line-height: var(--leading-normal);
+  color: var(--color-text-muted);
+}
+
+.store-dialog__field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.store-dialog__checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.store-dialog__checkbox input[type="checkbox"] {
+  accent-color: var(--color-accent);
+}
+
 .settings-harness-group__heading {
   margin: var(--space-2) 0 0;
   color: var(--color-text-muted);

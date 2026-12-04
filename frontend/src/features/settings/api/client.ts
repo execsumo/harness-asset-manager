@@ -1,5 +1,10 @@
 import { fetchJson, putJson } from "../../../api/http";
-import type { SetHarnessSupportRequest, SettingsData } from "./types";
+import type {
+  RelocateStoreRequest,
+  RelocateStoreResponse,
+  SetHarnessSupportRequest,
+  SettingsData,
+} from "./types";
 
 export async function fetchSettings(): Promise<SettingsData> {
   return fetchJson<SettingsData>("/settings");
@@ -44,4 +49,10 @@ export async function updateDisplayPreference(
     `/settings/display/${encodeURIComponent(key)}`,
     { value },
   );
+}
+
+export async function relocateStore(
+  body: RelocateStoreRequest,
+): Promise<RelocateStoreResponse> {
+  return putJson<RelocateStoreResponse>("/settings/store", body);
 }

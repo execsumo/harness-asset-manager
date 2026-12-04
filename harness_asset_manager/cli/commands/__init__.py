@@ -22,6 +22,7 @@ from . import (
     settings,
     skills,
     slash_commands,
+    store,
 )
 
 # ``normalize_argv`` prepends ``serve`` to anything it does not recognize as a command,
@@ -40,6 +41,7 @@ GROUP_NAMES = frozenset(
         "refresh",
         "settings",
         "skills",
+        "store",
         "hermes",
     }
 )
@@ -52,4 +54,4 @@ def register(subparsers, common: argparse.ArgumentParser) -> None:
 
 
 __all__ = ["GROUP_NAMES", "register"]
-_MODULES = (bootstrap, skills, agents, mcp, hooks, permissions, slash_commands, settings, refresh, configs, hermes)
+_MODULES = (bootstrap, skills, agents, mcp, hooks, permissions, slash_commands, settings, store, refresh, configs, hermes)

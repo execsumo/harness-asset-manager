@@ -22,6 +22,7 @@ def asset_flags() -> argparse.ArgumentParser:
         help="Emit the raw JSON payload instead of a table.",
     )
     parent.add_argument("--state-dir", help="Isolate this run in one directory (config, data, state) so nothing else is touched.")
+    parent.add_argument("--store-dir", help="Override the portable store directory for this invocation.")
     return parent
 
 

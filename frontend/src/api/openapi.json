@@ -2282,6 +2282,24 @@
         "title": "ErrorResponse",
         "type": "object"
       },
+      "FailedSymlinkDto": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "linkPath": {
+            "title": "Linkpath",
+            "type": "string"
+          }
+        },
+        "required": [
+          "linkPath",
+          "error"
+        ],
+        "title": "FailedSymlinkDto",
+        "type": "object"
+      },
       "HarnessCellResponse": {
         "properties": {
           "harness": {
@@ -5210,6 +5228,95 @@
         "title": "ReconcilePermissionRequest",
         "type": "object"
       },
+      "RelocateStoreRequest": {
+        "properties": {
+          "create": {
+            "default": false,
+            "title": "Create",
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "move",
+              "use"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "path"
+        ],
+        "title": "RelocateStoreRequest",
+        "type": "object"
+      },
+      "RelocateStoreResponse": {
+        "properties": {
+          "bootstrapLinkableCount": {
+            "title": "Bootstraplinkablecount",
+            "type": "integer"
+          },
+          "failedLinks": {
+            "items": {
+              "$ref": "#/components/schemas/FailedSymlinkDto"
+            },
+            "title": "Failedlinks",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "move",
+              "use"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "previousStoreDir": {
+            "title": "Previousstoredir",
+            "type": "string"
+          },
+          "repointedLinks": {
+            "title": "Repointedlinks",
+            "type": "integer"
+          },
+          "storage": {
+            "$ref": "#/components/schemas/SettingsStorageResponse"
+          },
+          "storeDir": {
+            "title": "Storedir",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "mode",
+          "previousStoreDir",
+          "storeDir",
+          "repointedLinks",
+          "failedLinks",
+          "warnings",
+          "bootstrapLinkableCount",
+          "storage"
+        ],
+        "title": "RelocateStoreResponse",
+        "type": "object"
+      },
       "RenameTagRequest": {
         "properties": {
           "from": {
@@ -5752,6 +5859,21 @@
       },
       "SettingsStorageResponse": {
         "properties": {
+          "canChangeStore": {
+            "title": "Canchangestore",
+            "type": "boolean"
+          },
+          "changeStoreDisabledReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changestoredisabledreason"
+          },
           "configDir": {
             "title": "Configdir",
             "type": "string"
@@ -5759,6 +5881,14 @@
           "dataDir": {
             "title": "Datadir",
             "type": "string"
+          },
+          "defaultStoreDir": {
+            "title": "Defaultstoredir",
+            "type": "string"
+          },
+          "isCustomStore": {
+            "title": "Iscustomstore",
+            "type": "boolean"
           },
           "marketplaceCachePath": {
             "title": "Marketplacecachepath",
@@ -5783,6 +5913,25 @@
           "stateDir": {
             "title": "Statedir",
             "type": "string"
+          },
+          "storeConfigPath": {
+            "title": "Storeconfigpath",
+            "type": "string"
+          },
+          "storeDir": {
+            "title": "Storedir",
+            "type": "string"
+          },
+          "storeSource": {
+            "enum": [
+              "default",
+              "config",
+              "env",
+              "xdg",
+              "state_dir"
+            ],
+            "title": "Storesource",
+            "type": "string"
           }
         },
         "required": [
@@ -5790,6 +5939,12 @@
           "configDir",
           "dataDir",
           "stateDir",
+          "storeDir",
+          "defaultStoreDir",
+          "storeConfigPath",
+          "storeSource",
+          "isCustomStore",
+          "canChangeStore",
           "skillsStorePath",
           "marketplaceCachePath",
           "settingsPath"
@@ -15053,6 +15208,94 @@
           }
         },
         "summary": "Set Harness Support"
+      }
+    },
+    "/api/settings/store": {
+      "put": {
+        "operationId": "relocate_store_api_settings_store_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelocateStoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelocateStoreResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Relocate Store"
       }
     },
     "/api/skills": {
