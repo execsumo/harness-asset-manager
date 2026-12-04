@@ -12,7 +12,8 @@ fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 pass() { printf 'PASS: %s\n' "$1"; }
 
 command -v hermes >/dev/null || fail "hermes is not on PATH"
-command -v harnessam >/dev/null || fail "harnessam is not on PATH"
+HAM_BIN="$(command -v ham || command -v harnessam || true)"
+[ -n "$HAM_BIN" ] || fail "neither ham nor harnessam is on PATH"
 
 # Resolve Hermes' own interpreter from its launcher rather than guessing a
 # layout — the launcher is the only thing that knows where the venv lives.
@@ -20,8 +21,8 @@ HERMES_PY=$(sed -n 's|^exec "\([^"]*python[^"]*\)".*|\1|p' "$(command -v hermes)
 [ -x "${HERMES_PY:-}" ] || fail "could not resolve the Hermes interpreter from $(command -v hermes)"
 
 # The sidecar must be installed, or every check below is meaningless.
-status=$(harnessam hermes compat status)
-[ "$status" = "current" ] || fail "sidecar status is '$status', expected 'current' (run: harnessam hermes compat install)"
+status=$("$HAM_BIN" hermes compat status)
+[ "$status" = "current" ] || fail "sidecar status is '$status', expected 'current' (run: ham hermes compat install)"
 pass "compatibility sidecar is current"
 
 # Pick a real HAM binding rather than hardcoding a Skill name. Emits

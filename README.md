@@ -149,12 +149,28 @@ extension boundary.
 ```bash
 brew tap execsumo/tap
 brew install harness-asset-manager
-harnessam start
+ham start
 ```
 
-`brew install harnessam` also works as an alias for the same formula.
+`brew install ham` (and `harnessam`) work as aliases for the same formula, and the `harnessam` CLI command remains available as a compatibility alias.
 
-If `harnessam: command not found` appears after installing, Homebrew's bin directory isn't on your `PATH` yet — run `eval "$(brew shellenv)"` and add that line to your shell profile (`~/.zprofile` or `~/.bash_profile`).
+If `ham: command not found` appears after installing, Homebrew's bin directory isn't on your `PATH` yet — run `eval "$(brew shellenv)"` and add that line to your shell profile (`~/.zprofile` or `~/.bash_profile`).
+
+#### Linux (and standalone macOS)
+
+Install the prebuilt release binary into `~/.local/lib/harness-asset-manager` and link `ham`, `harnessam`, and `harness-asset-manager` into `~/.local/bin`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/execsumo/harness-asset-manager/main/scripts/install.sh | bash
+ham start
+```
+
+After initial installation, update anytime (or check for new releases) with:
+
+```bash
+ham update            # downloads & verifies SHA-256, updates symlinks, restarts running daemon
+ham update --check    # check for a newer release without installing
+```
 
 #### From Source / Local Development
 
@@ -171,27 +187,32 @@ scripts/install-dev.sh
 Launch the background daemon and open the browser interface:
 
 ```bash
-harnessam start
+ham start
 ```
 
 Check on it, or bring it down, the same way:
 
 ```bash
-harnessam status   # running? at what URL, which pid
-harnessam stop     # stop the managed background instance
+ham status   # running? at what URL, which pid
+ham stop     # stop the managed background instance
 ```
 
-There's no separate "restart" command — stop, then start again, to pick up an upgrade or a
-config change:
+To upgrade a standalone or Homebrew install and restart a running instance:
 
 ```bash
-harnessam stop && harnessam start
+ham update
+```
+
+For manual restarts after local source edits:
+
+```bash
+ham stop && ham start
 ```
 
 Or run the server directly in the foreground (for containers, systemd, or remote setups):
 
 ```bash
-harnessam serve --no-open-browser --host 127.0.0.1 --port 8000
+ham serve --no-open-browser --host 127.0.0.1 --port 8000
 ```
 
 #### 2. Headless CLI Quick Reference
@@ -200,35 +221,36 @@ Every asset family managed by the Web UI is also accessible via the CLI:
 
 ```bash
 # Matrix Overview
-harnessam skills list                      # skills × harness matrix
-harnessam agents list                      # agents × harness matrix
-harnessam mcp list                         # mcp servers × harness matrix
-harnessam hooks list                       # hooks × harness matrix
-harnessam permissions list                 # permissions × harness matrix
-harnessam commands list                    # slash commands list
+ham skills list                      # skills × harness matrix
+ham agents list                      # agents × harness matrix
+ham mcp list                         # mcp servers × harness matrix
+ham hooks list                       # hooks × harness matrix
+ham permissions list                 # permissions × harness matrix
+ham commands list                    # slash commands list
 
 # Management & Binding
-harnessam agents enable release-bot --harness claude
-harnessam skills set-harnesses lint-rule --target enabled
-harnessam commands sync deploy --target claude --target codex
-harnessam hooks set-harnesses lint-gate --target enabled
+ham agents enable release-bot --harness claude
+ham skills set-harnesses lint-rule --target enabled
+ham commands sync deploy --target claude --target codex
+ham hooks set-harnesses lint-gate --target enabled
 
 # Permissions
-harnessam permissions create --id no-force-push \
+ham permissions create --id no-force-push \
     --decision deny --scope shell --pattern 'git push --force'
 
 # Marketplace Installation
-harnessam mcp install exa
+ham mcp install exa
 
-# Configs & Settings
-harnessam configs capture
-harnessam settings show
+# Configs, Settings & Updates
+ham configs capture
+ham settings show
+ham update --check
 ```
 
 All CLI commands accept `--json` for script integration:
 
 ```bash
-harnessam skills list --json | jq -r '.rows[] | select(.displayStatus=="Unmanaged") | .skillRef'
+ham skills list --json | jq -r '.rows[] | select(.displayStatus=="Unmanaged") | .skillRef'
 ```
 
 ---
@@ -627,16 +649,16 @@ the dashboard.
 | `tools/skill_manager_tool.py::_find_skill` | resolved before matching a categorised name | `harnessam/<skill>` never matched |
 | `tools/skills_tool.py::_log_security_warnings` | trust checked only the resolved path | spurious "outside the trusted skills directory" warning |
 
-HAM closes the gap automatically. On initialization and on every `harnessam start`, it
+HAM closes the gap automatically. On initialization and on every `ham start`, it
 installs a small **compatibility sidecar** into the Hermes virtualenv that repoints those
 four paths at Hermes' own canonical walker. It is best-effort and silent: if Hermes is not
 installed, or its virtualenv is not where HAM expects, nothing happens and nothing fails.
 
 ```bash
-harnessam hermes compat status     # not-detected | absent | stale | current
-harnessam hermes compat install    # install or refresh explicitly
-harnessam hermes compat remove     # take it back out
-harnessam start --no-hermes-compat # skip it for this launch
+ham hermes compat status     # not-detected | absent | stale | current
+ham hermes compat install    # install or refresh explicitly
+ham hermes compat remove     # take it back out
+ham start --no-hermes-compat # skip it for this launch
 ```
 
 The sidecar lives in the virtualenv's `site-packages`, which Hermes gitignores. The Hermes
@@ -709,7 +731,7 @@ Only Cursor's separate CLI (`cursor-agent`) is targetable at all — its IDE Age
 Carry your harness *preferences* — model, theme, effort, and the rest — between machines.
 Harness Asset Manager extracts them from each harness's user-level config into one portable
 manifest at `~/.harnessam/configs/manifest.json`, which syncs with the store. Managed from
-the Configs page, or `harnessam configs list|enable|disable|capture|restore|diff`.
+the Configs page, or `ham configs list|enable|disable|capture|restore|diff`.
 
 The toggle means **managed vs. not managed**. Enabling a harness captures its preferences
 into the manifest; disabling drops that record and **never writes to the harness's config
@@ -785,7 +807,7 @@ Automatic adoption is opt-in per asset family, except for the existing safe Agen
 | Slash commands | Off | Register equivalent unmanaged files without overwriting their contents. |
 | MCP, Hooks, Permissions | Off | Promote equivalent unmanaged observations without choosing between conflicting configurations. |
 
-These checks run while reading the relevant inventory or detail view, so a setting change takes effect on the next read; there is no background watcher. Codex rendered-agent adoption remains excluded because its TOML-to-Markdown conversion is not lossless. When the UI is closed, run `harnessam refresh` for one read and reconciliation pass across all asset families; use `harnessam refresh --json` for automation.
+These checks run while reading the relevant inventory or detail view, so a setting change takes effect on the next read; there is no background watcher. Codex rendered-agent adoption remains excluded because its TOML-to-Markdown conversion is not lossless. When the UI is closed, run `ham refresh` for one read and reconciliation pass across all asset families; use `ham refresh --json` for automation.
 
 App-owned files live under `~/.harnessam` on macOS and Linux. Existing XDG `harnessam` and `harness-asset-manager` stores are migrated automatically and retained as compatibility aliases.
 
@@ -797,7 +819,7 @@ Every asset family the Web UI manages is also available as a CLI command. Nothin
 
 ### Command Reference
 
-Every command takes `--json`, `--state-dir`, and `--store-dir`. `--harness` names a harness id (`claude`, `codex`, `agy`, `cursor`, `opencode`, `hermes`, `droid`), and `set-harnesses --target enabled|disabled` applies one state to every interactive cell in that row. Run `harnessam <group> <verb> --help` for the full flag list.
+Every command takes `--json`, `--state-dir`, and `--store-dir`. `--harness` names a harness id (`claude`, `codex`, `agy`, `cursor`, `opencode`, `hermes`, `droid`), and `set-harnesses --target enabled|disabled` applies one state to every interactive cell in that row. Run `ham <group> <verb> --help` for the full flag list (`harnessam` and `harness-asset-manager` remain available as aliases).
 
 **`skills`** — Skills inventory and the skills marketplace.
 
@@ -902,6 +924,7 @@ Every command takes `--json`, `--state-dir`, and `--store-dir`. `--harness` name
 | `configs capture` | Extract preferences from every managed harness config into the manifest |
 | `configs diff <harness>` | Compare a harness's live config against the manifest |
 | `configs restore <harness>` | Merge managed preferences back into the live config |
+| `update [--check] [--version <ver>] [--no-restart]` | Check for or install a new release (standalone binary or Homebrew) and restart a running daemon |
 | `health` | Health summary — app, harness count, home dir; useful as a readiness probe |
 
 ### Scripting Guidelines
@@ -915,8 +938,8 @@ Every command takes `--json`, `--state-dir`, and `--store-dir`. `--harness` name
   directories for that invocation.
 
 ```bash
-harnessam skills list --json | jq -r '.rows[] | select(.displayStatus=="Unmanaged") | .skillRef'
-harnessam agents set-harnesses release-bot --harness claude --harness codex --json | jq .failed
+ham skills list --json | jq -r '.rows[] | select(.displayStatus=="Unmanaged") | .skillRef'
+ham agents set-harnesses release-bot --harness claude --harness codex --json | jq .failed
 ```
 
 Running the CLI while the app is serving is completely safe — stores serialize writes with `flock`, and the server's read models refresh within a second.
@@ -926,7 +949,7 @@ Running the CLI while the app is serving is completely safe — stores serialize
 `serve` runs in the foreground (systemd, Docker, `tmux`); `start` daemonizes and records a pid that `status` and `stop` read back.
 
 ```bash
-harnessam serve --no-open-browser --host 127.0.0.1 --port 8000
+ham serve --no-open-browser --host 127.0.0.1 --port 8000
 ```
 
 A missing `frontend/dist` is fine — the API serves normally and only the HTML shell is a placeholder.
@@ -936,7 +959,7 @@ A missing `frontend/dist` is fine — the API serves normally and only the HTML 
 Harness Asset Manager enforces a clear security boundary:
 - **Same-user local access**: A request from a loopback peer *carrying a loopback `Host`* is trusted automatically with zero configuration — same-user local processes already share file and environment access, so defending against them buys nothing. Both halves matter: `tailscale serve` proxies from `127.0.0.1`, so the `Host` header is what separates a local client from forwarded tailnet traffic.
 - **Remote tailnet access (Tailscale Serve)**: Tailscale Serve injects a verified `Tailscale-User-Login` header into proxied requests and strips it from anything a client sends directly, so it cannot be forged from the tailnet — this is what makes remote access paste-free.
-- **API Bearer Token**: Remote scripts or clients that aren't going through Tailscale Serve authenticate with `Authorization: Bearer <token>`. The persistent token is stored in `~/.harnessam/api-token` (mode `0600`) and managed via `harnessam token [--rotate]`. `HARNESSAM_API_TOKEN` in the environment overrides it.
+- **API Bearer Token**: Remote scripts or clients that aren't going through Tailscale Serve authenticate with `Authorization: Bearer <token>`. The persistent token is stored in `~/.harnessam/api-token` (mode `0600`) and managed via `ham token [--rotate]`. `HARNESSAM_API_TOKEN` in the environment overrides it.
 - **Reverse Proxy Support**: `--trusted-host <hostname>` (or `HARNESS_ASSET_MANAGER_TRUSTED_HOSTS`, comma-separated) allows a proxy's `Host` and `Origin` headers while keeping DNS rebinding and CSRF guards fully active. `--allow-remote` is only for binding a non-loopback interface directly, which drops both guards entirely — prefer `--trusted-host` for anything fronted by a proxy.
 
 ### Tailnet Launch
@@ -944,7 +967,7 @@ Harness Asset Manager enforces a clear security boundary:
 **No flag needed** for the common case of one machine serving its own tailnet:
 
 ```bash
-harnessam start                       # binds loopback, and when tailscale is available:
+ham start                              # binds loopback, and when tailscale is available:
                                        #   auto-trusts this device's *.ts.net name for Host/Origin
                                        #   auto-publishes itself via `tailscale serve` on :7443
 ```
@@ -952,7 +975,7 @@ harnessam start                       # binds loopback, and when tailscale is av
 Both are best-effort and skip themselves silently if the `tailscale` CLI or daemon isn't
 reachable — nothing about a launch without Tailscale changes. Disable the serve mapping with
 `--no-tailnet`, or change its port with `--tailnet-port`/`$HAM_TAILNET_PORT`. It is torn down
-again (that port only) on a clean `harnessam stop`; `scripts/serve-tailnet.sh` re-applies it by
+again (that port only) on a clean `ham stop`; `scripts/serve-tailnet.sh` re-applies it by
 hand after tailscaled state loss or for an instance launched with `--no-tailnet`.
 
 Host/Origin auto-detection only fires when nothing is configured explicitly, and only ever
@@ -973,7 +996,7 @@ On macOS and Linux, Harness Asset Manager defaults to `~/.harnessam` for both de
 You can also point Harness Asset Manager at a **user-defined portable store directory** (for example `~/hq/harness`):
 
 - **UI**: **Settings → Local storage → Portable store location → Change location**
-- **CLI**: `harnessam store move ~/hq/harness` (moves portable files and repoints live symlinks), `harnessam store use ~/hq/harness` (connects to an already-synced store on another device), `harnessam store reset [--move]`
+- **CLI**: `ham store move ~/hq/harness` (moves portable files and repoints live symlinks), `ham store use ~/hq/harness` (connects to an already-synced store on another device), `ham store reset [--move]`
 - **Device-local pointer file**: `~/.harnessam/store.json` (written automatically by `store move` / `store use` / Settings)
 - **One-off overrides**: `HARNESS_ASSET_MANAGER_STORE_DIR` or `--store-dir <path>` (takes precedence over `store.json` without rewriting it)
 
@@ -1007,7 +1030,7 @@ The portable store (`~/.harnessam` by default, or a custom directory such as `~/
 
 1. Move your store from `~/.harnessam` to your synced folder:
    ```bash
-   harnessam store move ~/hq/harness
+   ham store move ~/hq/harness
    ```
    (Or use **Settings → Portable store location → Change location** in the Web UI.)
 2. HAM copies portable assets, manifests, and settings into `~/hq/harness`, updates `~/.harnessam/store.json`, atomically repoints live harness symlinks, and leaves `api-token`, logs, and caches behind in `~/.harnessam`.
@@ -1053,11 +1076,11 @@ MCP `env`/`headers` values and hook `command` strings live in the manifests, so 
 When you sync `~/hq/harness` onto another device:
 1. Point HAM on the new machine at the synced store:
    ```bash
-   harnessam store use ~/hq/harness
+   ham store use ~/hq/harness
    ```
    (Or open **Settings → Portable store location → Change location → Switch to an existing store**.)
 2. Harnesses on the new machine initially show up as **disabled** (since symlinks and rendered target files have not been generated on the new machine yet), not in an error state.
-3. Run `harnessam bootstrap --dry-run` then `harnessam bootstrap` in your terminal (or click "Review & Bootstrap" on the workspace banner in the web UI) to instantiate the bindings recorded in your synced store on the new device.
+3. Run `ham bootstrap --dry-run` then `ham bootstrap` in your terminal (or click "Review & Bootstrap" on the workspace banner in the web UI) to instantiate the bindings recorded in your synced store on the new device.
 4. Auto-adoption and integrity checks tolerate sync conflict files and unreadable artifacts without crashing or corrupting the store.
 
 ### Environment Variable Overrides
@@ -1108,7 +1131,7 @@ scripts/stop-dev.sh    # or: npm run stop:dev
 ```
 
 To run the app for real from a source checkout — reading and managing your actual harness
-configs, same as an installed `harnessam` binary would — build once, then invoke the module
+configs, same as an installed `ham` binary would — build once, then invoke the module
 directly with **no** `--state-dir`:
 
 ```bash

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import socket
 import subprocess
@@ -38,19 +39,19 @@ AssetHandler = Callable[["BackendContainer", argparse.Namespace], int]
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
-RUNTIME_COMMANDS = {"serve", "start", "stop", "status", "token"}
+RUNTIME_COMMANDS = {"serve", "start", "stop", "status", "token", "update"}
 COMMANDS = RUNTIME_COMMANDS | commands.GROUP_NAMES
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="harness-asset-manager",
+        prog="ham",
         description=(
             "Run the local harness-asset-manager app, or manage harness assets headlessly "
             "from the command line."
         ),
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--version", action="version", version=f"harness-asset-manager {__version__}")
     subparsers = parser.add_subparsers(dest="command")
 
     serve_parser = subparsers.add_parser("serve", help="Run the app server in the foreground.")
@@ -68,6 +69,48 @@ def build_parser() -> argparse.ArgumentParser:
     token_parser = subparsers.add_parser("token", help="Print or rotate the API bearer token.")
     token_parser.add_argument("--rotate", action="store_true", help="Rotate the API bearer token and print the new token.")
     token_parser.add_argument("--state-dir", help="Isolate this run in one directory (config, data, state) so nothing else is touched.")
+
+    update_parser = subparsers.add_parser("update", help="Check for or install a new harness-asset-manager release.")
+    update_parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Check whether a newer release is available without installing.",
+    )
+    update_parser.add_argument(
+        "--version",
+        dest="target_version",
+        default=None,
+        help="Install a specific release version (for example 0.6.0 or v0.6.0).",
+    )
+    update_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Reinstall even if already on the target version.",
+    )
+    update_parser.add_argument(
+        "--restart",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Restart a running background daemon after updating (default: on).",
+    )
+    update_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="Emit the update result as JSON.",
+    )
+    update_parser.add_argument(
+        "--state-dir",
+        help="Isolate runtime state lookup when restarting a running daemon.",
+    )
+    update_parser.add_argument(
+        "--install-dir",
+        help="Override standalone install root (default: ~/.local/lib/harness-asset-manager).",
+    )
+    update_parser.add_argument(
+        "--bin-dir",
+        help="Override standalone symlink directory (default: ~/.local/bin).",
+    )
 
     common = asset_flags()
 
@@ -161,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
         return status_command(args)
     if args.command == "token":
         return token_command(args)
+    if args.command == "update":
+        return update_command(args)
     return serve_command(args)
 
 
@@ -399,6 +444,38 @@ def token_command(args: argparse.Namespace) -> int:
     else:
         token = resolve_api_token(paths, env)
     print(token)
+    return 0
+
+
+def update_command(args: argparse.Namespace) -> int:
+    from harness_asset_manager.runtime.updater import UpdateError, perform_update
+
+    try:
+        result = perform_update(
+            target_version=getattr(args, "target_version", None),
+            check_only=bool(getattr(args, "check", False)),
+            force=bool(getattr(args, "force", False)),
+            restart=bool(getattr(args, "restart", True)),
+            state_dir=getattr(args, "state_dir", None),
+            install_dir=getattr(args, "install_dir", None),
+            bin_dir=getattr(args, "bin_dir", None),
+            argv0=sys.argv[0] if sys.argv else None,
+        )
+    except (CliError, UpdateError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json_output", False):
+        print(json.dumps(result.to_dict(), indent=2))
+        return 0
+
+    print(result.message)
+    if result.updated and result.install_dir:
+        print(f"installed: {result.install_dir}")
+    if result.symlinks:
+        print(f"symlinks: {', '.join(result.symlinks)}")
+    if result.restarted:
+        print("daemon restarted")
     return 0
 
 

@@ -38,6 +38,11 @@ MARKETPLACE_BASE_URL_ENV = f"{ENV_PREFIX}MARKETPLACE_BASE_URL"
 MCP_REGISTRY_BASE_URL_ENV = f"{ENV_PREFIX}MCP_REGISTRY_BASE_URL"
 CLIS_DEV_BASE_URL_ENV = f"{ENV_PREFIX}CLIS_DEV_BASE_URL"
 
+# Self-update & release endpoints
+UPDATE_REPO_ENV = f"{ENV_PREFIX}UPDATE_REPO"
+UPDATE_API_URL_ENV = f"{ENV_PREFIX}UPDATE_API_URL"
+RELEASE_BASE_URL_ENV = f"{ENV_PREFIX}RELEASE_BASE_URL"
+
 
 def legacy_name(name: str) -> str:
     """The ``SKILL_MANAGER_*`` spelling of a ``HARNESS_ASSET_MANAGER_*`` name."""
@@ -80,6 +85,9 @@ ALL_ENV_NAMES: tuple[str, ...] = tuple(
         MARKETPLACE_BASE_URL_ENV,
         MCP_REGISTRY_BASE_URL_ENV,
         CLIS_DEV_BASE_URL_ENV,
+        UPDATE_REPO_ENV,
+        UPDATE_API_URL_ENV,
+        RELEASE_BASE_URL_ENV,
     )
     for name in (new_name, legacy_name(new_name))
 )
@@ -100,10 +108,13 @@ __all__ = [
     "MARKETPLACE_BASE_URL_ENV",
     "MCP_REGISTRY_BASE_URL_ENV",
     "OPENCODE_ROOT_ENV",
+    "RELEASE_BASE_URL_ENV",
     "SETTINGS_PATH_ENV",
     "STATE_DIR_ENV",
     "STORE_DIR_ENV",
     "TRUSTED_HOSTS_ENV",
+    "UPDATE_API_URL_ENV",
+    "UPDATE_REPO_ENV",
     "env_get",
     "legacy_name",
 ]
