@@ -3,8 +3,10 @@ from __future__ import annotations
 import os
 import secrets
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
+from anyio import CapacityLimiter
 from fastapi import FastAPI, Request
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -17,6 +19,7 @@ from harness_asset_manager.application import BackendContainer
 from harness_asset_manager.application.projects.registry import registry_path
 from harness_asset_manager.application.projects.transfers import (
     CanonicalUserSources,
+    ProjectTransfers,
     build_project_transfers,
 )
 
@@ -79,6 +82,35 @@ def custom_openapi(app: FastAPI) -> dict[str, object]:
     return app.openapi_schema
 
 
+def _project_transfer_provider() -> Callable[[BackendContainer], ProjectTransfers | None]:
+    lock = threading.Lock()
+    bound_container: BackendContainer | None = None
+    transfers: ProjectTransfers | None = None
+
+    def get(container: BackendContainer) -> ProjectTransfers | None:
+        nonlocal bound_container, transfers
+        with lock:
+            if bound_container is container:
+                return transfers
+            paths = container.paths
+            registry = registry_path(paths.state_dir, paths.data_dir, paths.default_data_dir)
+            if registry is None:
+                transfers = None
+            else:
+                transfers = build_project_transfers(
+                    container.projects, paths.data_dir.resolve(), registry.parent,
+                    CanonicalUserSources(
+                        container.skills_store, container.agents_store, container.slash_command_store,
+                        data_directory=paths.data_dir,
+                    ),
+                    container.mutation_audit,
+                )
+            bound_container = container
+            return transfers
+
+    return get
+
+
 def create_app(
     container: BackendContainer,
     *,
@@ -126,18 +158,8 @@ def create_app(
     app.include_router(configs.router)
     app.include_router(projects.router)
     if enable_project_transfers:
-        paths = container.paths
-        registration_store = registry_path(paths.state_dir, paths.data_dir)
-        if registration_store is None:
-            raise ValueError("Machine-local project storage is unavailable.")
-        app.state.project_transfers = build_project_transfers(
-            container.projects, paths.data_dir.resolve(), registration_store.parent,
-            CanonicalUserSources(
-                container.skills_store, container.agents_store, container.slash_command_store,
-                data_directory=paths.data_dir,
-            ),
-            container.mutation_audit,
-        )
+        app.state.get_project_transfers = _project_transfer_provider()
+        app.state.project_store_lock_workers = CapacityLimiter(1)
         app.include_router(project_transfers.router)
     app.include_router(settings.router)
     app.include_router(skills.router)
