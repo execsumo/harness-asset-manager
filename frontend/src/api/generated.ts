@@ -3787,6 +3787,8 @@ export interface components {
             reason?: string | null;
             /** Relativepath */
             relativePath: string;
+            /** Resyncavailable */
+            resyncAvailable?: boolean;
             /**
              * Sourcestatus
              * @enum {string}
@@ -3890,6 +3892,8 @@ export interface components {
             projects: components["schemas"]["ProjectRecord"][];
             /** Targets */
             targets: components["schemas"]["ProjectTarget"][];
+            /** Transferwritesavailable */
+            transferWritesAvailable?: boolean;
         };
         /** ProjectScope */
         ProjectScope: {

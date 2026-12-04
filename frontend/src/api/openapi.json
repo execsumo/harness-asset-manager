@@ -5725,6 +5725,10 @@
             "title": "Relativepath",
             "type": "string"
           },
+          "resyncAvailable": {
+            "title": "Resyncavailable",
+            "type": "boolean"
+          },
           "sourceStatus": {
             "enum": [
               "unmapped",
@@ -6011,6 +6015,10 @@
             },
             "title": "Targets",
             "type": "array"
+          },
+          "transferWritesAvailable": {
+            "title": "Transferwritesavailable",
+            "type": "boolean"
           }
         },
         "required": [

@@ -60,6 +60,7 @@ class ProjectTarget(ProjectModel):
 class ProjectRegistryResponse(ProjectModel):
     projects: list[ProjectRecord]
     targets: list[ProjectTarget]
+    transferWritesAvailable: StrictBool = Field(default_factory=bool)
 
 
 class UserScope(ProjectModel):
@@ -123,6 +124,7 @@ class ProjectAsset(ProjectModel):
     sourceStatus: Literal["unmapped", "unavailable", "current", "update_available"]
     availableRevision: Digest | None = None
     reason: str | None = None
+    resyncAvailable: StrictBool = Field(default_factory=bool)
 
 
 class ProjectInventoryIssue(ProjectModel):
