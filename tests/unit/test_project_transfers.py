@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from uuid import uuid4
 
 from harness_asset_manager.application.agents.store import AgentStore
 from harness_asset_manager.application.mutation_audit import MutationAuditJournal
@@ -235,6 +236,33 @@ class ProjectTransferTests(unittest.TestCase):
         self.service.apply(target, linked.token)
         self.assertEqual(current.stat().st_ino, before.st_ino)
         self.assertEqual(current.read_bytes(), _AGENT)
+
+    def test_origin_observation_reads_mappings_without_reading_sources(self):
+        original, source = self.agent_source()
+        selected = self.service.capture(source)
+        missing = uuid4()
+        original.unlink()
+        before = self.origins._path.read_bytes()
+        self.assertEqual(self.service.observe_origin_mappings([selected.source_id, missing]), {
+            selected.source_id: True, missing: False,
+        })
+        self.assertEqual(self.origins._path.read_bytes(), before)
+        self.origins._path.write_text("malformed fixture")
+        self.assertEqual(self.service.observe_origin_mappings([selected.source_id, missing]), {
+            selected.source_id: None, missing: None,
+        })
+
+    def test_project_source_registration_changes_invalidate_selections_and_previews(self):
+        src, dst = self.loc(self.a), self.loc(self.b)
+        self.write(self.projects[self.a], ".claude/agents/check.md", _AGENT)
+        selected = self.service.capture(src)
+        preview = self.service.preview_install(dst, selected.token)
+        self.registry.update(self.a, "Changed registration", None)
+        with self.fail_code("stale_preview"):
+            self.service.preview_install(dst, selected.token)
+        with self.fail_code("stale_preview"):
+            self.service.apply(dst, preview.token)
+        self.assertFalse((self.projects[self.b] / LOCKFILE_NAME).exists())
 
     def test_explicit_update_and_resync_show_both_sides_and_recover_missing(self):
         source, locator = self.agent_source()

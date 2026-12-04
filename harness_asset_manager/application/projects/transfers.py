@@ -7,9 +7,9 @@ import json
 import os
 import stat
 import tomllib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from threading import Lock
 from time import monotonic
@@ -41,6 +41,7 @@ from .discovery import (
     ProjectAssetLocator,
     _fold,
     _inspect_markdown,
+    _InventoryLimit,
     _names,
     _open_child,
     _read_file,
@@ -63,6 +64,7 @@ from .lockfile import (
 from .publication_storage import PublicationStorage
 from .registry import FileIdentity, Project, ProjectRegistry, open_directory
 from .revisions import RevisionStore, RevisionStoreError, snapshot_digest
+from .transfer_diff import text_file_diff
 
 _LOCK_PATH = PurePosixPath(LOCKFILE_NAME)
 _MAX_LOCK = 1024 * 1024
@@ -85,6 +87,8 @@ class OriginBindings(Protocol):
     """Machine-local origin mapping. Compare-and-set must serialize across writers."""
 
     def get(self, source_id: UUID) -> Source | None: ...
+
+    def mapped_ids(self, source_ids: set[UUID]) -> set[UUID]: ...
 
     def assign(self, source: Source) -> UUID:
         """Reuse the origin assigned to this locator, or durably assign a new UUID."""
@@ -117,6 +121,9 @@ class LocalOriginBindings:
 
     def get(self, source_id: UUID) -> Source | None:
         return self._load().get(source_id)
+
+    def mapped_ids(self, source_ids: set[UUID]) -> set[UUID]:
+        return source_ids.intersection(self._load())
 
     def assign(self, source: Source) -> UUID:
         _source_path(source)
@@ -271,31 +278,69 @@ class CanonicalUserSources:
         self._data_directory = data_directory
         self._canonical_data_directory = data_directory.resolve() if data_directory is not None else None
 
+    def _directory(self, family: AssetFamily) -> Path:
+        path = {
+            "skills": self._skills.root,
+            "agents": self._agents.agents_root,
+            "slash_commands": self._commands.paths.commands_dir,
+        }[family]
+        if self._data_directory is not None and self._canonical_data_directory is not None:
+            return self._canonical_data_directory / path.relative_to(self._data_directory)
+        return path
+
+    @staticmethod
+    def _suffix(family: AssetFamily) -> str:
+        return {"skills": "", "agents": ".md", "slash_commands": ".toml"}[family]
+
+    def list(self, harness: ProjectHarness, family: AssetFamily) -> tuple[UserAsset, ...]:
+        """Return exact eligible locators under one canonical store directory."""
+        budget = _ScanBudget()
+        eligible: list[UserAsset] = []
+        suffix = self._suffix(family)
+        try:
+            with open_directory(self._directory(family)) as parent:
+                names = _names(parent, 4096, budget)
+                folded = {key for name in names if (key := _fold(name)) != name}
+                for name in names:
+                    if not name.endswith(suffix) or _fold(name) in folded:
+                        continue
+                    source = UserAsset(family, name.removesuffix(suffix))
+                    try:
+                        _user_slug(source)
+                        files = self._read_at(parent, name, family, budget)
+                        _validate_user_source(source, files, harness)
+                    except _InventoryLimit:
+                        raise
+                    except (MutationError, OSError, ValueError):
+                        continue
+                    eligible.append(source)
+        except FileNotFoundError:
+            return ()
+        except (OSError, ValueError):
+            raise MutationError("The canonical source directory could not be safely read.", 422) from None
+        return tuple(eligible)
+
     def read(self, source: UserAsset) -> tuple[RevisionFile, ...] | None:
         _user_slug(source)
-        if source.family == "skills":
-            path = self._skills.root / source.slug
-        elif source.family == "agents":
-            path = self._agents.path_for(source.slug)
-        else:
-            path = self._commands.command_path(source.slug)
+        name = source.slug + self._suffix(source.family)
         try:
-            if self._data_directory is not None and self._canonical_data_directory is not None:
-                path = self._canonical_data_directory / path.relative_to(self._data_directory)
-            with open_directory(path.parent) as parent:
-                # An absent source is distinct from an existing unsafe object.
-                os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            with open_directory(self._directory(source.family)) as parent:
                 budget = _ScanBudget()
-                if source.family == "skills":
-                    return tuple(_read_package(parent, path.name, os.fstat(parent).st_dev, budget))
-                return (_read_file(parent, path.name, SINGLE_FILE_NAME, _MAX_MARKDOWN, budget),)
+                return self._read_at(parent, name, source.family, budget) if _alias(parent, name, budget) else None
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
             raise MutationError("The canonical source could not be safely read.", 422) from None
 
+    @staticmethod
+    def _read_at(parent: int, name: str, family: AssetFamily, budget: _ScanBudget) -> tuple[RevisionFile, ...]:
+        if family == "skills":
+            return tuple(_read_package(parent, name, os.fstat(parent).st_dev, budget))
+        return (_read_file(parent, name, SINGLE_FILE_NAME, _MAX_MARKDOWN, budget),)
+
 
 UserSourceReader = Callable[[UserAsset], tuple[RevisionFile, ...] | None]
+UserSourceLister = Callable[[ProjectHarness, AssetFamily], tuple[UserAsset, ...]]
 
 
 def build_project_transfers(
@@ -305,7 +350,8 @@ def build_project_transfers(
     storage = PublicationStorage(local_directory)
     return ProjectTransfers(
         registry, RevisionStore(data_directory), LocalOriginBindings(local_directory), sources.read,
-        _validate_project_git, lambda project: _CheckoutPublication(storage, project), audit=audit,
+        _validate_project_git, lambda project: _CheckoutPublication(storage, project),
+        audit=audit, list_user=sources.list,
     )
 
 
@@ -359,6 +405,7 @@ class FileChange:
     path: PurePosixPath
     before: FileVersion | None
     after: FileVersion | None
+    text_diff: str | None = field(default=None, repr=False)
 
 
 TransferEffect = Literal["install", "update", "resync", "link_existing", "collision", "no_change"]
@@ -449,7 +496,11 @@ class _Selection:
     managed: InstallPin | None
     observed_digest: str
     observed_pin: InstallPin | None
+    source_project: Project | None
     attachment: Source | None
+    # The request locator includes a harness, while the canonical origin is shared.
+    user_harness: ProjectHarness | None
+    anchor: Project | None
 
 
 @dataclass(frozen=True)
@@ -468,6 +519,7 @@ class _Reconnect:
     preview: ReconnectPreview
     before: _TargetState
     previous: Source | None
+    candidate_project: Project | None
 
 
 def _hash(content: bytes) -> str:
@@ -536,6 +588,13 @@ def _validate_rendition(target: ProjectAssetLocator, files: tuple[RevisionFile, 
     _inspect_markdown(markdown, target.harness, target.family)
 
 
+def _validate_user_source(source: UserAsset, files: tuple[RevisionFile, ...], harness: ProjectHarness) -> None:
+    target = ProjectAssetLocator(UUID(int=0), harness, source.family, source.slug)
+    _asset_path(target)
+    _files_digest(files)
+    _validate_rendition(target, render_project(source, target, files).files)
+
+
 def _read_asset(parent: int, name: str, *, package: bool, limit: int) -> _Asset | None:
     try:
         before = os.stat(name, dir_fd=parent, follow_symlinks=False)
@@ -568,17 +627,25 @@ def _physical_files(path: PurePosixPath, files: tuple[RevisionFile, ...], packag
 
 
 def _diff(
-    path: PurePosixPath, before: tuple[RevisionFile, ...], after: tuple[RevisionFile, ...], *, package: bool,
+    path: PurePosixPath, before: tuple[RevisionFile, ...], after: tuple[RevisionFile, ...], *,
+    package: bool, include_text: bool = False,
 ) -> tuple[FileChange, ...]:
     left, right = _physical_files(path, before, package), _physical_files(path, after, package)
 
     def version(file: RevisionFile | None) -> FileVersion | None:
         return FileVersion(_hash(file.content), len(file.content), file.executable) if file else None
 
-    return tuple(
-        FileChange(name, version(left.get(name)), version(right.get(name)))
-        for name in sorted(left.keys() | right.keys()) if left.get(name) != right.get(name)
-    )
+    changes = []
+    remaining = 32 * 1024 if include_text else 0
+    for name in sorted(left.keys() | right.keys()):
+        old, new = left.get(name), right.get(name)
+        if old == new:
+            continue
+        snippet = text_file_diff(name, old.content, new.content, remaining) if remaining and old and new else None
+        if snippet:
+            remaining -= len(snippet.encode("utf-8"))
+        changes.append(FileChange(name, version(old), version(new), snippet))
+    return tuple(changes)
 
 
 class ProjectTransfers:
@@ -594,11 +661,13 @@ class ProjectTransfers:
         render: Callable[[Source, ProjectAssetLocator, tuple[RevisionFile, ...]], Rendition] = render_project,
         now: Callable[[], float] = monotonic,
         audit: MutationAuditJournal | None = None,
+        list_user: UserSourceLister | None = None,
     ) -> None:
         self._registry = registry
         self._revisions = revisions
         self._origins = origins
         self._read_user = read_user
+        self._list_user = list_user
         self._validate_git = validate_git
         self._publication = publication
         self._render = render
@@ -608,15 +677,37 @@ class ProjectTransfers:
         self._selections: dict[UUID, tuple[float, _Selection]] = {}
         self._previews: dict[UUID, tuple[float, _Transfer | _Reconnect]] = {}
 
-    def capture(self, source: Source, *, save_as_origin: bool = False) -> RevisionSelection:
+    def list_user_sources(self, project_id: UUID, harness: ProjectHarness, family: AssetFamily) -> tuple[UserAsset, ...]:
+        if self._list_user is None:
+            raise MutationError("User transfer sources are unavailable.", 503)
+        with self._registry.open_checkout(project_id, harness, family):
+            return self._list_user(harness, family)
+
+    def observe_origin_mappings(self, source_ids: Iterable[UUID]) -> dict[UUID, bool | None]:
+        """Read local mappings once, without opening origins or checking their freshness."""
+        ids = set(source_ids)
+        if not ids:
+            return {}
+        try:
+            mapped = self._origins.mapped_ids(ids)
+        except MutationError:
+            return dict.fromkeys(ids)
+        return {source_id: source_id in mapped for source_id in ids}
+
+    def capture(
+        self, source: Source, *, save_as_origin: bool = False,
+        user_harness: ProjectHarness | None = None, anchor: Project | None = None,
+    ) -> RevisionSelection:
         """Explicitly capture live bytes or select a clean managed copy by its pin."""
-        files, pin = self._source(source)
+        files, pin, project = self._source(source)
+        if isinstance(source, UserAsset) and user_harness is not None:
+            _validate_user_source(source, files, user_harness)
         digest = _files_digest(files)
         if pin is not None and not save_as_origin:
             if pin.installed_digest != digest:
                 raise MutationError("Save modified managed bytes as a new origin before transferring them.", 409)
             self._put(files, expected=digest)
-            return self._select(source, digest, pin.source_id, pin.revision, observed_pin=pin, managed=pin)
+            return self._select(source, digest, pin.source_id, pin.revision, observed_pin=pin, source_project=project, managed=pin)
         self._put(files, expected=digest)
         source_id = self._origins.assign(source)
         if save_as_origin and pin is not None:
@@ -624,7 +715,10 @@ class ProjectTransfers:
             # to describe. Never reissue that portable source identity.
             if source_id == pin.source_id:
                 raise MutationError("The installation is already attached as this origin.", 409)
-        return self._select(source, digest, source_id, digest, observed_pin=pin, attachment=source)
+        return self._select(
+            source, digest, source_id, digest, observed_pin=pin, source_project=project,
+            attachment=source, user_harness=user_harness, anchor=anchor,
+        )
 
     def cached_revision(self, digest: str) -> bool:
         try:
@@ -643,7 +737,7 @@ class ProjectTransfers:
         if source is None:
             return UpdateCheck(local, "unmapped")
         try:
-            files, source_pin = self._source(source)
+            files, source_pin, source_project = self._source(source)
             if source.family != destination.family or source == destination or (
                 source_pin is not None and source_pin.source_id == pin.source_id
             ):
@@ -653,7 +747,10 @@ class ProjectTransfers:
         digest = self._put(files)
         if digest == pin.revision:
             return UpdateCheck(local, "current")
-        selection = self._select(source, digest, pin.source_id, digest, observed_pin=source_pin, attachment=source)
+        selection = self._select(
+            source, digest, pin.source_id, digest, observed_pin=source_pin, source_project=source_project,
+            attachment=source, anchor=target.project,
+        )
         return UpdateCheck(local, "update_available", selection)
 
     def preview_install(
@@ -661,9 +758,14 @@ class ProjectTransfers:
     ) -> TransferPreview:
         return self._preview(destination, "install", self._selection(selection_token), link_existing=link_existing)
 
-    def verify_selection_request(self, token: UUID, revision: str, source: Source | None) -> None:
+    def verify_selection_request(
+        self, token: UUID, revision: str, source: Source | None, *, user_harness: ProjectHarness | None = None,
+    ) -> None:
         selection = self._selection(token)
-        if selection.summary.revision != revision or (source is not None and selection.source != source):
+        if (
+            selection.summary.revision != revision or (source is not None and selection.source != source)
+            or (isinstance(source, UserAsset) and selection.user_harness != user_harness)
+        ):
             raise _stale()
 
     def preview_update(
@@ -676,18 +778,23 @@ class ProjectTransfers:
 
     def preview_reconnect(
         self, destination: ProjectAssetLocator, candidate: Source, *, verified_revision: str | None = None,
+        user_harness: ProjectHarness | None = None,
     ) -> ReconnectPreview:
         target = self._target(destination)
         pin = self._require_pin(target)
         if verified_revision is not None and pin.revision != verified_revision:
             raise _stale()
         self._check_endpoints(candidate, destination)
-        files, candidate_pin = self._source(candidate)
+        files, candidate_pin, candidate_project = self._source(candidate)
+        if isinstance(candidate, UserAsset) and user_harness is not None:
+            _validate_user_source(candidate, files, user_harness)
         if (candidate_pin is not None and candidate_pin.source_id == pin.source_id) or _files_digest(files) != pin.revision:
             raise MutationError("The candidate does not prove an independent source for the pinned revision.", 409)
         self._put(files, expected=pin.revision)
         preview = ReconnectPreview(uuid4(), destination, candidate, pin.source_id, pin.revision)
-        self._remember(self._previews, preview.token, _Reconnect(preview, target.state, self._origins.get(pin.source_id)))
+        self._remember(self._previews, preview.token, _Reconnect(
+            preview, target.state, self._origins.get(pin.source_id), candidate_project,
+        ))
         return preview
 
     def reconnect(self, destination: ProjectAssetLocator, token: UUID) -> InstallPin:
@@ -699,10 +806,13 @@ class ProjectTransfers:
         if target.state != pending.before:
             raise _stale()
         pin = self._require_pin(target)
-        files, candidate_pin = self._source(pending.preview.candidate)
+        try:
+            files, candidate_pin, candidate_project = self._source(pending.preview.candidate)
+        except MutationError:
+            raise _stale() from None
         source_id = pending.preview.source_id
         if (candidate_pin is not None and candidate_pin.source_id == source_id) or (
-            _files_digest(files) != pending.preview.verified_revision
+            _files_digest(files) != pending.preview.verified_revision or candidate_project != pending.candidate_project
         ):
             raise _stale()
         self._put(files, expected=pending.preview.verified_revision)
@@ -879,7 +989,7 @@ class ProjectTransfers:
             raise MutationError("Linking requires an existing unmanaged asset.", 409)
 
         package = destination.family == "skills"
-        changes = _diff(target.path, before_files, files, package=package)
+        changes = _diff(target.path, before_files, files, package=package, include_text=True)
         local_changes = None
         if current is not None and actual != current.installed_digest:
             baseline = files if current.installed_digest == pin.installed_digest else self._get(current.installed_digest)
@@ -929,18 +1039,18 @@ class ProjectTransfers:
         if source.family != destination.family or source == destination:
             raise MutationError("Select distinct source and destination assets of the same family.", 422)
 
-    def _source(self, source: Source) -> tuple[tuple[RevisionFile, ...], InstallPin | None]:
+    def _source(self, source: Source) -> tuple[tuple[RevisionFile, ...], InstallPin | None, Project | None]:
         if isinstance(source, UserAsset):
             _user_slug(source)
             files = self._read_user(source)
             if files is None:
                 raise _unavailable()
-            return files, None
+            return files, None, None
         target = self._target(source)
         if target.asset is None:
             raise _unavailable()
         _validate_rendition(source, target.asset.files)
-        return target.asset.files, target.pin
+        return target.asset.files, target.pin, target.project
 
     def _target(self, destination: ProjectAssetLocator) -> _Target:
         path = _asset_path(destination)
@@ -1001,8 +1111,15 @@ class ProjectTransfers:
     def _verify_selection(self, selection: _Selection) -> None:
         if selection.attachment is not None and self._origins.get(selection.summary.source_id) != selection.attachment:
             raise _stale()
-        files, current = self._source(selection.source)
-        if _files_digest(files) != selection.observed_digest or current != selection.observed_pin:
+        try:
+            files, current, project = self._source(selection.source)
+            anchor = self._registry.get(selection.anchor.id) if selection.anchor else None
+        except MutationError:
+            raise _stale() from None
+        if (
+            _files_digest(files) != selection.observed_digest or current != selection.observed_pin
+            or project != selection.source_project or anchor != selection.anchor
+        ):
             raise _stale()
         digest = selection.summary.revision
         if selection.managed is None and self._get(digest) is None:
@@ -1023,10 +1140,14 @@ class ProjectTransfers:
 
     def _select(
         self, source: Source, digest: str, source_id: UUID, revision: str, *,
-        observed_pin: InstallPin | None, managed: InstallPin | None = None, attachment: Source | None = None,
+        observed_pin: InstallPin | None, source_project: Project | None,
+        managed: InstallPin | None = None, attachment: Source | None = None,
+        user_harness: ProjectHarness | None = None, anchor: Project | None = None,
     ) -> RevisionSelection:
         summary = RevisionSelection(uuid4(), source_id, revision)
-        self._remember(self._selections, summary.token, _Selection(summary, source, managed, digest, observed_pin, attachment))
+        self._remember(self._selections, summary.token, _Selection(
+            summary, source, managed, digest, observed_pin, source_project, attachment, user_harness, anchor,
+        ))
         return summary
 
     def _selection(self, token: UUID) -> _Selection:

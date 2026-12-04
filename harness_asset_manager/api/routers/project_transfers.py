@@ -28,9 +28,13 @@ from harness_asset_manager.api.schemas.projects import (
     ReconnectSourceRequest,
     ReconnectSourceResult,
     RevisionPin,
+    UserScope,
 )
 from harness_asset_manager.application import BackendContainer
-from harness_asset_manager.application.projects.discovery import ProjectAssetLocator
+from harness_asset_manager.application.projects.discovery import (
+    AssetFamily,
+    ProjectAssetLocator,
+)
 from harness_asset_manager.application.projects.lockfile import InstallPin
 from harness_asset_manager.application.projects.transfers import (
     FileChange,
@@ -40,6 +44,7 @@ from harness_asset_manager.application.projects.transfers import (
     UserAsset,
 )
 from harness_asset_manager.errors import MutationError
+from harness_asset_manager.harness.catalog import ProjectHarness
 
 
 def optional_project_transfers(request: Request) -> ProjectTransfers | None:
@@ -110,14 +115,35 @@ def _changes(changes: tuple[FileChange, ...]) -> list[ProjectFileChange]:
     ]
 
 
-def _diff_text(changes: list[ProjectFileChange]) -> str:
+def _diff_text(changes: list[ProjectFileChange], *, text_diffs: dict[str, str] | None = None) -> str:
     def describe(version: ProjectFileVersion | None) -> str:
         if version is None:
             return "absent"
         mode = "100755" if version.executable else "100644"
         return f"{mode} {version.digest} ({version.size} bytes)"
 
-    return "\n".join(f"{row.path}\n- {describe(row.before)}\n+ {describe(row.after)}" for row in changes)
+    blocks = []
+    for row in changes:
+        block = f"{row.path}\n- {describe(row.before)}\n+ {describe(row.after)}"
+        if text_diffs and row.path in text_diffs:
+            block += "\n" + text_diffs[row.path]
+        blocks.append(block)
+    return "\n".join(blocks)
+
+
+@router.get("/user-sources/{harness}/{family}", response_model=list[AssetLocator])
+def user_sources(
+    project_id: UUID, harness: ProjectHarness, family: AssetFamily, request: Request,
+) -> list[AssetLocator]:
+    # Store relocation is revalidated on capture. This listing takes no write lock.
+    transfers = optional_project_transfers(request)
+    if transfers is None:
+        raise MutationError("Project transfers are unavailable.", 503)
+    scope = UserScope(kind="user")
+    return [
+        AssetLocator(scope=scope, harness=harness, family=family, slug=source.slug)
+        for source in transfers.list_user_sources(project_id, harness, family)
+    ]
 
 
 @router.post("/capture", response_model=CaptureRevisionResult)
@@ -129,11 +155,12 @@ def capture(
     if isinstance(source, ProjectAssetLocator):
         _destination(project_id, request.source)
         _require_ready(transfers, source)
+        selected = transfers.capture(source, save_as_origin=request.saveAsOrigin)
     else:
-        container.projects.get(project_id)
         if request.saveAsOrigin:
             raise MutationError("Saving as a new origin requires a project asset.", 422)
-    selected = transfers.capture(source, save_as_origin=request.saveAsOrigin)
+        anchor = container.projects.get(project_id)
+        selected = transfers.capture(source, user_harness=request.source.harness, anchor=anchor)
     return CaptureRevisionResult(sourceId=selected.source_id, revision=selected.revision, selectionToken=selected.token)
 
 
@@ -158,7 +185,10 @@ def preview(project_id: UUID, request: ProjectTransferPreviewRequest, transfers:
         if operation == "update" and request.linkExisting:
             raise MutationError("Linking is only available for install.", 422)
         source = _source(request.source) if request.source else None
-        transfers.verify_selection_request(request.selectionToken, request.revision, source)
+        transfers.verify_selection_request(
+            request.selectionToken, request.revision, source,
+            user_harness=request.source.harness if request.source else None,
+        )
         if operation == "install":
             reviewed = transfers.preview_install(destination, request.selectionToken, link_existing=request.linkExisting)
         else:
@@ -168,7 +198,9 @@ def preview(project_id: UUID, request: ProjectTransferPreviewRequest, transfers:
 
     changes = _changes(reviewed.changes)
     path = reviewed.path.as_posix()
-    diff = _diff_text(changes)
+    diff = _diff_text(changes, text_diffs={
+        change.path.as_posix(): change.text_diff for change in reviewed.changes if change.text_diff
+    })
     if reviewed.token is None:
         collision = AssetCollision(
             error="The destination is occupied or already pinned.", destination=request.destination,
@@ -229,6 +261,8 @@ def reconnect_source(project_id: UUID, request: ReconnectSourceRequest, transfer
     source = _source(request.source)
     if isinstance(source, ProjectAssetLocator):
         _require_ready(transfers, source)
-    reviewed = transfers.preview_reconnect(target, source, verified_revision=request.verifiedRevision)
+    reviewed = transfers.preview_reconnect(
+        target, source, verified_revision=request.verifiedRevision, user_harness=request.source.harness,
+    )
     pin = transfers.reconnect(target, reviewed.token)
     return ReconnectSourceResult(target=request.target, pin=_pin(pin))

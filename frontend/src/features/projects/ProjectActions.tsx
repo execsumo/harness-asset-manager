@@ -14,6 +14,7 @@ import {
   type ProjectActionRequest, type ProjectPreferenceKey, type ProjectWriter,
 } from "./actions";
 import { projectHarnessLabels, projectKeys, type ProjectInventory, type ProjectRegistry } from "./model";
+import { ProjectTransferCollision } from "./transferApi";
 
 const labels = { install: "Install", update: "Update", resync: "Resync", import_to_user: "Import to User", copy_preferences: "Copy preferences" };
 const effects = { create: "Create", replace: "Replace", link: "Link existing files", patch: "Patch selected preferences", no_change: "No changes" };
@@ -24,7 +25,9 @@ function actionLabel(option: ProjectActionRequest): string {
 
 export function describeLocator(locator: ProjectActionLocator, projects: ProjectRegistry["projects"], detailed = false): string {
   const scope = locator.scope;
-  if (scope.kind === "user" && locator.family !== "configs") return `User canonical store / ${locator.slug}`;
+  if (scope.kind === "user" && locator.family !== "configs") {
+    return `User canonical store / ${projectHarnessLabels[locator.harness]} / ${locator.slug}`;
+  }
   const project = scope.kind === "project" && projects.find(({ id }) => id === scope.projectId);
   const name = project ? (detailed ? `${project.name} (${project.root})` : project.name)
     : scope.kind === "project" ? scope.projectId : "User";
@@ -74,6 +77,7 @@ export function ProjectActionPicker({ options, inventory, projects, writer }: {
 
 type Step = { kind: "choose"; error?: string } | { kind: "previewing" }
   | { kind: "review"; preview: ProjectActionPreview; request: ProjectActionRequest }
+  | { kind: "collision"; details: ProjectTransferCollision["details"] }
   | { kind: "applying"; preview: ProjectActionPreview };
 
 export function ProjectActionDialog({ option, inventory, writer, projects, expectedSourceId, onClose, restoreFocus }: {
@@ -94,6 +98,7 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
   const applyPending = useRef(false);
   const projectId = projectAnchor(option);
   const preview = step.kind === "review" || step.kind === "applying" ? step.preview : undefined;
+  const collision = step.kind === "collision" ? step.details : undefined;
   const needsConfirmation = option.operation === "resync" || preview?.effect === "replace";
   const pin = inventory.family !== "configs"
     ? inventory.items.find(({ locator }) => sameLocator(locator, option.destination))?.pin : undefined;
@@ -128,7 +133,12 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
       if (!next.token || !(Date.parse(next.expiresAt) > Date.now())) throw new Error("This preview expired. Request a new preview.");
       setStep({ kind: "review", preview: next, request });
     } catch (error) {
-      if (!controller.signal.aborted) setStep({ kind: "choose", error: errorMessage(error, "Could not preview the change.") });
+      if (controller.signal.aborted) return;
+      if (error instanceof ProjectTransferCollision && sameLocator(request.destination, error.details.destination)) {
+        setStep({ kind: "collision", details: error.details });
+      } else {
+        setStep({ kind: "choose", error: errorMessage(error, "Could not preview the change.") });
+      }
     } finally {
       if (attempt.current === controller && !controller.signal.aborted) attempt.current = null;
     }
@@ -206,7 +216,7 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
                 <>{option.operation === "resync" ? "Pinned snapshot" : "Mapped origin"}{pin ? <> · <code>{pin.sourceId}</code></> : null}</>
               )}</dd></div>
               <div><dt>Destination</dt><dd>{describeLocator(option.destination, projects, true)}</dd>
-                {preview ? <dd><code className="project-path">{preview.destinationPath}</code></dd> : null}</div>
+                {preview || collision ? <dd><code className="project-path">{preview?.destinationPath ?? collision?.destinationPath}</code></dd> : null}</div>
               {option.operation !== "copy_preferences" ? <div><dt>Revision</dt>
                 <dd><code>{option.operation === "resync" ? pin?.revision : option.revision ?? (preview?.operation === "import_to_user" ? preview.pin.revision : undefined)}</code></dd></div> : null}
             </dl>
@@ -223,6 +233,13 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
               </fieldset>
             ) : null}
             {preview ? <PreviewDetails preview={preview} /> : null}
+            {collision ? (
+              <section className="section-stack" aria-label="Occupied destination">
+                <ErrorBanner message={collision.error} />
+                {collision.diff ? <pre className="project-preview-diff ui-scrollbar" aria-label="File diff" tabIndex={0}>{collision.diff}</pre>
+                  : <p>The files match, but the destination is occupied.</p>}
+              </section>
+            ) : null}
             {step.kind === "choose" && step.error ? <ErrorBanner message={step.error} /> : null}
             {preview && preview.effect !== "no_change" && needsConfirmation ? (
               <label className="project-editor__check">
@@ -232,12 +249,12 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
             ) : null}
             <div className="dialog-actions">
               <Dialog.Close asChild><button type="button" className="btn btn-secondary" disabled={applying}>
-                {preview?.effect === "no_change" ? "Close" : "Cancel"}
+                {preview?.effect === "no_change" || collision ? "Close" : "Cancel"}
               </button></Dialog.Close>
               {preview ? (preview.effect !== "no_change" ? <button type="button" className="btn btn-primary"
                 disabled={applying || (needsConfirmation && !confirmed)} aria-busy={applying} onClick={() => void applyPreview()}>
                 {applying ? "Applying…" : "Apply change"}
-              </button> : null) : (
+              </button> : null) : collision ? null : (
                 <button type="button" className="btn btn-primary" aria-busy={step.kind === "previewing"}
                   disabled={step.kind === "previewing" || (option.operation === "copy_preferences" && !selectedKeys.length)}
                   onClick={() => void requestPreview()}>{step.kind === "previewing" ? "Loading preview…" : "Preview change"}</button>
