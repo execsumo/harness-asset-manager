@@ -71,14 +71,14 @@ def check_location(project: Project, revision: int | None, *, required: bool) ->
         if required:
             raise MutationError("The project location revision is required for creation.", 422)
         return
-    if revision != getattr(project, "location_revision", 0):
+    if revision != project.location_revision:
         raise stale_edit()
 
 
 def review_digest(project: Project, path: PurePosixPath, *observations: object) -> str:
     # Scope the opaque stamp to this registration, including explicit relinks,
     # and to the reviewed path and filesystem observation.
-    stamp = (project.id, path.as_posix(), project.identity, getattr(project, "location_revision", 0), observations)
+    stamp = (project.id, path.as_posix(), project.identity, project.location_revision, observations)
     return hash_bytes(repr(stamp).encode("utf-8"))
 
 
