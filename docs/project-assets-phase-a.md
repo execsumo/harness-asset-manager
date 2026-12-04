@@ -67,3 +67,5 @@ Transfer tests independently staged and committed an installed file and its lock
 ## Local transfer opt-in
 
 Launch a local server using `harnessam serve --enable-project-transfers` to enable the guarded project-destination API. Use the same flag with `start` when starting a new background server. The registry and inventory work without the flag, and the project API rejects remote requests with or without it. The flag covers install, update, and resync into projects. User import and preference copies have separate publication paths.
+
+Moving the User store moves its revision snapshots. Switching to another store uses that store's snapshots and requires a fresh transfer preview. Project registrations stay in their machine-local directory across either operation.
