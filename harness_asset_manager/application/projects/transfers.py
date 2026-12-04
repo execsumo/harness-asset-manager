@@ -29,6 +29,7 @@ from harness_asset_manager.application.slash_commands.store import (
 )
 from harness_asset_manager.atomic_files import atomic_write_text, file_lock
 from harness_asset_manager.errors import MutationError
+from harness_asset_manager.harness.catalog import ProjectFamily, ProjectHarness
 
 from .contracts import SINGLE_FILE_NAME, ObjectExpectation, RevisionFile
 from .discovery import (
@@ -67,7 +68,7 @@ _LOCK_PATH = PurePosixPath(LOCKFILE_NAME)
 _MAX_LOCK = 1024 * 1024
 _MAX_MARKDOWN = 256 * 1024
 _TOKEN_LIMIT = 128
-_TOKEN_TTL = 300
+TRANSFER_TOKEN_TTL_SECONDS = 300
 _T = TypeVar("_T")
 
 
@@ -261,10 +262,14 @@ def _validate_project_git(
 class CanonicalUserSources:
     """Read the canonical stores directly without inventory, adoption or enabling."""
 
-    def __init__(self, skills: SkillStore, agents: AgentStore, commands: SlashCommandStore) -> None:
+    def __init__(
+        self, skills: SkillStore, agents: AgentStore, commands: SlashCommandStore, *, data_directory: Path | None = None,
+    ) -> None:
         self._skills = skills
         self._agents = agents
         self._commands = commands
+        self._data_directory = data_directory
+        self._canonical_data_directory = data_directory.resolve() if data_directory is not None else None
 
     def read(self, source: UserAsset) -> tuple[RevisionFile, ...] | None:
         _user_slug(source)
@@ -275,6 +280,8 @@ class CanonicalUserSources:
         else:
             path = self._commands.command_path(source.slug)
         try:
+            if self._data_directory is not None and self._canonical_data_directory is not None:
+                path = self._canonical_data_directory / path.relative_to(self._data_directory)
             with open_directory(path.parent) as parent:
                 # An absent source is distinct from an existing unsafe object.
                 os.stat(path.name, dir_fd=parent, follow_symlinks=False)
@@ -354,16 +361,21 @@ class FileChange:
     after: FileVersion | None
 
 
+TransferEffect = Literal["install", "update", "resync", "link_existing", "collision", "no_change"]
+
+
 @dataclass(frozen=True)
 class TransferPreview:
     token: UUID | None
+    expires_at_monotonic: float | None
     destination: ProjectAssetLocator
     path: PurePosixPath
-    effect: Literal["install", "update", "resync", "link_existing", "collision", "no_change"]
+    effect: TransferEffect
     pin: InstallPin
     renderer: str
     changes: tuple[FileChange, ...]
     local_changes: tuple[FileChange, ...] | None
+    replaces_existing: bool
 
 
 @dataclass(frozen=True)
@@ -442,7 +454,10 @@ class _Selection:
 
 @dataclass(frozen=True)
 class _Transfer:
-    preview: TransferPreview
+    destination: ProjectAssetLocator
+    effect: TransferEffect
+    pin: InstallPin
+    replaces_existing: bool
     before: _TargetState
     git_stamp: str
     selection: _Selection | None
@@ -640,17 +655,26 @@ class ProjectTransfers:
     ) -> TransferPreview:
         return self._preview(destination, "install", self._selection(selection_token), link_existing=link_existing)
 
+    def verify_selection_request(self, token: UUID, revision: str, source: Source | None) -> None:
+        selection = self._selection(token)
+        if selection.summary.revision != revision or (source is not None and selection.source != source):
+            raise _stale()
+
     def preview_update(
         self, destination: ProjectAssetLocator, selection_token: UUID, *, replace_local: bool = False,
     ) -> TransferPreview:
         return self._preview(destination, "update", self._selection(selection_token), replace_local=replace_local)
 
-    def preview_resync(self, destination: ProjectAssetLocator) -> TransferPreview:
-        return self._preview(destination, "resync", None)
+    def preview_resync(self, destination: ProjectAssetLocator, *, revision: str | None = None) -> TransferPreview:
+        return self._preview(destination, "resync", None, expected_revision=revision)
 
-    def preview_reconnect(self, destination: ProjectAssetLocator, candidate: Source) -> ReconnectPreview:
+    def preview_reconnect(
+        self, destination: ProjectAssetLocator, candidate: Source, *, verified_revision: str | None = None,
+    ) -> ReconnectPreview:
         target = self._target(destination)
         pin = self._require_pin(target)
+        if verified_revision is not None and pin.revision != verified_revision:
+            raise _stale()
         self._check_endpoints(candidate, destination)
         files, candidate_pin = self._source(candidate)
         if (candidate_pin is not None and candidate_pin.source_id == pin.source_id) or _files_digest(files) != pin.revision:
@@ -660,13 +684,15 @@ class ProjectTransfers:
         self._remember(self._previews, preview.token, _Reconnect(preview, target.state, self._origins.get(pin.source_id)))
         return preview
 
-    def reconnect(self, destination: ProjectAssetLocator, token: UUID) -> None:
+    def reconnect(self, destination: ProjectAssetLocator, token: UUID) -> InstallPin:
         """Confirm the reviewed mapping for future updates using a single-use token."""
         pending = self._take(destination, token, _Reconnect)
         if not isinstance(pending, _Reconnect):
             raise _stale()
-        if self._target(destination).state != pending.before:
+        target = self._target(destination)
+        if target.state != pending.before:
             raise _stale()
+        pin = self._require_pin(target)
         files, candidate_pin = self._source(pending.preview.candidate)
         source_id = pending.preview.source_id
         if (candidate_pin is not None and candidate_pin.source_id == source_id) or (
@@ -676,35 +702,46 @@ class ProjectTransfers:
         self._put(files, expected=pending.preview.verified_revision)
         if not self._origins.bind(source_id, pending.previous, pending.preview.candidate):
             raise _stale()
+        return pin
 
     def pending(self, destination: ProjectAssetLocator) -> tuple[UUID, ...]:
         _asset_path(destination)
-        project = self._registry.get(destination.project_id)
-        with self._registry.open_checkout(destination.project_id, destination.harness, destination.family) as fd:
+        return self.pending_in_checkout(destination.project_id, destination.harness, destination.family)
+
+    def pending_in_checkout(self, project_id: UUID, harness: ProjectHarness, family: ProjectFamily) -> tuple[UUID, ...]:
+        project = self._registry.get(project_id)
+        with self._registry.open_checkout(project_id, harness, family) as fd:
             if FileIdentity.from_stat(os.fstat(fd)) != project.identity.root:
                 raise _stale()
             return self._publication(project).pending()
 
     def apply(self, destination: ProjectAssetLocator, token: UUID) -> TransferResult:
         pending = self._take(destination, token, _Transfer)
+        return self._apply_reviewed(pending)
+
+    def apply_for_project(self, project_id: UUID, token: UUID, *, confirm_replacement: bool) -> TransferResult:
+        pending = self._take(project_id, token, _Transfer, confirm_replacement=confirm_replacement)
+        return self._apply_reviewed(pending)
+
+    def _apply_reviewed(self, pending: _Transfer | _Reconnect) -> TransferResult:
         if not isinstance(pending, _Transfer):
             raise _stale()
         try:
             result = self._apply(pending)
         except MutationError as error:
-            self._record(pending.preview, "failed", error_type=error.code or type(error).__name__)
+            self._record(pending, "failed", error_type=error.code or type(error).__name__)
             raise
-        self._record(pending.preview, "succeeded" if result.transaction_id else "no_change")
+        self._record(pending, "succeeded" if result.transaction_id else "no_change")
         return result
 
-    def _record(self, preview: TransferPreview, outcome: str, *, error_type: str | None = None) -> None:
+    def _record(self, pending: _Transfer, outcome: str, *, error_type: str | None = None) -> None:
         if self._audit is not None:
             try:
                 self._audit.append(
-                    family=preview.destination.family,
-                    operation=preview.effect,
-                    parameters={"harness": preview.destination.harness},
-                    target_paths=(preview.path.as_posix(), LOCKFILE_NAME),
+                    family=pending.destination.family,
+                    operation=pending.effect,
+                    parameters={"harness": pending.destination.harness},
+                    target_paths=(pending.pin.relative_path.as_posix(), LOCKFILE_NAME),
                     outcome=outcome,
                     error_type=error_type,
                 )
@@ -712,29 +749,28 @@ class ProjectTransfers:
                 pass  # The publication journal remains authoritative for write outcomes.
 
     def _apply(self, pending: _Transfer) -> TransferResult:
-        preview = pending.preview
-        destination = preview.destination
+        destination = pending.destination
         publisher = self._publication(pending.before.project)
         if publisher.pending():
             raise MutationError("The checkout has an interrupted publication.", 409, code="recovery_required")
         if pending.selection is not None:
             self._verify_selection(pending.selection)
-        files = self._get(preview.pin.installed_digest)
+        files = self._get(pending.pin.installed_digest)
         if files is None:
             raise _unavailable()
         try:
             target = self._target(destination)
         except MutationError:
             raise _stale() from None
-        lock_bytes = self._lock_bytes(target, preview.pin)
+        lock_bytes = self._lock_bytes(target, pending.pin)
         if target.state != pending.before or self._git(target, destination, files, lock_bytes) != pending.git_stamp:
             raise _stale()
-        if preview.effect == "no_change":
-            return TransferResult(destination, preview.pin, None)
+        if pending.effect == "no_change":
+            return TransferResult(destination, pending.pin, None)
 
         writes: list[Write] = []
         package = destination.family == "skills"
-        if preview.effect != "link_existing":
+        if pending.effect != "link_existing":
             if target.first_missing is not None:
                 expanded = _physical_files(target.path, files, package)
                 members = tuple(
@@ -758,7 +794,7 @@ class ProjectTransfers:
             current = self._target(destination)
             if path == _LOCK_PATH and len(writes) == 2:
                 unchanged_lock = current.state.lockfile == target.state.lockfile
-                exact_payload = current.asset is not None and _files_digest(current.asset.files) == preview.pin.installed_digest
+                exact_payload = current.asset is not None and _files_digest(current.asset.files) == pending.pin.installed_digest
                 if current.project != target.project or not unchanged_lock or not exact_payload:
                     raise _stale()
             elif path != writes[0].path or current.state != target.state:
@@ -769,19 +805,19 @@ class ProjectTransfers:
                 self._verify_selection(pending.selection)
 
         transaction = publisher.apply(tuple(writes), before_publish=before_publish, purpose="asset_transfer")
-        if preview.effect == "link_existing":
+        if pending.effect == "link_existing":
             # Link only writes the lockfile. Preserve the existing object and
             # detect outside edits that raced its unchanged-file verification.
             try:
                 linked = self._target(destination)
             except MutationError:
                 linked = None
-            if linked is None or linked.asset != target.asset or linked.pin != preview.pin:
+            if linked is None or linked.asset != target.asset or linked.pin != pending.pin:
                 raise MutationError(
                     "The lockfile was published, but the existing asset changed during linking.",
                     409, code="link_drift",
                 )
-        return TransferResult(destination, preview.pin, transaction)
+        return TransferResult(destination, pending.pin, transaction)
 
     def _preview(
         self,
@@ -791,6 +827,7 @@ class ProjectTransfers:
         *,
         link_existing: bool = False,
         replace_local: bool = False,
+        expected_revision: str | None = None,
     ) -> TransferPreview:
         target = self._target(destination)
         current = target.pin
@@ -798,6 +835,8 @@ class ProjectTransfers:
         actual = _files_digest(before_files) if target.asset else None
         if selection is None:
             current = self._require_pin(target)
+            if expected_revision is not None and expected_revision != current.revision:
+                raise _stale()
             files = before_files if actual == current.installed_digest else self._get(current.installed_digest)
             if files is None:
                 raise _unavailable()
@@ -819,9 +858,7 @@ class ProjectTransfers:
                 selection.summary.source_id, selection.summary.revision, _files_digest(files),
             )
         _validate_rendition(destination, files)
-        self._put(files, expected=pin.installed_digest)
-
-        effect: Literal["install", "update", "resync", "link_existing", "collision", "no_change"] = operation
+        effect: TransferEffect = operation
         if current == pin and actual == pin.installed_digest:
             effect = "no_change"
         elif operation == "install" and (current is not None or target.asset is not None):
@@ -843,11 +880,17 @@ class ProjectTransfers:
             if baseline is not None:
                 local_changes = _diff(target.path, baseline, before_files, package=package)
         token = None if effect == "collision" else uuid4()
-        preview = TransferPreview(token, destination, target.path, effect, pin, renderer, changes, local_changes)
+        replaces_existing = target.asset is not None and effect in {"update", "resync"}
+        expires_at = None
         if token is not None:
             git_stamp = self._git(target, destination, files, self._lock_bytes(target, pin))
-            self._remember(self._previews, token, _Transfer(preview, target.state, git_stamp, selection))
-        return preview
+            self._put(files, expected=pin.installed_digest)
+            expires_at = self._remember(self._previews, token, _Transfer(
+                destination, effect, pin, replaces_existing, target.state, git_stamp, selection,
+            ))
+        return TransferPreview(
+            token, expires_at, destination, target.path, effect, pin, renderer, changes, local_changes, replaces_existing,
+        )
 
     @staticmethod
     def _lock_bytes(target: _Target, pin: InstallPin) -> bytes:
@@ -987,7 +1030,7 @@ class ProjectTransfers:
                 raise _stale()
             return entry[1]
 
-    def _remember(self, records: dict[UUID, tuple[float, _T]], token: UUID, data: _T) -> None:
+    def _remember(self, records: dict[UUID, tuple[float, _T]], token: UUID, data: _T) -> float:
         with self._mutex:
             now = self._now()
             for old in tuple(records):
@@ -995,16 +1038,25 @@ class ProjectTransfers:
                     del records[old]
             if len(records) >= _TOKEN_LIMIT:
                 del records[next(iter(records))]
-            records[token] = (now + _TOKEN_TTL, data)
+            expires_at = now + TRANSFER_TOKEN_TTL_SECONDS
+            records[token] = (expires_at, data)
+            return expires_at
 
     def _take(
-        self, destination: ProjectAssetLocator, token: UUID, expected: type[_Transfer] | type[_Reconnect],
+        self, destination: ProjectAssetLocator | UUID, token: UUID, expected: type[_Transfer] | type[_Reconnect],
+        *, confirm_replacement: bool = True,
     ) -> _Transfer | _Reconnect:
         with self._mutex:
             entry = self._previews.get(token)
-            if (
-                entry is None or entry[0] <= self._now() or not isinstance(entry[1], expected)
-                or entry[1].preview.destination != destination
-            ):
+            if entry is None or entry[0] <= self._now() or not isinstance(entry[1], expected):
                 raise _stale()
+            record = entry[1]
+            reviewed = record.destination if isinstance(record, _Transfer) else record.preview.destination
+            if (reviewed.project_id if isinstance(destination, UUID) else reviewed) != destination:
+                raise _stale()
+            if isinstance(record, _Transfer) and record.replaces_existing and not confirm_replacement:
+                raise MutationError(
+                    "Explicit confirmation is required to replace the local asset.",
+                    409, code="replacement_confirmation_required",
+                )
             return self._previews.pop(token)[1]

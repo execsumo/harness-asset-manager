@@ -153,6 +153,13 @@ class AssetPreviewRequest(ProjectModel):
     destination: AssetLocator
     revision: Digest | None = None
     linkExisting: StrictBool = False
+    selectionToken: UUID | None = Field(
+        default=None, description="Selection from explicit capture or check-updates. Required for install and update.",
+    )
+
+
+class ProjectTransferPreviewRequest(AssetPreviewRequest):
+    operation: Literal["install", "update", "resync"]
 
 
 class PreferencePreviewRequest(ProjectModel):
@@ -167,6 +174,27 @@ class PreviewMetadata(ProjectModel):
     destinationPath: str
 
 
+class ProjectFileVersion(ProjectModel):
+    digest: Digest
+    size: int
+    executable: bool
+
+
+class ProjectFileChange(ProjectModel):
+    path: str
+    before: ProjectFileVersion | None
+    after: ProjectFileVersion | None
+
+
+class AssetCollision(ProjectModel):
+    code: Literal["collision"] = "collision"
+    error: str
+    destination: AssetLocator
+    destinationPath: str
+    diff: str
+    fileChanges: list[ProjectFileChange]
+
+
 class AssetPreview(PreviewMetadata):
     operation: Literal["install", "update", "resync", "import_to_user"]
     destination: AssetLocator
@@ -174,6 +202,8 @@ class AssetPreview(PreviewMetadata):
     diff: str
     pin: RevisionPin
     rendererVersion: str
+    fileChanges: list[ProjectFileChange] = Field(default_factory=list)
+    localChanges: list[ProjectFileChange] | None = None
 
 
 class PreferencePreview(PreviewMetadata):
@@ -184,7 +214,11 @@ class PreferencePreview(PreviewMetadata):
 
 
 class ApplyRequest(ProjectModel):
-    token: str
+    token: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    confirmReplacement: StrictBool = Field(
+        default_factory=bool,
+        description="Explicit confirmation of the reviewed replacement. Required when effect is replace.",
+    )
 
 
 class AffectedTarget(ProjectModel):
@@ -204,6 +238,19 @@ class CheckUpdatesResult(ProjectModel):
     target: AssetLocator
     sourceStatus: Literal["unmapped", "unavailable", "current", "update_available"]
     availableRevision: Digest | None
+    localStatus: Literal["pinned", "modified", "missing"] | None = None
+    selectionToken: UUID | None = None
+
+
+class CaptureRevisionRequest(ProjectModel):
+    source: AssetLocator
+    saveAsOrigin: StrictBool = False
+
+
+class CaptureRevisionResult(ProjectModel):
+    sourceId: UUID
+    revision: Digest
+    selectionToken: UUID
 
 
 class ReconnectSourceRequest(ProjectModel):

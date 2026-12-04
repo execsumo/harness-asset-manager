@@ -1188,6 +1188,57 @@ export interface paths {
         patch: operations["update_project_api_projects__project_id__patch"];
         trace?: never;
     };
+    "/api/projects/{project_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply */
+        post: operations["apply_api_projects__project_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/capture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Capture */
+        post: operations["capture_api_projects__project_id__capture_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/check-updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Updates */
+        post: operations["check_updates_api_projects__project_id__check_updates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/inventory/{harness}/{family}": {
         parameters: {
             query?: never;
@@ -1199,6 +1250,40 @@ export interface paths {
         get: operations["project_inventory_api_projects__project_id__inventory__harness___family__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview */
+        post: operations["preview_api_projects__project_id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/reconnect-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reconnect Source */
+        post: operations["reconnect_source_api_projects__project_id__reconnect_source_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2131,6 +2216,11 @@ export interface components {
         };
         /** ApplyRequest */
         ApplyRequest: {
+            /**
+             * Confirmreplacement
+             * @description Explicit confirmation of the reviewed replacement. Required when effect is replace.
+             */
+            confirmReplacement?: boolean;
             /** Token */
             token: string;
         };
@@ -2138,6 +2228,24 @@ export interface components {
         ApplyResult: {
             /** Affected */
             affected: components["schemas"]["AffectedTarget"][];
+        };
+        /** AssetCollision */
+        AssetCollision: {
+            /**
+             * Code
+             * @default collision
+             * @constant
+             */
+            code: "collision";
+            destination: components["schemas"]["AssetLocator"];
+            /** Destinationpath */
+            destinationPath: string;
+            /** Diff */
+            diff: string;
+            /** Error */
+            error: string;
+            /** Filechanges */
+            fileChanges: components["schemas"]["ProjectFileChange"][];
         };
         /** AssetLocator */
         AssetLocator: {
@@ -2170,6 +2278,13 @@ export interface components {
             effect: "create" | "replace" | "link" | "no_change";
             /** Expiresat */
             expiresAt: string;
+            /** Filechanges */
+            fileChanges?: components["schemas"]["ProjectFileChange"][];
+            /**
+             * Localchanges
+             * @default null
+             */
+            localChanges: components["schemas"]["ProjectFileChange"][] | null;
             /**
              * Operation
              * @enum {string}
@@ -2199,6 +2314,12 @@ export interface components {
              * @default null
              */
             revision: string | null;
+            /**
+             * Selectiontoken
+             * @description Selection from explicit capture or check-updates. Required for install and update.
+             * @default null
+             */
+            selectionToken: string | null;
             /** @default null */
             source: components["schemas"]["AssetLocator"] | null;
         };
@@ -2363,6 +2484,30 @@ export interface components {
             /** Skippedcount */
             skippedCount: number;
         };
+        /** CaptureRevisionRequest */
+        CaptureRevisionRequest: {
+            /**
+             * Saveasorigin
+             * @default false
+             */
+            saveAsOrigin: boolean;
+            source: components["schemas"]["AssetLocator"];
+        };
+        /** CaptureRevisionResult */
+        CaptureRevisionResult: {
+            /** Revision */
+            revision: string;
+            /**
+             * Selectiontoken
+             * Format: uuid
+             */
+            selectionToken: string;
+            /**
+             * Sourceid
+             * Format: uuid
+             */
+            sourceId: string;
+        };
         /** CheckUpdatesRequest */
         CheckUpdatesRequest: {
             target: components["schemas"]["AssetLocator"];
@@ -2371,6 +2516,16 @@ export interface components {
         CheckUpdatesResult: {
             /** Availablerevision */
             availableRevision: string | null;
+            /**
+             * Localstatus
+             * @default null
+             */
+            localStatus: ("pinned" | "modified" | "missing") | null;
+            /**
+             * Selectiontoken
+             * @default null
+             */
+            selectionToken: string | null;
             /**
              * Sourcestatus
              * @enum {string}
@@ -3670,6 +3825,22 @@ export interface components {
             /** Root */
             root: string;
         };
+        /** ProjectFileChange */
+        ProjectFileChange: {
+            after: components["schemas"]["ProjectFileVersion"] | null;
+            before: components["schemas"]["ProjectFileVersion"] | null;
+            /** Path */
+            path: string;
+        };
+        /** ProjectFileVersion */
+        ProjectFileVersion: {
+            /** Digest */
+            digest: string;
+            /** Executable */
+            executable: boolean;
+            /** Size */
+            size: number;
+        };
         /** ProjectInventoryIssue */
         ProjectInventoryIssue: {
             /** Reason */
@@ -3755,6 +3926,28 @@ export interface components {
              * @constant
              */
             verification: "pending";
+        };
+        /** ProjectTransferPreviewRequest */
+        ProjectTransferPreviewRequest: {
+            destination: components["schemas"]["AssetLocator"];
+            /**
+             * Linkexisting
+             * @default false
+             */
+            linkExisting: boolean;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "install" | "update" | "resync";
+            /** Revision */
+            revision?: string | null;
+            /**
+             * Selectiontoken
+             * @description Selection from explicit capture or check-updates. Required for install and update.
+             */
+            selectionToken?: string | null;
+            source?: components["schemas"]["AssetLocator"] | null;
         };
         /** ProjectUpdate */
         ProjectUpdate: {
@@ -10791,6 +10984,273 @@ export interface operations {
             };
         };
     };
+    apply_api_projects__project_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project access requires a local request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    capture_api_projects__project_id__capture_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureRevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureRevisionResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project access requires a local request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    check_updates_api_projects__project_id__check_updates_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckUpdatesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckUpdatesResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project access requires a local request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     project_inventory_api_projects__project_id__inventory__harness___family__get: {
         parameters: {
             query?: never;
@@ -10811,6 +11271,184 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectAssetsInventory"] | components["schemas"]["ProjectPreferencesInventory"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project access requires a local request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    preview_api_projects__project_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectTransferPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetPreview"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project access requires a local request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Transfer conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetCollision"] | components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reconnect_source_api_projects__project_id__reconnect_source_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconnectSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconnectSourceResult"];
                 };
             };
             /** @description Bad Request */
