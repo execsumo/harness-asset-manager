@@ -92,6 +92,7 @@ class _Step:
 class _Intent:
     version: int
     purpose: PublicationPurpose
+    guarded: bool
     root: FileIdentity
     marker: FileIdentity | None
     storage: FileIdentity
@@ -536,7 +537,10 @@ class JournaledPublisher:
                 _Step(write.path.as_posix(), write.parent, before, _stage(tx, str(index), write))
                 for index, (write, before) in enumerate(zip(writes, originals, strict=True))
             )
-            intent = _Intent(1, purpose, self._root_identity, marker, self._storage_identity, _identity(tx), steps)
+            intent = _Intent(
+                1, purpose, before_publish is not None, self._root_identity, marker,
+                self._storage_identity, _identity(tx), steps,
+            )
             journal = _INTENT.dump_json(intent)
             if len(journal) > _JOURNAL_LIMIT:
                 raise ValueError("Publication intent exceeds the journal size limit.")
@@ -579,7 +583,9 @@ class JournaledPublisher:
                 # Verify the entire state before creating probes or publishing.
                 self._reachable(storage, root, tx, transaction_id, intent, parents)
                 prefix = self._prefix(tx, intent, parents)
-                if purpose == "copy_preferences" and prefix != len(intent.steps):
+                # Source and Git guards are tied to a live preview. After a
+                # restart, confirm fully published work without replaying it.
+                if intent.guarded and prefix != len(intent.steps):
                     raise _recovery()
                 _preflight(rename, tx, parents)
                 os.fsync(storage)
