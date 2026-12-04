@@ -50,6 +50,7 @@ from .discovery import (
     _verify_checkout_root,
 )
 from .filesystem import Write
+from .git_portability import GitCandidate, git_portability_fingerprint
 from .lockfile import (
     LOCKFILE_NAME,
     InstallPin,
@@ -58,6 +59,7 @@ from .lockfile import (
     encode_lockfile,
     project_asset_path,
 )
+from .publication_storage import PublicationStorage
 from .registry import FileIdentity, Project, ProjectRegistry, open_directory
 from .revisions import RevisionStore, RevisionStoreError, snapshot_digest
 
@@ -229,6 +231,33 @@ class GitValidation(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class _CheckoutPublication:
+    storage: PublicationStorage
+    project: Project
+
+    def pending(self) -> tuple[UUID, ...]:
+        return self.storage.pending(self.project.id, self.project.root, self.project.identity.root)
+
+    def apply(
+        self, writes: tuple[Write, ...], *, before_publish: Callable[[PurePosixPath], None],
+        purpose: Literal["asset_transfer"],
+    ) -> UUID:
+        project = self.project
+        return self.storage.journal_for(project.id, project.root, project.identity.root).apply(
+            writes, before_publish=before_publish, purpose=purpose,
+        )
+
+
+def _validate_project_git(
+    project: Project, asset_path: PurePosixPath, files: tuple[tuple[PurePosixPath, bytes, bool], ...],
+) -> str:
+    _verify_checkout_root(project)
+    fingerprint = git_portability_fingerprint(project.root, asset_path, (GitCandidate(*file) for file in files))
+    _verify_checkout_root(project)
+    return fingerprint
+
+
 class CanonicalUserSources:
     """Read the canonical stores directly without inventory, adoption or enabling."""
 
@@ -260,6 +289,17 @@ class CanonicalUserSources:
 
 
 UserSourceReader = Callable[[UserAsset], tuple[RevisionFile, ...] | None]
+
+
+def build_project_transfers(
+    registry: ProjectRegistry, data_directory: Path, local_directory: Path,
+    sources: CanonicalUserSources, audit: MutationAuditJournal,
+) -> ProjectTransfers:
+    storage = PublicationStorage(local_directory)
+    return ProjectTransfers(
+        registry, RevisionStore(data_directory), LocalOriginBindings(local_directory), sources.read,
+        _validate_project_git, lambda project: _CheckoutPublication(storage, project), audit=audit,
+    )
 
 
 @dataclass(frozen=True)

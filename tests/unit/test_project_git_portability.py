@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from harness_asset_manager.application.projects.git_portability import (
     GitCandidate,
+    git_portability_fingerprint,
     validate_git_portability,
 )
 from harness_asset_manager.errors import MutationError
@@ -55,6 +56,27 @@ class ProjectGitPortabilityTests(unittest.TestCase):
             validate_git_portability(self.root, iter(candidates))
         self.assertEqual(error.exception.code, "git_not_portable")
         self.assertNotIn(str(self.root), str(error.exception))
+
+    def test_fingerprint_detects_branch_and_index_changes(self) -> None:
+        path = PurePosixPath(".claude/skills/test")
+        files = (candidate(str(path / "SKILL.md")), candidate(".harnessam.lock.json"))
+        initial = git_portability_fingerprint(self.root, path, files)
+        self.assertEqual(git_portability_fingerprint(self.root, path, files), initial)
+        self.git("symbolic-ref", "HEAD", "refs/heads/another")
+        changed_branch = git_portability_fingerprint(self.root, path, files)
+        self.assertNotEqual(changed_branch, initial)
+        self.write("tracked", b"unrelated index edit\n")
+        self.git("add", "tracked")
+        self.assertNotEqual(git_portability_fingerprint(self.root, path, files), changed_branch)
+
+    def test_replacement_refuses_unsupported_index_entries_absent_from_candidate(self) -> None:
+        path = PurePosixPath(".claude/skills/test")
+        self.write(str(path / "external"), b"placeholder")
+        (self.root / path / "external").unlink()
+        (self.root / path / "external").symlink_to("/path-not-followed")
+        self.git("add", "--", str(path / "external"))
+        with self.assertRaisesRegex(MutationError, "non-regular"):
+            git_portability_fingerprint(self.root, path, (candidate(str(path / "SKILL.md")),))
 
     def test_stage_and_clone_exact_files_and_execute_modes(self) -> None:
         files = [

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import selectors
 import stat
@@ -35,6 +36,8 @@ _COMMANDS = {
     "autocrlf": ("config", "--null", "--type=bool-or-str", "--get", "core.autocrlf"),
     "filemode": ("config", "--null", "--type=bool", "--get", "core.filemode"),
     "sparse": ("config", "--null", "--type=bool", "--get", "core.sparsecheckout"),
+    "head": ("rev-parse", "--verify", "--quiet", "HEAD"),
+    "branch": ("symbolic-ref", "--quiet", "HEAD"),
 }
 
 
@@ -110,7 +113,7 @@ def _query(root: Path, name: str, deadline: float, payload: bytes | None = None)
                             if len(output) > _MAX_OUTPUT:
                                 raise ValueError
                 code = process.wait(timeout=max(0, deadline - monotonic()))
-                allowed = (0, 1) if name in {"ignore", "autocrlf", "filemode", "sparse"} else (0,)
+                allowed = (0, 1) if name in {"ignore", "autocrlf", "filemode", "sparse", "head", "branch"} else (0,)
                 if code not in allowed:
                     raise ValueError
                 return bytes(output)
@@ -211,8 +214,10 @@ def _check_worktree(
 
 def _check_index(
     output: bytes, files: dict[bytes, GitCandidate], spellings: dict[tuple[str, ...], tuple[str, ...]],
+    replaced_asset: PurePosixPath | None = None,
 ) -> dict[bytes, bytes]:
     tracked: dict[bytes, bytes] = {}
+    asset_key = tuple(map(_key, replaced_asset.parts)) if replaced_asset is not None else ()
     for record in output.split(b"\0"):
         if not record:
             continue
@@ -222,6 +227,10 @@ def _check_index(
             raise _refused("Unexpected Git index metadata.")
         flag, mode, _, stage = fields
         parts = tuple(os.fsdecode(name).split("/"))
+        if asset_key and tuple(map(_key, parts[:len(asset_key)])) == asset_key and (
+            stage != b"0" or flag != b"H" or mode not in {b"100644", b"100755"}
+        ):
+            raise _refused("The asset overlaps a non-regular or unmerged Git index entry.", conflict=True)
         key: tuple[str, ...] = ()
         for end, part in enumerate(parts, 1):
             key += (_key(part),)
@@ -283,31 +292,55 @@ def validate_git_portability(root: Path, candidates: Iterable[GitCandidate]) -> 
     Explicit versioned eol=lf supports CR-free payloads across checkout settings.
     Ordinary files without conversion rules assume a clone with default settings.
     """
+    _inspect_git(root, candidates, replaced_asset=None, fingerprint=False)
+
+
+def git_portability_fingerprint(
+    root: Path, replaced_asset: PurePosixPath, candidates: Iterable[GitCandidate],
+) -> str:
+    """Validate the whole replacement tree and bind a preview to its Git state."""
+    return _inspect_git(root, candidates, replaced_asset=replaced_asset, fingerprint=True)
+
+
+def _inspect_git(
+    root: Path, candidates: Iterable[GitCandidate], *,
+    replaced_asset: PurePosixPath | None, fingerprint: bool,
+) -> str:
     files, spellings = _targets(candidates)
     if not files:
-        return
+        return ""
     deadline = monotonic() + _TIMEOUT
-    metadata = _query(root, "root", deadline)
+    readings: dict[str, bytes] = {}
+
+    def inspect(name: str, payload: bytes | None = None) -> bytes:
+        reading = _query(root, name, deadline, payload)
+        readings[name] = reading
+        return reading
+
+    metadata = inspect("root")
     prefix = b"\ntrue\n"
     info_attrs = Path(os.fsdecode(metadata.removeprefix(prefix).removesuffix(b"\n")))
     if not root.is_absolute() or not metadata.startswith(prefix) or not info_attrs.is_absolute():
         raise _refused("Expected the root of a Git checkout.")
 
-    tracked = _check_index(_query(root, "index", deadline), files, spellings)
+    if fingerprint:
+        inspect("head")
+        inspect("branch")
+    tracked = _check_index(inspect("index"), files, spellings, replaced_asset)
     _check_worktree(root, spellings, deadline)
     untracked = b"".join(b"./" + name + b"\0" for name in files if name not in tracked)
-    if untracked and _query(root, "ignore", deadline, untracked):
+    if untracked and inspect("ignore", untracked):
         raise _refused("A destination is untracked and ignored by Git.", conflict=True)
-    if _query(root, "sparse", deadline) == b"true\0":
+    if inspect("sparse") == b"true\0":
         raise _refused("Sparse checkouts are unsupported.")
-    if _query(root, "filemode", deadline) == b"false\0":
+    if inspect("filemode") == b"false\0":
         for name, file in files.items():
             if file.executable != (tracked.get(name) == b"100755"):
                 raise _refused("Git core.filemode=false prevents recording a destination's execute bit.")
 
     paths = b"\0".join(files) + b"\0"
-    autocrlf = _query(root, "autocrlf", deadline) not in {b"", b"false\0"}
-    _attributes(_query(root, "attributes", deadline, paths), files, autocrlf=autocrlf)
+    autocrlf = inspect("autocrlf") not in {b"", b"false\0"}
+    _attributes(inspect("attributes", paths), files, autocrlf=autocrlf)
     try:
         info = info_attrs.lstat()
     except FileNotFoundError:
@@ -317,4 +350,16 @@ def validate_git_portability(root: Path, candidates: Iterable[GitCandidate]) -> 
     else:
         if not stat.S_ISREG(info.st_mode) or info.st_size:
             raise _refused("Checkout-local Git attributes can mask versioned rules on clone.")
-    _attributes(_query(root, "indexed_attributes", deadline, paths), files, autocrlf=autocrlf)
+    _attributes(inspect("indexed_attributes", paths), files, autocrlf=autocrlf)
+    if not fingerprint:
+        return ""
+    for name in ("head", "branch", "index"):
+        if _query(root, name, deadline) != readings[name]:
+            raise MutationError("Git state changed during the portability check.", 409, code="stale_preview")
+    digest = hashlib.sha256()
+    for name, reading in sorted(readings.items()):
+        digest.update(name.encode("ascii"))
+        digest.update(b"\0")
+        digest.update(len(reading).to_bytes(8, "big"))
+        digest.update(reading)
+    return digest.hexdigest()

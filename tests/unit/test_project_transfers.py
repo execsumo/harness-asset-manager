@@ -31,6 +31,7 @@ from harness_asset_manager.application.projects.transfers import (
     ProjectTransfers,
     Rendition,
     UserAsset,
+    build_project_transfers,
     render_project,
 )
 from harness_asset_manager.application.skills.store import SkillStore
@@ -42,34 +43,6 @@ from harness_asset_manager.errors import MutationError
 
 _AGENT = b"---\nname: Check\ndescription: Check it\n---\nBody\n"
 _SKILL = b"---\nname: verify\ndescription: Verify it\n---\nBody\n"
-
-
-class BoundaryJournal:
-    """Exercise the real base journal with an injected under-lock guard.
-
-    Production purpose persistence and guarded recovery are provider seams.
-    This test adapter injects the callback where the base calls its publisher.
-    """
-
-    def __init__(self, journal):
-        self.journal = journal
-
-    def pending(self):
-        return self.journal.pending()
-
-    def apply(self, writes, *, before_publish, purpose):
-        assert purpose == "asset_transfer"
-        original = filesystem._NativePublisher.publish
-        steps = iter(writes)
-
-        def guarded(publisher, **kwargs):
-            write = next(steps)
-            assert write.path.name == kwargs["target_name"]
-            before_publish(write.path)
-            return original(publisher, **kwargs)
-
-        with patch.object(filesystem._NativePublisher, "publish", guarded):
-            return self.journal.apply(writes)
 
 
 @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "requires native guarded publication")
@@ -100,7 +73,7 @@ class ProjectTransferTests(unittest.TestCase):
     def make_service(self):
         return ProjectTransfers(
             self.registry, self.revisions, self.origins, self.reader.read, self.validate_git,
-            lambda project: BoundaryJournal(self.publishers[project.id]), render=lambda *args: self.renderer(*args),
+            lambda project: self.publishers[project.id], render=lambda *args: self.renderer(*args),
             now=lambda: self.time, audit=self.audit,
         )
 
@@ -149,6 +122,37 @@ class ProjectTransferTests(unittest.TestCase):
         preview = self.service.preview_install(target, selection.token)
         self.assertIsNotNone(preview.token)
         return self.service.apply(target, preview.token)
+
+    def test_production_bridge_refuses_changed_git_state_and_installs_a_cloneable_pin(self) -> None:
+        local = self.root / "private-state"
+        local.mkdir(mode=0o700)
+        service = build_project_transfers(self.registry, self.root / "data", local, self.reader, self.audit)
+        original, source = self.agent_source()
+        target = self.loc(self.a)
+        checkout = self.projects[self.a]
+        live = checkout / ".claude/agents/check.md"
+        selection = service.capture(source)
+        preview = service.preview_install(target, selection.token)
+        assert preview.token is not None
+        self.assertFalse((local / "project-publication").exists())
+        self.git(checkout, "symbolic-ref", "HEAD", "refs/heads/other")
+        with self.fail_code("stale_preview"):
+            service.apply(target, preview.token)
+        self.assertFalse(live.exists())
+        preview = service.preview_install(target, selection.token)
+        assert preview.token is not None
+        service.apply(target, preview.token)
+        self.assertEqual(live.read_bytes(), _AGENT)
+        self.assertEqual(original.read_bytes(), _AGENT)
+        self.assertEqual(service.pending(target), ())
+        self.assertFalse((checkout / ".git/index").exists())
+        self.git(checkout, "add", "--", ".claude/agents/check.md", LOCKFILE_NAME)
+        self.git(checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "Pin agent")
+        clone = self.root / "clone"
+        self.git(checkout, "clone", "-q", str(checkout), str(clone))
+        self.assertEqual((clone / ".claude/agents/check.md").read_bytes(), _AGENT)
+        self.assertEqual(decode_lockfile((clone / LOCKFILE_NAME).read_bytes()), (preview.pin,))
 
     @contextmanager
     def fail_code(self, code):
@@ -473,7 +477,7 @@ class ProjectTransferTests(unittest.TestCase):
             self.origins.get(selected.source_id)
         self.assertEqual(failure.exception.status, 503)
 
-    def test_interrupted_payload_and_lockfile_recover_using_the_project_journal(self):
+    def test_interrupted_payload_and_lockfile_require_fresh_authority(self):
         _, locator = self.agent_source()
         target = self.loc(self.a)
         root = self.projects[self.a]
@@ -497,6 +501,8 @@ class ProjectTransferTests(unittest.TestCase):
         next_preview = restarted.preview_install(target, restarted.capture(locator).token, link_existing=True)
         with self.fail_code("recovery_required"):
             restarted.apply(target, next_preview.token)
-        self.publishers[self.a].recover(transaction)
-        self.assertEqual(restarted.pending(target), ())
-        self.assertEqual(decode_lockfile((root / LOCKFILE_NAME).read_bytes()), (preview.pin,))
+        with self.fail_code("recovery_required"):
+            self.publishers[self.a].recover(transaction)
+        self.assertEqual(restarted.pending(target), (transaction,))
+        self.assertEqual(live.read_bytes(), _AGENT)
+        self.assertFalse((root / LOCKFILE_NAME).exists())
