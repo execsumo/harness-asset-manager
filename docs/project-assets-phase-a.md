@@ -63,3 +63,7 @@ The strict settings proof checks byte equality outside changed values or inserti
 On macOS, Codex CLI 0.173.0 advertised a temporary checkout's `.agents/skills` fixture in `codex debug prompt-input`. Claude Code 2.1.336 listed the temporary project skill, subagent, and legacy command in its startup event. Both runs used isolated configuration directories, denied network access, and limited writes to the fixture. Claude stopped before making a model request. The offline run did not expose the effective values of `showTurnDuration` or `spinnerTipsEnabled`; runtime verification of those settings remains open.
 
 Transfer tests independently staged and committed an installed file and its lockfile, then verified both in a fresh clone. A journal with a process-local preview guard only confirms fully published changes after restart. A partially published guarded transaction retains its staged and displaced data and requires explicit resolution.
+
+## Local transfer opt-in
+
+Launch a local server using `harnessam serve --enable-project-transfers` to enable the guarded project-destination API. Use the same flag with `start` when starting a new background server. The registry and inventory work without the flag, and the project API rejects remote requests with or without it. The flag covers install, update, and resync into projects. User import and preference copies have separate publication paths.
