@@ -288,7 +288,7 @@ SUPPORTED_HARNESS_DEFINITIONS: tuple[HarnessDefinition, ...] = (
         harness="pi",
         label="Pi",
         logo_key="pi",
-        install_probe="pi",
+        install_probe=("pi", "pi-bolt"),
         support_tier="best_effort",
         bindings={
             # Pi's user-level settings file. ``skills`` and ``prompts`` are path
