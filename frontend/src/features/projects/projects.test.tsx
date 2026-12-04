@@ -476,14 +476,18 @@ const targetInventoryPath = `${assetPath}/inventory/claude/skills`;
 const sourceInventoryPath = `/api/projects/${projectA.id}/inventory/claude/skills`;
 
 function renderTransfers(handle: FetchHandler, options: {
-  available?: boolean; recovery?: boolean; localStatus?: "missing"; resyncAvailable?: boolean;
+  available?: boolean; recovery?: boolean; localStatus?: "missing" | "unmanaged"; resyncAvailable?: boolean;
 } = {}) {
   return renderProjects(skillsB, readProjectInventory, (path, init) => {
     if (path === "/api/projects") return Promise.resolve(okJson({ ...transferRegistry, transferWritesAvailable: options.available ?? true }));
     if (path === targetInventoryPath) return Promise.resolve(okJson({
       ...fixture.changedInventory,
       recoveryRequired: options.recovery ?? false,
-      items: [{ ...changedAsset, localStatus: options.localStatus ?? changedAsset.localStatus, resyncAvailable: options.resyncAvailable ?? true }],
+      items: [{
+        ...changedAsset, localStatus: options.localStatus ?? changedAsset.localStatus,
+        pin: options.localStatus === "unmanaged" ? null : changedAsset.pin,
+        resyncAvailable: options.resyncAvailable ?? true,
+      }],
     }));
     if (path === sourceInventoryPath) return Promise.resolve(okJson(inventoryA));
     return handle(path, init);
@@ -498,6 +502,31 @@ function selectInstallSource(form: ReturnType<typeof within>, projectSource: boo
 }
 
 describe("live project transfer bindings", () => {
+  it("requests an exact link only after the user selects it for an unmanaged destination", async () => {
+    const { locator: destination } = changedAsset;
+    const writes = vi.fn<FetchHandler>(async (path) => {
+      if (path === `${assetPath}/capture`) return okJson({
+        sourceId: fixture.installPreview.pin.sourceId, revision: fixture.installPreview.pin.revision, selectionToken,
+      });
+      if (path === `${assetPath}/preview`) return okJson({ ...fixture.installPreview, destination, effect: "link" });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    renderTransfers(writes, { localStatus: "unmanaged" });
+    fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
+    const form = within(screen.getByRole("form", { name: "Install project asset" }));
+    selectInstallSource(form, false);
+    fireEvent.change(form.getByRole("textbox", { name: "Canonical asset slug" }), { target: { value: "demo" } });
+    fireEvent.change(form.getByRole("textbox", { name: "Destination slug" }), { target: { value: destination.slug } });
+    fireEvent.click(form.getByRole("checkbox", { name: /Link the existing files/ }));
+    fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
+    fireEvent.click(await form.findByRole("button", { name: "Review link" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Link existing files" }));
+    previewChange(dialog);
+    expect(await dialog.findByText(fixture.installPreview.destinationPath)).toBeVisible();
+    expect(JSON.parse(String(writes.mock.calls[1][1]?.body))).toMatchObject({ destination, linkExisting: true });
+    expect(writes.mock.calls.map(([path]) => path)).toEqual([`${assetPath}/capture`, `${assetPath}/preview`]);
+  });
+
   it.each([true, false])("captures a verified revision and reviews it before applying (Project source %s)", async (projectSource) => {
     const capturePath = projectSource ? `/api/projects/${projectA.id}/capture` : `${assetPath}/capture`;
     const source = projectSource ? fixture.installPreviewRequest.source
