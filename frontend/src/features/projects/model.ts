@@ -10,7 +10,8 @@ export type ProjectTarget = Schema["ProjectTarget"];
 export type ProjectHarness = ProjectTarget["harness"];
 export type ProjectFamily = ProjectTarget["family"];
 export type ProjectAsset = Schema["ProjectAsset"];
-export type ProjectInventory = Schema["ProjectAssetsInventory"] | Schema["ProjectPreferencesInventory"];
+export type ProjectAssetsInventory = Schema["ProjectAssetsInventory"];
+export type ProjectInventory = ProjectAssetsInventory | Schema["ProjectPreferencesInventory"];
 
 export interface ProjectInventoryLocator {
   scope: Schema["ProjectScope"];
@@ -22,6 +23,21 @@ export type ProjectInventoryReader = (
   locator: ProjectInventoryLocator,
   signal: AbortSignal,
 ) => Promise<ProjectInventory>;
+
+export async function readScopedProjectInventory(
+  reader: ProjectInventoryReader, locator: ProjectInventoryLocator, signal: AbortSignal,
+): Promise<ProjectInventory> {
+  const inventory = await reader(locator, signal);
+  const matches = (candidate: ProjectInventory | ProjectAsset["locator"]) => candidate?.scope?.kind === "project"
+    && candidate.scope.projectId === locator.scope.projectId && candidate.harness === locator.harness
+    && candidate.family === locator.family;
+
+  if (!matches(inventory) || (inventory.family !== "configs"
+    && (!Array.isArray(inventory.items) || inventory.items.some((asset) => !matches(asset?.locator))))) {
+    throw new Error("The inventory response does not match this project target.");
+  }
+  return inventory;
+}
 
 export const projectKeys = {
   registry: ["project", "registry"] as const,

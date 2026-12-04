@@ -105,6 +105,12 @@
     padding-block: var(--space-1);
   }
 
+  .project-transfer-fields {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0;
+  }
+
   .project-action-choice {
     max-width: 100%;
   }
