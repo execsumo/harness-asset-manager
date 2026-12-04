@@ -5,10 +5,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { errorMessage } from "../../api/http";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { useToast } from "../../components/Toast";
-import { agentsKeys } from "../agents/api/keys";
-import { skillsKeys } from "../skills/api/keys";
-import { slashCommandKeys } from "../slash-commands/api/keys";
+import { invalidateAgentsQueries } from "../agents/public";
 import { CONFIGS_KEYS } from "../configs/api/queries";
+import { invalidateSkillsQueries } from "../skills/public";
+import { invalidateSlashCommandQueries } from "../slash-commands/public";
 import {
   previewMatches, projectAnchor, sameLocator, type ProjectActionLocator, type ProjectActionPreview,
   type ProjectActionRequest, type ProjectPreferenceKey, type ProjectWriter,
@@ -180,8 +180,12 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
       } else if (family === "configs") {
         void client.invalidateQueries({ queryKey: CONFIGS_KEYS.list(), exact: true });
       } else {
-        const userLists = { agents: agentsKeys.list(), skills: skillsKeys.list(), slash_commands: slashCommandKeys.list() };
-        void client.invalidateQueries({ queryKey: userLists[family] });
+        const invalidate = {
+          agents: invalidateAgentsQueries,
+          skills: invalidateSkillsQueries,
+          slash_commands: invalidateSlashCommandQueries,
+        };
+        void invalidate[family](client);
       }
     }
   }
