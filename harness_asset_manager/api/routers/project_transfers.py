@@ -8,7 +8,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from harness_asset_manager.api.deps import StableProjectStore, get_container
+from harness_asset_manager.api.deps import (
+    ProjectSnapshotContainer,
+    StableProjectStore,
+    get_container,
+)
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import (
     AffectedTarget,
@@ -47,12 +51,12 @@ from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness.catalog import ProjectHarness
 
 
-def optional_project_transfers(request: Request) -> ProjectTransfers | None:
+def optional_project_transfers(request: Request, container: BackendContainer) -> ProjectTransfers | None:
     get_transfers = cast(
         Callable[[BackendContainer], ProjectTransfers | None] | None,
         getattr(request.app.state, "get_project_transfers", None),
     )
-    return get_transfers(get_container(request)) if get_transfers is not None else None
+    return get_transfers(container) if get_transfers is not None else None
 
 
 def _transfers(request: Request, container: StableProjectStore) -> ProjectTransfers:
@@ -133,10 +137,9 @@ def _diff_text(changes: list[ProjectFileChange], *, text_diffs: dict[str, str] |
 
 @router.get("/user-sources/{harness}/{family}", response_model=list[AssetLocator])
 def user_sources(
-    project_id: UUID, harness: ProjectHarness, family: AssetFamily, request: Request,
+    project_id: UUID, harness: ProjectHarness, family: AssetFamily, request: Request, container: ProjectSnapshotContainer,
 ) -> list[AssetLocator]:
-    # Store relocation is revalidated on capture. This listing takes no write lock.
-    transfers = optional_project_transfers(request)
+    transfers = optional_project_transfers(request, container)
     if transfers is None:
         raise MutationError("Project transfers are unavailable.", 503)
     scope = UserScope(kind="user")

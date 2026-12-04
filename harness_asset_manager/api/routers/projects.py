@@ -6,7 +6,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from harness_asset_manager.api.deps import get_container, run_project_registry_mutation
+from harness_asset_manager.api.deps import (
+    ProjectSnapshotContainer,
+    StableProjectStore,
+    get_container,
+    run_project_registry_mutation,
+)
 from harness_asset_manager.api.project_effects import project_effects_for
 from harness_asset_manager.api.routers.project_transfers import (
     optional_project_transfers,
@@ -95,14 +100,14 @@ def _present(registry: ProjectRegistry, project: Project) -> ProjectRecord:
 
 
 @router.get("/write-settings", response_model=ProjectWriteSettings)
-def project_write_settings(request: Request, container: BackendContainer = Depends(get_container)) -> ProjectWriteSettings:
+def project_write_settings(request: Request, container: ProjectSnapshotContainer) -> ProjectWriteSettings:
     configured = read_project_write_settings(container.paths)
     active = cast(ProjectWriteOptions, request.app.state.project_write_options)
     effects = project_effects_for(request, container)
     return ProjectWriteSettings(
         transfers=_write_capability(
             configured.enable_project_transfers, active.enable_project_transfers,
-            optional_project_transfers(request) is not None,
+            optional_project_transfers(request, container) is not None,
         ),
         userImports=_write_capability(
             configured.enable_project_user_imports, active.enable_project_user_imports,
@@ -132,8 +137,9 @@ def _publication_storage(container: BackendContainer) -> PublicationStorage:
 
 
 @router.get("", response_model=ProjectRegistryResponse)
-def list_projects(request: Request, registry: ProjectRegistry = Depends(_registry)) -> ProjectRegistryResponse:
-    effects = project_effects_for(request)
+def list_projects(request: Request, container: ProjectSnapshotContainer) -> ProjectRegistryResponse:
+    registry = container.projects
+    effects = project_effects_for(request, container)
     return ProjectRegistryResponse(
         projects=[_present(registry, project) for project in registry.list()],
         targets=[
@@ -143,7 +149,7 @@ def list_projects(request: Request, registry: ProjectRegistry = Depends(_registr
             )
             for entry in PROJECT_CAPABILITIES
         ],
-        transferWritesAvailable=optional_project_transfers(request) is not None,
+        transferWritesAvailable=optional_project_transfers(request, container) is not None,
         userImportWritesAvailable=effects is not None and effects.imports is not None,
         preferenceCopyWritesAvailable=effects is not None and effects.preferences is not None,
     )
@@ -176,14 +182,14 @@ async def update_project(
 
 
 @router.post("/{project_id}/relink", response_model=ProjectRecord)
-def relink_project(
-    project_id: UUID, request: ProjectRelink, registry: ProjectRegistry = Depends(_registry),
+async def relink_project(
+    project_id: UUID, request: Request, body: ProjectRelink, registry: ProjectRegistry = Depends(_registry),
 ) -> ProjectRecord:
-    return _present(registry, registry.relink(project_id, request.root))
+    return await run_project_registry_mutation(request, lambda: _present(registry, registry.relink(project_id, body.root)))
 
 
 @router.get("/{project_id}/recovery", response_model=ProjectRecovery)
-def project_recovery(project_id: UUID, container: BackendContainer = Depends(get_container)) -> ProjectRecovery:
+def project_recovery(project_id: UUID, container: ProjectSnapshotContainer) -> ProjectRecovery:
     registry = container.projects
     project = registry.get(project_id)
     if registry.status(project) != "available":
@@ -233,7 +239,7 @@ def project_recovery(project_id: UUID, container: BackendContainer = Depends(get
 @router.post("/{project_id}/recovery/{transaction_id}/confirm", status_code=204)
 def confirm_project_recovery(
     project_id: UUID, transaction_id: UUID, request: ConfirmedProjectEffect,
-    container: BackendContainer = Depends(get_container),
+    container: StableProjectStore,
 ) -> Response:
     registry = container.projects
     project = registry.get(project_id)
@@ -266,14 +272,15 @@ async def unregister_project(
 )
 def project_inventory(
     project_id: UUID, harness: ProjectHarness, family: ProjectFamily, request: Request,
-    registry: ProjectRegistry = Depends(_registry),
+    container: ProjectSnapshotContainer,
 ) -> ProjectAssetsInventory | ProjectPreferencesInventory:
+    registry = container.projects
     scope = ProjectScope(kind="project", projectId=project_id)
-    transfers = optional_project_transfers(request)
+    transfers = optional_project_transfers(request, container)
     project = registry.get(project_id)
     with registry.open_checkout(project_id, harness, family):
         try:
-            storage = _publication_storage(get_container(request))
+            storage = _publication_storage(container)
             recovery_required = bool(storage.pending(project_id, project.root, project.identity.root))
         except (OSError, MutationError):
             recovery_required = True

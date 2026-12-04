@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import ExitStack
 from pathlib import Path
 from threading import Lock
-from typing import Annotated, Callable, TypeVar, cast
+from typing import Annotated, Callable, Literal, TypeVar, cast
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import Depends, FastAPI, Request
@@ -15,25 +15,29 @@ from harness_asset_manager.errors import MutationError
 
 _T = TypeVar("_T")
 _STORE_LOCK_TIMEOUT = 5.0
+_StoreConfigStamp = tuple[int, int, int, int, int] | Literal["missing", "unavailable"]
 
 
-def store_config_stamp(container: BackendContainer) -> tuple[bool, int, int]:
-    """Return ``(exists, mtime_ns, size)`` for the device-local ``store.json`` pointer."""
-    path = container.paths.store_config_path
+def store_config_stamp(container: BackendContainer) -> _StoreConfigStamp:
+    """Identify the current generation of the device-local store pointer."""
     try:
-        stat = path.stat()
+        stat = container.paths.store_config_path.stat()
+    except FileNotFoundError:
+        return "missing"
     except OSError:
-        return (False, 0, 0)
-    return (True, stat.st_mtime_ns, stat.st_size)
+        return "unavailable"
+    return (stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size)
 
 
 def reload_app_container(app: FastAPI) -> BackendContainer:
     """Rebuild the app's ``BackendContainer`` after a store location change."""
     holder = getattr(app.state, "container_holder", None)
     old_container: BackendContainer = holder[1] if holder is not None else app.state.container
+    # Stamp before the rebuild so a concurrent pointer change cannot certify
+    # a container that was built from the previous store.
+    stamp = store_config_stamp(old_container)
     new_container = old_container.rebuild()
-    new_stamp = store_config_stamp(new_container)
-    app.state.container_holder = (new_stamp, new_container)
+    app.state.container_holder = (stamp, new_container)
     app.state.container = new_container
     if getattr(old_container, "_owns_marketplace_catalog", False):
         try:
@@ -68,12 +72,32 @@ def get_container(request: Request) -> BackendContainer:
 
 def get_snapshot_container(request: Request) -> BackendContainer:
     """Use the active container without running store migrations during a read."""
-    holder = getattr(request.app.state, "container_holder", None)
-    active: BackendContainer = request.app.state.container
-    if holder is not None and holder[1] is active and active.paths.store_source not in ("env", "state_dir"):
-        if store_config_stamp(active) != holder[0]:
-            raise MutationError("The User store changed. Refresh the active store first.", 409, code="stale_preview")
+    state = request.app.state
+    holder = getattr(state, "container_holder", None)
+    active: BackendContainer = state.container
+    if holder is not None:
+        if holder[1] is not active:
+            raise _stale_snapshot()
+        if active.paths.store_source not in ("env", "state_dir"):
+            stamp = store_config_stamp(active)
+            if stamp == "unavailable" or stamp != holder[0]:
+                raise _stale_snapshot()
     return active
+
+
+def _stale_snapshot() -> MutationError:
+    return MutationError("The User store changed. Refresh the active store first.", 409, code="stale_preview")
+
+
+def _project_snapshot(
+    request: Request, container: Annotated[BackendContainer, Depends(get_snapshot_container)],
+) -> Iterator[BackendContainer]:
+    yield container
+    if get_snapshot_container(request) is not container:
+        raise _stale_snapshot()
+
+
+ProjectSnapshotContainer = Annotated[BackendContainer, Depends(_project_snapshot, scope="function")]
 
 
 def get_user_read_container(request: Request, snapshot: bool = False) -> BackendContainer:
