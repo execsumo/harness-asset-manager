@@ -163,11 +163,12 @@ class RuntimeTests(unittest.TestCase):
         fake_server = MagicMock()
         fake_uvicorn = MagicMock()
         fake_uvicorn.Server.return_value = fake_server
+        create_app = MagicMock()
 
         sock, host, port = bind_socket("127.0.0.1", 0)
         with (
             patch.object(server_module, "_uvicorn", return_value=fake_uvicorn),
-            patch.object(server_module, "_create_app", return_value=lambda *a, **k: MagicMock()),
+            patch.object(server_module, "_create_app", return_value=create_app),
             patch.object(server_module, "maybe_open_browser"),
             patch(
                 "harness_asset_manager.runtime.tailscale.apply_tailnet_serve", return_value=True
@@ -182,9 +183,11 @@ class RuntimeTests(unittest.TestCase):
                 prebound_socket=sock,
                 tailnet=True,
                 tailnet_port=7443,
+                enable_project_transfers=True,
             )
 
         self.assertEqual(result, 0)
+        self.assertTrue(create_app.call_args.kwargs["enable_project_transfers"])
         apply_mock.assert_called_once_with(https_port=7443, backend_port=port)
         disable_mock.assert_called_once_with(https_port=7443)
 

@@ -111,6 +111,10 @@ def add_server_options(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument("--state-dir", help="Isolate this run in one directory (config, data, state) so nothing else is touched.")
+    parser.add_argument(
+        "--enable-project-transfers", action="store_true",
+        help="Enable local project asset install, update, and resync for this server launch.",
+    )
     parser.add_argument("--socket-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument(
         "--tailnet",
@@ -244,6 +248,7 @@ def serve_command(args: argparse.Namespace) -> int:
         tailnet=args.tailnet,
         tailnet_port=resolved_tailnet_port(args, env),
         hermes_compat=args.hermes_compat,
+        enable_project_transfers=args.enable_project_transfers,
     )
 
 
@@ -289,6 +294,7 @@ def start_command(args: argparse.Namespace) -> int:
         *(["--tailnet"] if args.tailnet else ["--no-tailnet"]),
         *tailnet_port_args(args.tailnet_port),
         *(["--hermes-compat"] if args.hermes_compat else ["--no-hermes-compat"]),
+        *(["--enable-project-transfers"] if args.enable_project_transfers else []),
     )
     try:
         with log_path.open("ab") as log_file:
