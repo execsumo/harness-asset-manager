@@ -6,6 +6,8 @@ import fixture from "../../../../tests/fixtures/projects/mock-responses.json";
 import { ApiError } from "../../api/http";
 import { errorJson, okJson } from "../../test/fetch";
 import { renderWithAppProviders } from "../../test/render";
+import { CONFIGS_KEYS } from "../configs/api/queries";
+import type { ProjectActionPreview, ProjectActionRequest, ProjectActions, ProjectWriter } from "./actions";
 import { projectKeys, projectWorkspacePath, type Project, type ProjectInventory, type ProjectInventoryReader, type ProjectRegistry } from "./model";
 import { ProjectScopeSwitcher } from "./navigation";
 import { getProjectRouteElements } from "./routes";
@@ -19,7 +21,8 @@ const skillsB = projectWorkspacePath(projectB.id, "skills");
 
 type FetchHandler = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-function renderProjects(route: string, readInventory?: ProjectInventoryReader, fetchHandler: FetchHandler = async () => okJson(registry)) {
+function renderProjects(route: string, readInventory?: ProjectInventoryReader, fetchHandler: FetchHandler = async () => okJson(registry),
+  actions?: ProjectActions) {
   const fetchMock = vi.fn(fetchHandler);
   vi.stubGlobal("fetch", fetchMock);
   const result = renderWithAppProviders(
@@ -27,7 +30,7 @@ function renderProjects(route: string, readInventory?: ProjectInventoryReader, f
       <aside><ProjectScopeSwitcher /></aside>
       <main>
         <Routes>
-          {getProjectRouteElements(readInventory)}
+          {getProjectRouteElements(readInventory, actions)}
           <Route path="skills" element={<button type="button">Enable User skill</button>} />
           <Route path="skills/use" element={<h2>User skills alias</h2>} />
           <Route path="overview" element={<h2>User overview</h2>} />
@@ -247,5 +250,220 @@ describe("project registration", () => {
     fireEvent.click(editor.getByRole("button", { name: "Register project" }));
     expect(await screen.findByRole("link", { name: projectA.name })).toHaveAttribute("href", skillsA);
     expect(screen.queryByRole("link", { name: "Alias" })).not.toBeInTheDocument();
+  });
+});
+
+const install = { ...fixture.installPreviewRequest, linkExisting: false } as ProjectActionRequest;
+const installPreview = fixture.installPreview as ProjectActionPreview;
+const copyPreferences = fixture.preferencePreviewRequest as ProjectActionRequest;
+const preferencesPreview = fixture.preferencePreview as ProjectActionPreview;
+const changedAsset = fixture.changedInventory.items[0];
+const update = {
+  operation: "update", destination: changedAsset.locator, source: null,
+  revision: changedAsset.availableRevision, linkExisting: false,
+} as ProjectActionRequest;
+const resync = { ...update, operation: "resync", revision: null } as ProjectActionRequest;
+
+function renderActions(options: readonly ProjectActionRequest[], route = skillsB, readInventory?: ProjectInventoryReader) {
+  const preview = vi.fn<ProjectWriter["preview"]>().mockResolvedValue(installPreview);
+  const apply = vi.fn<ProjectWriter["apply"]>().mockResolvedValue({
+    affected: [{ locator: install.destination, resultingDigest: null }],
+  });
+  const reader = vi.fn<ProjectInventoryReader>(readInventory ?? (async ({ scope }) => scope.projectId === projectB.id ? inventoryB : inventoryA));
+  const result = renderProjects(route, reader, undefined, { writer: { preview, apply }, getOptions: () => options });
+  return { ...result, preview, apply, reader };
+}
+
+async function openChange(action: RegExp) {
+  const choice = await screen.findByRole<HTMLOptionElement>("option", { name: action });
+  fireEvent.change(screen.getByRole("combobox", { name: "Project change" }), { target: { value: choice.value } });
+  fireEvent.click(screen.getByRole("button", { name: "Review change" }));
+  return within(await screen.findByRole("dialog", { name: action }));
+}
+
+function previewChange(dialog: ReturnType<typeof within>) {
+  fireEvent.click(dialog.getByRole("button", { name: "Preview change" }));
+}
+
+describe("injected project actions", () => {
+  it("hides writes without capabilities, during recovery, and for choices outside the workspace", async () => {
+    const readInventory: ProjectInventoryReader = async () => inventoryB;
+    const baseline = renderProjects(skillsB, readInventory);
+    expect(await screen.findByText("Locally modified")).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "Project change" })).not.toBeInTheDocument();
+    baseline.unmount();
+
+    const outside = renderActions([install], skillsA);
+    expect(await screen.findByText("Pinned")).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "Project change" })).not.toBeInTheDocument();
+    outside.unmount();
+
+    renderActions([install], skillsB, async () => ({ ...inventoryB, recoveryRequired: true }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("requires recovery");
+    expect(screen.queryByRole("combobox", { name: "Project change" })).not.toBeInTheDocument();
+  });
+
+  it("cancels a pending preview, restores focus and never applies its late response", async () => {
+    const { preview, apply } = renderActions([install]);
+    const pending = deferred<ProjectActionPreview>();
+    preview.mockReturnValueOnce(pending.promise);
+    const dialog = await openChange(/^Install/);
+    previewChange(dialog);
+    expect(preview).toHaveBeenCalledWith(projectB.id, install, expect.any(AbortSignal));
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(preview.mock.calls[0][2].aborted).toBe(true);
+    await act(async () => pending.resolve(installPreview));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Review change" })).toHaveFocus());
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("clears a pending preview and selection across same-slug workspace switches", async () => {
+    const { preview, apply } = renderActions([install]);
+    const pending = deferred<ProjectActionPreview>();
+    preview.mockReturnValueOnce(pending.promise);
+    const workspace = await screen.findByRole("combobox", { name: "Workspace" });
+    const dialog = await openChange(/^Install/);
+    previewChange(dialog);
+    fireEvent.change(workspace, { target: { value: projectA.id } });
+    expect(await screen.findByText("Pinned")).toBeVisible();
+    expect(preview.mock.calls[0][2].aborted).toBe(true);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await act(async () => pending.resolve(installPreview));
+    selectWorkspace(projectB.id);
+    expect(await screen.findByRole("combobox", { name: "Project change" })).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "Apply change" })).not.toBeInTheDocument();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("surfaces preview errors and refuses wrong-scope and expired previews", async () => {
+    const { preview, apply } = renderActions([install]);
+    preview.mockRejectedValueOnce(new ApiError("That path is already occupied.", "collision", 409))
+      .mockResolvedValueOnce({ ...installPreview, destination: { ...installPreview.destination, scope: inventoryA.scope } } as ProjectActionPreview)
+      .mockResolvedValueOnce({ ...installPreview, expiresAt: "2000-01-01T00:00:00Z" });
+    const dialog = await openChange(/^Install/);
+    previewChange(dialog);
+    expect(await dialog.findByRole("alert")).toHaveTextContent("That path is already occupied.");
+    previewChange(dialog);
+    expect(await dialog.findByRole("alert")).toHaveTextContent("does not match");
+    previewChange(dialog);
+    expect(await dialog.findByRole("alert")).toHaveTextContent("expired");
+    expect(dialog.queryByRole("button", { name: "Apply change" })).not.toBeInTheDocument();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("reviews an install and refreshes only the affected project, harness and family after apply", async () => {
+    const { apply, queryClient, reader } = renderActions([install]);
+    const relevant = projectKeys.inventory(inventoryB);
+    const unrelated = [projectKeys.inventory(inventoryA), projectKeys.inventory({ ...inventoryB, harness: "codex" }),
+      projectKeys.inventory({ ...inventoryB, family: "agents" })];
+    for (const key of unrelated) queryClient.setQueryData(key, "untouched");
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const dialog = await openChange(/^Install/);
+    expect(dialog.getByText(/Project A \(/)).toBeVisible();
+    expect(dialog.getByText(/Project B \(/)).toBeVisible();
+    previewChange(dialog);
+    expect(await dialog.findByText(installPreview.destinationPath)).toBeVisible();
+    expect(dialog.getByLabelText("File diff")).toHaveTextContent("+ assets/bytes.bin");
+    fireEvent.click(dialog.getByRole("button", { name: "Apply change" }));
+    expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: installPreview.token });
+    expect(await screen.findByText("Project change applied.")).toBeVisible();
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: relevant, exact: true });
+    expect(reader.mock.calls.map(([locator]) => projectKeys.inventory(locator))).toEqual([relevant, relevant]);
+    for (const key of unrelated) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+  });
+
+  it.each([
+    { option: update, label: /^Update/, confirmation: /Replace the current files/, revision: changedAsset.availableRevision, effect: "replace" },
+    { option: resync, label: /^Resync/, confirmation: /Restore the pinned revision/, revision: changedAsset.pin.revision, effect: "create" },
+  ] as const)("requires explicit confirmation for $option.operation and clears a conflicted token", async ({ option, label, confirmation, revision, effect }) => {
+    const { preview, apply, queryClient } = renderActions([option]);
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    preview.mockResolvedValue({ ...fixture.installPreview, destination: option.destination, operation: option.operation,
+      effect, pin: { ...changedAsset.pin, revision } } as ProjectActionPreview);
+    apply.mockRejectedValueOnce(new ApiError(fixture.staleApply.body.error, fixture.staleApply.body.code, fixture.staleApply.status));
+    const dialog = await openChange(label);
+    previewChange(dialog);
+    const applyButton = await dialog.findByRole("button", { name: "Apply change" });
+    expect(applyButton).toBeDisabled();
+    fireEvent.click(applyButton);
+    expect(apply).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole("checkbox", { name: confirmation }));
+    expect(applyButton).toBeEnabled();
+    fireEvent.click(applyButton);
+    expect(await dialog.findByRole("alert")).toHaveTextContent(fixture.staleApply.body.error);
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: projectKeys.inventory(inventoryB), exact: true });
+    expect(dialog.queryByRole("button", { name: "Apply change" })).not.toBeInTheDocument();
+    previewChange(dialog);
+    expect(await dialog.findByRole("button", { name: "Apply change" })).toBeDisabled();
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshes the original destination when an already dispatched apply finishes after navigation", async () => {
+    const { apply, queryClient } = renderActions([install]);
+    const pending = deferred<Awaited<ReturnType<ProjectWriter["apply"]>>>();
+    apply.mockReturnValueOnce(pending.promise);
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const workspace = await screen.findByRole("combobox", { name: "Workspace" });
+    const dialog = await openChange(/^Install/);
+    previewChange(dialog);
+    fireEvent.click(await dialog.findByRole("button", { name: "Apply change" }));
+    fireEvent.change(workspace, { target: { value: projectA.id } });
+    expect(await screen.findByText("Pinned")).toBeVisible();
+    await act(async () => pending.resolve({ affected: [{ locator: install.destination, resultingDigest: null }] }));
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: projectKeys.inventory(inventoryB), exact: true });
+    expect(screen.queryByText("Project change applied.")).not.toBeInTheDocument();
+  });
+
+  it("copies only selected allowlisted Boolean values and displays the exact settings patch", async () => {
+    const route = projectWorkspacePath(projectB.id, "configs");
+    const { preview, apply } = renderActions([copyPreferences], route, async () => ({
+      scope: inventoryB.scope, family: "configs", harness: "claude", values: {}, recoveryRequired: false,
+    }));
+    if (copyPreferences.operation !== "copy_preferences" || preferencesPreview.operation !== "copy_preferences") throw new Error("Invalid fixture");
+    const keys = ["spinnerTipsEnabled"] as const;
+    const source = { ...copyPreferences.source, keys: [...keys] };
+    const destination = { ...copyPreferences.destination, keys: [...keys] };
+    const selectedPreview = { ...preferencesPreview, destination,
+      changes: preferencesPreview.changes.filter(({ key }) => key === keys[0]) };
+    preview.mockResolvedValue(selectedPreview);
+    apply.mockResolvedValue({ affected: [{ locator: destination, resultingDigest: null }] });
+    const dialog = await openChange(/^Copy preferences/);
+    expect(dialog.getByRole("button", { name: "Preview change" })).toBeDisabled();
+    fireEvent.click(dialog.getByRole("checkbox", { name: "spinnerTipsEnabled" }));
+    previewChange(dialog);
+    expect(preview).toHaveBeenCalledWith(projectB.id, { operation: "copy_preferences", source, destination }, expect.any(AbortSignal));
+    expect(await dialog.findByText("Before not set → after false")).toBeVisible();
+    expect(dialog.getByText(preferencesPreview.destinationPath)).toBeVisible();
+    expect(dialog.queryByText("showTurnDuration")).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "Apply change" }));
+    expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: preferencesPreview.token });
+    expect(await screen.findByText("Project change applied.")).toBeVisible();
+  });
+
+  it("anchors a copy into User to its source project and refreshes the User config list only", async () => {
+    if (copyPreferences.operation !== "copy_preferences" || preferencesPreview.operation !== "copy_preferences") throw new Error("Invalid fixture");
+    const option = { ...copyPreferences, source: copyPreferences.destination, destination: copyPreferences.source };
+    const { preview, apply, queryClient } = renderActions([option], projectWorkspacePath(projectB.id, "configs"), async () => ({
+      scope: inventoryB.scope, family: "configs", harness: "claude", values: { showTurnDuration: true }, recoveryRequired: false,
+    }));
+    const keys = ["showTurnDuration" as const];
+    const destination = { ...option.destination, keys };
+    const changes = preferencesPreview.changes.filter(({ key }) => key === keys[0]);
+    const userPreview = { ...preferencesPreview, destination, changes, destinationPath: "/example/user/.claude/settings.json" };
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    preview.mockResolvedValueOnce({ ...userPreview, changes: preferencesPreview.changes }).mockResolvedValueOnce(userPreview);
+    apply.mockResolvedValue({ affected: [{ locator: destination, resultingDigest: null }] });
+    const dialog = await openChange(/^Copy preferences/);
+    fireEvent.click(dialog.getByRole("checkbox", { name: "showTurnDuration" }));
+    previewChange(dialog);
+    expect(await dialog.findByRole("alert")).toHaveTextContent("does not match");
+    expect(dialog.queryByRole("button", { name: "Apply change" })).not.toBeInTheDocument();
+    previewChange(dialog);
+    fireEvent.click(await dialog.findByRole("button", { name: "Apply change" }));
+    expect(preview).toHaveBeenLastCalledWith(projectB.id, { ...option, source: { ...option.source, keys }, destination }, expect.any(AbortSignal));
+    expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: preferencesPreview.token });
+    expect(await screen.findByText("Project change applied.")).toBeVisible();
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: CONFIGS_KEYS.list(), exact: true });
   });
 });
