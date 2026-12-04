@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from harness_asset_manager.api.deps import get_container
+from harness_asset_manager.api.deps import get_container, run_project_registry_mutation
 from harness_asset_manager.api.project_effects import project_effects_for
 from harness_asset_manager.api.routers.project_transfers import (
     optional_project_transfers,
@@ -153,20 +153,26 @@ def list_projects(request: Request, registry: ProjectRegistry = Depends(_registr
     "", response_model=ProjectRecord, status_code=201,
     responses={200: {"model": ProjectRecord, "description": "Checkout already registered"}},
 )
-def register_project(
-    request: ProjectCreate, response: Response, registry: ProjectRegistry = Depends(_registry),
+async def register_project(
+    request: Request, body: ProjectCreate, response: Response, registry: ProjectRegistry = Depends(_registry),
 ) -> ProjectRecord:
-    project, created = registry.register(request.root, request.name, request.enabledHarnesses)
+    def register() -> tuple[ProjectRecord, bool]:
+        project, created = registry.register(body.root, body.name, body.enabledHarnesses)
+        return _present(registry, project), created
+
+    record, created = await run_project_registry_mutation(request, register)
     if not created:
         response.status_code = 200
-    return _present(registry, project)
+    return record
 
 
 @router.patch("/{project_id}", response_model=ProjectRecord)
-def update_project(
-    project_id: UUID, request: ProjectUpdate, registry: ProjectRegistry = Depends(_registry),
+async def update_project(
+    project_id: UUID, request: Request, body: ProjectUpdate, registry: ProjectRegistry = Depends(_registry),
 ) -> ProjectRecord:
-    return _present(registry, registry.update(project_id, request.name, request.enabledHarnesses))
+    return await run_project_registry_mutation(
+        request, lambda: _present(registry, registry.update(project_id, body.name, body.enabledHarnesses)),
+    )
 
 
 @router.post("/{project_id}/relink", response_model=ProjectRecord)
@@ -247,8 +253,10 @@ def confirm_project_recovery(
 
 
 @router.delete("/{project_id}", status_code=204)
-def unregister_project(project_id: UUID, registry: ProjectRegistry = Depends(_registry)) -> Response:
-    registry.unregister(project_id)
+async def unregister_project(
+    project_id: UUID, request: Request, registry: ProjectRegistry = Depends(_registry),
+) -> Response:
+    await run_project_registry_mutation(request, lambda: registry.unregister(project_id))
     return Response(status_code=204)
 
 

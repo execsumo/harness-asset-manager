@@ -205,8 +205,7 @@ def create_app(
     app.include_router(configs.router)
     app.include_router(projects.router)
     app.include_router(project_editing.read_router)
-    if enable_project_transfers or enable_project_user_imports or enable_project_preference_copies:
-        app.state.project_store_lock_workers = CapacityLimiter(1)
+    app.state.project_store_lock_workers = CapacityLimiter(1)
     if enable_project_transfers:
         app.state.get_project_transfers = _project_transfer_provider()
         app.state.get_project_transfers(container)

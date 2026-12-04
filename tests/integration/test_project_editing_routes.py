@@ -9,13 +9,17 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
 from harness_asset_manager.api.app import create_app
 from harness_asset_manager.application import build_backend_container
 from harness_asset_manager.application.projects import filesystem
-from harness_asset_manager.application.projects.filesystem import JournaledPublisher
+from harness_asset_manager.application.projects.filesystem import (
+    JournaledPublisher,
+    _NativePublisher,
+)
 from harness_asset_manager.application.projects.lockfile import (
     LOCKFILE_NAME,
     InstallPin,
@@ -419,6 +423,66 @@ class ProjectEditRoutesTests(_ProjectRoutesFixture):
         published = json.loads(next(result[2] for result in results if result[0] == 200))
         self.assertEqual((self.a / published["relativePath"]).read_text(), published["content"])
         self.assertEqual(await self.request(target), published)
+
+    async def test_registry_writer_waits_for_publication_while_readers_proceed(self) -> None:
+        import fcntl
+
+        target = "claude/agents/demo"
+        path = _put(self.a / ".claude/agents/demo.md", _AGENT)
+        review = await self.request(self.route(target))
+        registry = self.container.projects
+        lock_file = registry._lock.stat()
+        loop = asyncio.get_running_loop()
+        at_publish = asyncio.Event()
+        writer_contended = asyncio.Event()
+        allow_publish = Event()
+        publish = _NativePublisher.publish
+        flock = fcntl.flock
+
+        def pause_publish(publisher, **kwargs):
+            loop.call_soon_threadsafe(at_publish.set)
+            self.assertTrue(allow_publish.wait(10), "Publication was never released.")
+            return publish(publisher, **kwargs)
+
+        def observe_flock(fd, operation):
+            try:
+                flock(fd, operation)
+            except BlockingIOError:
+                info = os.fstat(fd)
+                if operation & fcntl.LOCK_EX and (info.st_dev, info.st_ino) == (lock_file.st_dev, lock_file.st_ino):
+                    loop.call_soon_threadsafe(writer_contended.set)
+                raise
+
+        def read_with_shared_lock():
+            with registry.publication_lock():
+                return {str(project.id) for project in registry.list()}
+
+        with patch.object(_NativePublisher, "publish", pause_publish), patch.object(fcntl, "flock", observe_flock):
+            saving = asyncio.create_task(self.save(target, _AGENT.decode() + "Updated\n", review["digest"]))
+            mutation = None
+            try:
+                await asyncio.wait_for(at_publish.wait(), 5)
+                mutation = asyncio.create_task(self.request(
+                    f"/api/projects/{self.a_id}", {"enabledHarnesses": []}, method="PATCH",
+                ))
+                await asyncio.wait_for(writer_contended.wait(), 3)
+                self.assertFalse(mutation.done())
+                self.assertEqual(path.read_bytes(), _AGENT)
+                listing, inventory, shared_ids = await asyncio.wait_for(asyncio.gather(
+                    self.request("/api/projects"),
+                    self.request(f"/api/projects/{self.b_id}/inventory/claude/agents"),
+                    asyncio.to_thread(read_with_shared_lock),
+                ), 3)
+                self.assertEqual(shared_ids, {self.a_id, self.b_id})
+                self.assertEqual(inventory["items"], [])
+                active = next(project for project in listing["projects"] if project["id"] == self.a_id)
+                self.assertIn("claude", active["enabledHarnesses"])
+                self.assertFalse(mutation.done())
+            finally:
+                allow_publish.set()
+                await asyncio.gather(saving, *([mutation] if mutation is not None else []))
+            self.assertEqual(path.read_text(), saving.result()["content"])
+            self.assertEqual(mutation.result()["enabledHarnesses"], [])
 
     async def test_secondary_file_race_during_publication_requires_recovery(self) -> None:
         primary = _put(self.a / ".claude/skills/demo/SKILL.md", _SKILL)
