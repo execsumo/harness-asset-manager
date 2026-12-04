@@ -184,11 +184,16 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
       applyPending.current = false;
       if (attempt.current === controller) attempt.current = null;
       // A dispatched write may finish after navigation or report a conflict after publishing.
-      const { scope, harness, family } = preview.destination;
+      const destination = preview.destination;
+      const { scope, harness, family } = destination;
       if (scope.kind === "project") {
-        void client.invalidateQueries({ queryKey: projectKeys.inventory({ scope, harness, family }), exact: true });
+        const locator = { scope, harness, family };
+        void client.invalidateQueries({ queryKey: projectKeys.inventory(locator), exact: true });
+        void client.invalidateQueries({
+          queryKey: projectKeys.edit(locator, destination.family === "configs" ? undefined : destination.slug), exact: true,
+        });
       } else if (family === "configs") {
-        void client.invalidateQueries({ queryKey: CONFIGS_KEYS.list(), exact: true });
+        void client.invalidateQueries({ queryKey: CONFIGS_KEYS.list() });
       } else {
         const invalidate = {
           agents: invalidateAgentsQueries,
