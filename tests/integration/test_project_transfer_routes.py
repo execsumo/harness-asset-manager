@@ -7,13 +7,19 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from harness_asset_manager.api.app import create_app
+from harness_asset_manager.application.agents.reconcile import AgentReconcileService
 from harness_asset_manager.application.projects import filesystem
+from harness_asset_manager.application.projects.discovery import _ScanBudget
 from harness_asset_manager.application.projects.lockfile import (
     LOCKFILE_NAME,
     decode_lockfile,
+)
+from harness_asset_manager.application.skills.auto_adopt import SkillsAutoAdoptService
+from harness_asset_manager.application.slash_commands.auto_adopt import (
+    SlashCommandsAutoAdoptService,
 )
 from harness_asset_manager.application.slash_commands.models import SlashCommand
 from tests.integration.test_api_token import asgi_request
@@ -162,6 +168,103 @@ class ProjectTransferRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(commands.command_path("demo").read_bytes(), canonical)
         self.assertFalse((self.harness.spec.home / ".claude/commands/demo.md").exists())
 
+    async def test_user_source_list_is_local_bounded_and_skips_reconciliation(self) -> None:
+        live_only = self.harness.spec.claude_root / "live-only"
+        live_only.mkdir()
+        (live_only / "SKILL.md").write_bytes(_SKILL)
+        canonical = self.harness.spec.skills_store_root / "doc"
+        canonical.mkdir()
+        (canonical / "SKILL.md").write_bytes(_SKILL)
+        malformed = self.harness.spec.skills_store_root / "malformed"
+        malformed.mkdir()
+        (malformed / "SKILL.md").write_bytes(b"\x00")
+        (self.harness.spec.skills_store_root / "linked").symlink_to(live_only, target_is_directory=True)
+        commands = self.harness.container.slash_command_store
+        commands.create_command(SlashCommand("demo", "Demo command", "fixture-private-prompt"))
+        commands.command_path("broken").write_text("broken TOML")
+        path = "user-sources/claude/skills"
+        before = file_snapshot(self.harness.spec.home)
+        with (
+            patch.object(SkillsAutoAdoptService, "reconcile", side_effect=AssertionError("skill reconcile")),
+            patch.object(AgentReconcileService, "reconcile", side_effect=AssertionError("agent reconcile")),
+            patch.object(SlashCommandsAutoAdoptService, "reconcile", side_effect=AssertionError("command reconcile")),
+        ):
+            self.assertEqual(await self.request(path, method="GET"), [self.locator(family="skills", slug="doc")])
+            self.assertEqual(await self.request("user-sources/claude/agents", method="GET"), [self.user])
+            self.assertEqual(await self.request("user-sources/claude/slash_commands", method="GET"), [
+                self.locator(family="slash_commands"),
+            ])
+        self.assertEqual(file_snapshot(self.harness.spec.home), before)
+        await self.request(path, method="GET", app=create_app(self.harness.container), status=404)
+        await self.request(path, method="GET", status=403, client=("192.0.2.1", 80),
+                           headers={"Authorization": "Bearer fixture-token"})
+        await self.request(path, method="GET", project=str(uuid4()), status=404)
+        with patch("harness_asset_manager.application.projects.transfers._ScanBudget",
+                   return_value=_ScanBudget(remaining_entries=1)):
+            await self.request(path, method="GET", status=422)
+        self.assertEqual(file_snapshot(self.harness.spec.home), before)
+
+    async def test_capture_revalidates_listed_source_and_explicit_review_rejects_drift(self) -> None:
+        path = "user-sources/claude/agents"
+        source, = await self.request(path, method="GET")
+        self.user_agent.write_bytes(b"\0")
+        await self.request("capture", {"source": source}, status=422)
+        self.user_agent.write_bytes(_AGENT)
+        intent = await self.install_request(source=source)
+        self.user_agent.write_bytes(_AGENT + b"changed after capture\n")
+        self.assertEqual((await self.request("preview", intent, status=409))["code"], "stale_preview")
+        preview = await self.request("preview", await self.install_request())
+        self.user_agent.unlink()
+        self.assertEqual((await self.apply(preview, status=409))["code"], "stale_preview")
+        self.assertFalse((self.root_a / LOCKFILE_NAME).exists())
+        self.assertFalse((self.root_a / preview["destinationPath"]).exists())
+
+    async def test_captured_user_locator_binds_its_harness(self) -> None:
+        source_dir = self.harness.spec.skills_store_root / "demo"
+        source_dir.mkdir()
+        (source_dir / "SKILL.md").write_bytes(_SKILL)
+        self.harness.container.projects.update(UUID(self.project_a), None, ("claude", "codex"))
+        source, = await self.request("user-sources/codex/skills", method="GET")
+        self.assertEqual(source, {**self.locator(family="skills"), "harness": "codex"})
+        target = {**self.locator(self.project_a, family="skills"), "harness": "codex"}
+        intent = await self.install_request(source=source, destination=target)
+        mutated = {**intent, "source": {**source, "harness": "claude"}}
+        self.assertEqual((await self.request("preview", mutated, status=409))["code"], "stale_preview")
+        preview = await self.request("preview", intent)
+        self.assertEqual(preview["destination"], target)
+        self.assertEqual(preview["destinationPath"], ".agents/skills/demo")
+
+    async def test_occupied_skill_diff_uses_metadata_for_binary_large_and_config_files(self) -> None:
+        source = self.harness.spec.skills_store_root / "demo"
+        live = self.root_a / ".claude/skills/demo"
+        source.mkdir()
+        live.mkdir(parents=True)
+        files = {
+            "SKILL.md": (_SKILL + b"new instruction\n", _SKILL + b"old instruction\n"),
+            "asset.txt": (b"\x00new-binary", b"\x00old-binary"),
+            "large.txt": (b"large-new" * 4000, b"large-old" * 4000),
+            "settings.json": (b'{"value":"config-new"}', b'{"value":"config-old"}'),
+        }
+        for name, (new, old) in files.items():
+            (source / name).write_bytes(new)
+            (live / name).write_bytes(old)
+        (source / "asset.txt").chmod(0o755)
+        intent = await self.install_request(
+            source=self.locator(family="skills"), destination=self.locator(self.project_a, family="skills"),
+        )
+        collision = await self.request("preview", intent, status=409)
+        self.assertEqual(collision["code"], "collision")
+        self.assertEqual(collision["destination"], intent["destination"])
+        self.assertEqual(collision["destinationPath"], ".claude/skills/demo")
+        self.assertNotIn("token", collision)
+        self.assertIn("-old instruction\n+new instruction", collision["diff"])
+        self.assertIn("+ 100755 sha256:", collision["diff"])
+        self.assertNotRegex(collision["diff"], r"(?:config|binary|large)-(?:new|old)")
+        self.assertLess(len(collision["diff"]), 4096)
+        self.assertEqual(len(collision["fileChanges"]), len(files))
+        self.assertEqual((live / "SKILL.md").read_bytes(), files["SKILL.md"][1])
+        self.assertFalse((self.root_a / LOCKFILE_NAME).exists())
+
     async def test_install_scope_binding_git_change_replay_and_audit(self) -> None:
         intent = await self.install_request()
         before = file_snapshot(self.harness.spec.agents_root)
@@ -209,7 +312,7 @@ class ProjectTransferRoutesTests(unittest.IsolatedAsyncioTestCase):
         conflict = await self.request("preview", {**intent, "linkExisting": True}, status=409)
         self.assertEqual(conflict["code"], "collision")
         self.assertNotIn("token", conflict)
-        self.assertNotIn("unmanaged content", json.dumps(conflict))
+        self.assertIn("-unmanaged content", conflict["diff"])
         self.assertFalse((self.root_a / LOCKFILE_NAME).exists())
         live.write_bytes(_AGENT)
         before = live.stat().st_ino

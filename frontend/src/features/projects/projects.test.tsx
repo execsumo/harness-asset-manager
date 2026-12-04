@@ -476,6 +476,7 @@ const selectionToken = "00000000-0000-4000-8000-00000000000d";
 const assetPath = `/api/projects/${projectB.id}`;
 const targetInventoryPath = `${assetPath}/inventory/claude/skills`;
 const sourceInventoryPath = `/api/projects/${projectA.id}/inventory/claude/skills`;
+const userSourcesPath = `${assetPath}/user-sources/claude/skills`;
 
 function renderTransfers(handle: FetchHandler, options: {
   available?: boolean; recovery?: boolean; localStatus?: "missing" | "unmanaged"; resyncAvailable?: boolean;
@@ -492,6 +493,9 @@ function renderTransfers(handle: FetchHandler, options: {
       }],
     }));
     if (path === sourceInventoryPath) return Promise.resolve(okJson(inventoryA));
+    if (path === userSourcesPath) return Promise.resolve(okJson(["demo", "new-demo"].map((slug) => ({
+      scope: { kind: "user" }, harness: "claude", family: "skills", slug,
+    }))));
     return handle(path, init);
   });
 }
@@ -517,7 +521,7 @@ describe("live project transfer bindings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
     const form = within(screen.getByRole("form", { name: "Install project asset" }));
     selectInstallSource(form, false);
-    fireEvent.change(form.getByRole("textbox", { name: "Canonical asset slug" }), { target: { value: "demo" } });
+    fireEvent.change(await form.findByRole("combobox", { name: "Source asset" }), { target: { value: "demo" } });
     fireEvent.change(form.getByRole("textbox", { name: "Destination slug" }), { target: { value: destination.slug } });
     fireEvent.click(form.getByRole("checkbox", { name: /Link the existing files/ }));
     fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
@@ -547,20 +551,14 @@ describe("live project transfer bindings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
     const form = within(screen.getByRole("form", { name: "Install project asset" }));
     selectInstallSource(form, projectSource);
-    if (projectSource) {
-      fireEvent.change(await form.findByRole("combobox", { name: "Source asset" }), { target: { value: "demo" } });
-    } else {
-      const input = form.getByRole("textbox", { name: "Canonical asset slug" });
-      expect(input).toHaveAttribute("maxlength", "128");
-      fireEvent.change(input, { target: { value: "../demo" } });
-      expect(form.getByRole("button", { name: "Capture revision" })).toBeDisabled();
-      fireEvent.change(input, { target: { value: "demo" } });
-    }
+    const picker = await form.findByRole("combobox", { name: "Source asset" });
+    expect(form.getByRole("button", { name: "Capture revision" })).toBeDisabled();
+    fireEvent.change(picker, { target: { value: "demo" } });
     expect(writes).not.toHaveBeenCalled();
     fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
     fireEvent.click(await form.findByRole("button", { name: "Review install" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Install" }));
-    expect(dialog.getByText(projectSource ? /Project A \(\/example\/project-a\)/ : "User canonical store / demo")).toBeVisible();
+    expect(dialog.getByText(projectSource ? /Project A \(\/example\/project-a\)/ : "User canonical store / Claude Code / demo")).toBeVisible();
     expect(writes.mock.calls.map(([path]) => path)).toEqual([capturePath]);
     previewChange(dialog);
     expect(await dialog.findByText(fixture.installPreview.destinationPath)).toBeVisible();
@@ -576,6 +574,36 @@ describe("live project transfer bindings", () => {
     ]);
     expect(fetchMock.mock.calls.every(([path]) => String(path).startsWith("/api/projects"))).toBe(true);
     expect(fetchMock.mock.calls.some(([path]) => path === sourceInventoryPath)).toBe(projectSource);
+    expect(fetchMock.mock.calls.some(([path]) => path === userSourcesPath)).toBe(!projectSource);
+  });
+
+  it("renders the occupied destination diff with no apply action", async () => {
+    const writes = vi.fn<FetchHandler>(async (path) => {
+      if (path === `${assetPath}/capture`) return okJson({
+        sourceId: fixture.installPreview.pin.sourceId, revision: fixture.installPreview.pin.revision, selectionToken,
+      });
+      if (path === `${assetPath}/preview`) return new Response(JSON.stringify({
+        code: "collision", error: "The destination is occupied or already pinned.",
+        destination: fixture.installPreview.destination, destinationPath: fixture.installPreview.destinationPath,
+        diff: "@@ -1 +1 @@\n-old instructions\n+new instructions", fileChanges: [],
+      }), { status: 409 });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    renderTransfers(writes);
+    fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
+    const form = within(screen.getByRole("form", { name: "Install project asset" }));
+    selectInstallSource(form, false);
+    fireEvent.change(await form.findByRole("combobox", { name: "Source asset" }), { target: { value: "demo" } });
+    fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
+    fireEvent.click(await form.findByRole("button", { name: "Review install" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Install" }));
+    previewChange(dialog);
+    expect(await dialog.findByRole("alert")).toHaveTextContent("destination is occupied");
+    expect(dialog.getByText(fixture.installPreview.destinationPath)).toBeVisible();
+    expect(dialog.getByLabelText("File diff")).toHaveTextContent("+new instructions");
+    expect(dialog.queryByRole("button", { name: "Apply change" })).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Close" })).toBeEnabled();
+    expect(writes.mock.calls.map(([path]) => path)).toEqual([`${assetPath}/capture`, `${assetPath}/preview`]);
   });
 
   it("uses the live update selection and only sends replacement confirmation after reviewing local changes", async () => {
@@ -623,7 +651,7 @@ describe("live project transfer bindings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Reconnect source" }));
     const form = within(screen.getByRole("form", { name: "Reconnect project source" }));
     fireEvent.change(form.getByRole("combobox", { name: "Source location" }), { target: { value: "user" } });
-    const slug = form.getByRole("textbox", { name: "Canonical asset slug" });
+    const slug = await form.findByRole("combobox", { name: "Source asset" });
     fireEvent.change(slug, { target: { value: "demo" } });
     const reconnect = form.getByRole("button", { name: "Verify and reconnect" });
     const confirm = form.getByRole("checkbox");
@@ -689,7 +717,7 @@ describe("live project transfer bindings", () => {
     expect(screen.queryByRole("button", { name: "Resync" })).not.toBeInTheDocument();
     const form = within(screen.getByRole("form", { name: "Install project asset" }));
     selectInstallSource(form, false);
-    fireEvent.change(form.getByRole("textbox", { name: "Canonical asset slug" }), { target: { value: "demo" } });
+    fireEvent.change(await form.findByRole("combobox", { name: "Source asset" }), { target: { value: "demo" } });
     fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
     expect(await form.findByRole("alert")).toHaveTextContent("Project access requires a local request.");
     expect(form.queryByRole("button", { name: "Review install" })).not.toBeInTheDocument();
@@ -703,7 +731,7 @@ describe("live project transfer bindings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
     const form = within(screen.getByRole("form", { name: "Install project asset" }));
     selectInstallSource(form, false);
-    fireEvent.change(form.getByRole("textbox", { name: "Canonical asset slug" }), { target: { value: "demo" } });
+    fireEvent.change(await form.findByRole("combobox", { name: "Source asset" }), { target: { value: "demo" } });
     fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
     expect(writes).toHaveBeenCalledTimes(1);
     selectWorkspace(projectA.id);
