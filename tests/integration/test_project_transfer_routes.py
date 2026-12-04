@@ -440,6 +440,9 @@ class ProjectTransferRoutesTests(unittest.IsolatedAsyncioTestCase):
         git(self.root_a, "clone", "-q", str(self.root_a), str(clone))
         _, clone_id = await self.checkout("clone", app=app, root=clone)
         locator = self.locator(clone_id, family="skills")
+        clone_inventory = await self.request("inventory/claude/skills", project=clone_id, app=app, method="GET")
+        [cloned_asset] = clone_inventory["items"]
+        self.assertIs(cloned_asset["sourceMapped"], False)
         self.assertEqual((clone / ".claude/skills/demo/resource.bin").read_bytes(), b"\0\xff")
         self.assertTrue((clone / ".claude/skills/demo/run.sh").stat().st_mode & 0o111)
         pin, = decode_lockfile((clone / LOCKFILE_NAME).read_bytes())
@@ -464,6 +467,9 @@ class ProjectTransferRoutesTests(unittest.IsolatedAsyncioTestCase):
         await self.request("reconnect-source", {**reconnect, "confirmed": True, "verifiedRevision": wrong},
                            project=clone_id, app=app, status=409)
         reconnected = await self.request("reconnect-source", {**reconnect, "confirmed": True}, project=clone_id, app=app)
+        mapped_inventory = await self.request("inventory/claude/skills", project=clone_id, app=app, method="GET")
+        [mapped_asset] = mapped_inventory["items"]
+        self.assertIs(mapped_asset["sourceMapped"], True)
         self.assertEqual(reconnected["pin"], preview["pin"])
         (origin_skill / "run.sh").chmod(0o644)
         checked = await self.request("check-updates", {"target": locator}, project=clone_id, app=app)

@@ -175,6 +175,7 @@ def project_inventory(
             raise MutationError("The project lockfile changed during discovery.", 409)
 
     issues.extend(ProjectInventoryIssue(relativePath=issue.relative_path, reason=issue.reason) for issue in result.issues)
+    source_mappings = transfers.observe_origin_mappings(pin.source_id for pin in pins.values()) if transfers else {}
     return ProjectAssetsInventory(
         scope=scope, harness=harness, family=family, recoveryRequired=recovery_required, issues=issues,
         items=[
@@ -185,6 +186,7 @@ def project_inventory(
                     sourceId=item.pin.source_id, revision=item.pin.revision, installedDigest=item.pin.installed_digest,
                 ) if item.pin else None,
                 localStatus=item.local_status, sourceStatus=item.source.status,
+                sourceMapped=source_mappings.get(item.pin.source_id) if item.pin else None,
                 availableRevision=item.source.available_revision, reason=item.reason,
                 resyncAvailable=(
                     transfers is not None and not recovery_required and item.pin is not None
