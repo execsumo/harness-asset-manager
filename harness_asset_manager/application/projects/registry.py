@@ -119,20 +119,26 @@ def _ancestor_identities(directory: Path) -> Iterator[FileIdentity]:
             continue
 
 
-def registry_path(state_dir: Path, data_dir: Path) -> Path | None:
+def registry_path(state_dir: Path, data_dir: Path, default_data_dir: Path | None = None) -> Path | None:
     # Default installations and --state-dir can co-locate state and portable data.
     # Physical ancestor checks also handle case aliases on case-insensitive mounts.
     try:
         state = state_dir.resolve()
-        data = data_dir.resolve()
-        co_located = state.is_relative_to(data)
-        if not co_located and data.exists():
-            co_located = FileIdentity.from_stat(data.stat()) in _ancestor_identities(state)
-        local_dir = data.with_name(data.name + "-local") if co_located else state
+        default_data = (default_data_dir or data_dir).resolve()
+        active_data = data_dir.resolve()
+        local_dir = default_data.with_name(default_data.name + "-local") if _contains(default_data, state) else state
+        if _contains(active_data, local_dir):
+            return None
     except (OSError, RuntimeError, ValueError):
         # Project registry path failures must not stop existing User APIs at boot.
         return None
     return local_dir / "project-registry.json"
+
+
+def _contains(parent: Path, child: Path) -> bool:
+    return child.is_relative_to(parent) or (
+        parent.exists() and FileIdentity.from_stat(parent.stat()) in _ancestor_identities(child)
+    )
 
 
 class ProjectRegistry:

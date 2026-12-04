@@ -65,6 +65,9 @@ def _snapshot_files(files: Iterable[RevisionFile]) -> tuple[RevisionFile, ...]:
     return tuple(sorted(entries, key=lambda entry: entry.name.encode("utf-8")))
 
 
+REVISION_DIRECTORY = "project-revisions"
+
+
 class RevisionStore:
     """Content-addressed source and rendered snapshots under the app data directory.
 
@@ -74,7 +77,7 @@ class RevisionStore:
     """
 
     def __init__(self, data_dir: Path) -> None:
-        self.root = data_dir / "project-revisions"
+        self.root = data_dir / REVISION_DIRECTORY
 
     def put(self, files: Iterable[RevisionFile], *, expected_digest: str | None = None) -> str:
         """Store or reuse a verified snapshot, optionally enforcing a known pin."""

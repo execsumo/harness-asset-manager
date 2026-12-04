@@ -100,6 +100,43 @@ class ProjectTransferRoutesTests(unittest.IsolatedAsyncioTestCase):
         }, status=422)
         self.assertEqual(response["code"], "validation_error")
 
+    async def test_store_switch_invalidates_prior_previews_and_uses_the_new_store(self) -> None:
+        preview = await self.request("preview", await self.install_request())
+        new_store = self.harness.spec.home / "new-store"
+        status, _, raw = await asgi_request(
+            self.app, "PUT", "/api/settings/store",
+            headers={"Host": "localhost", "Content-Type": "application/json"},
+            body=json.dumps({"mode": "use", "path": str(new_store), "create": True}),
+        )
+        self.assertEqual(status, 200, raw)
+        error = await self.apply(preview, status=409)
+        self.assertEqual(error["code"], "stale_preview")
+        self.assertFalse((self.root_a / LOCKFILE_NAME).exists())
+
+        new_agent = self.app.state.container.agents_store.path_for("demo")
+        self.assertTrue(new_agent.is_relative_to(new_store))
+        current_bytes = _AGENT + b"new store\n"
+        new_agent.write_bytes(current_bytes)
+        current_preview = await self.request("preview", await self.install_request())
+        await self.apply(current_preview)
+        self.assertEqual((self.root_a / ".claude/agents/demo.md").read_bytes(), current_bytes)
+        self.assertEqual(self.user_agent.read_bytes(), _AGENT)
+
+    async def test_store_move_preserves_the_snapshot_used_for_project_resync(self) -> None:
+        preview = await self.request("preview", await self.install_request())
+        await self.apply(preview)
+        installed = self.root_a / ".claude/agents/demo.md"
+        installed.write_bytes(_AGENT + b"local edit\n")
+        status, _, raw = await asgi_request(
+            self.app, "PUT", "/api/settings/store",
+            headers={"Host": "localhost", "Content-Type": "application/json"},
+            body=json.dumps({"mode": "move", "path": str(self.harness.spec.home / "moved-store")}),
+        )
+        self.assertEqual(status, 200, raw)
+        resync = await self.request("preview", {"operation": "resync", "destination": self.asset})
+        await self.apply(resync, confirmReplacement=True)
+        self.assertEqual(installed.read_bytes(), _AGENT)
+
     async def test_canonical_command_rendering_and_no_skill_adoption(self) -> None:
         local_skill = self.harness.spec.claude_root / "demo"
         local_skill.mkdir()

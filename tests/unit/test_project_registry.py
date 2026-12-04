@@ -148,6 +148,15 @@ class ProjectRegistryTests(unittest.TestCase):
         assert local_path is not None
         self.assertFalse(local_path.is_relative_to(self.root))
 
+    def test_registry_keeps_its_location_when_the_portable_store_changes(self) -> None:
+        default_store = self.base / "default"
+        custom_store = self.base / "custom"
+        before = registry_path(default_store, default_store, default_store)
+        after = registry_path(default_store, custom_store, default_store)
+        self.assertEqual(before, self.base / "default-local" / "project-registry.json")
+        self.assertEqual(after, before)
+        self.assertIsNone(registry_path(default_store, self.base, default_store))
+
     def test_registry_rejects_storage_symlinks(self) -> None:
         self.path.parent.mkdir()
         victim = self.root / "untouched"

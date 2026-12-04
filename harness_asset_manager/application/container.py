@@ -759,7 +759,7 @@ def build_backend_container(
         )
 
     return BackendContainer(
-        projects=ProjectRegistry(registry_path(paths.state_dir, paths.data_dir)),
+        projects=ProjectRegistry(registry_path(paths.state_dir, paths.data_dir, paths.default_data_dir)),
         paths=paths,
         harness_kernel=harness_kernel,
         support_store=support_store,
