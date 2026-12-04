@@ -146,8 +146,14 @@ class ProjectPreferencesService:
             effect: PreferenceEffect = "no_change"
             if changes:
                 effect = "create" if target.probe is None else "patch"
-                # Validate the candidate size and span parser before issuing a token.
-                _patch(target.probe, changes)
+                content = _patch(target.probe, changes)
+                try:
+                    self._transactions.verify_candidate(_publication_target(destination, target), content)
+                except MutationError as error:
+                    raise MutationError(
+                        "The proposed settings cannot be safely written to this project.",
+                        error.status, code=error.code if error.code == "git_not_portable" else None,
+                    ) from None
 
         with self._pending_lock:
             now = self._now()
@@ -193,10 +199,7 @@ class ProjectPreferencesService:
 
             try:
                 self._transactions.apply(
-                    PreferenceTarget(
-                        pending.destination.project_id, target.root, target.stamp.root,
-                        target.stamp.parent, target.stamp.file, target.stamp.mode,
-                    ),
+                    _publication_target(pending.destination, target),
                     content,
                     revalidate=revalidate,
                 )
@@ -207,6 +210,7 @@ class ProjectPreferencesService:
                     "stale_preview": "Settings changed or the preview is unavailable.",
                     "collision": "The settings destination is occupied.",
                     "recovery_required": "Settings publication requires recovery.",
+                    "git_not_portable": "The proposed settings cannot be safely written to this project.",
                 }
                 code = error.code if error.code in messages else None
                 message = messages[code] if code else "Settings could not be safely published."
@@ -263,6 +267,11 @@ class ProjectPreferencesService:
         except OSError:
             # Reporting a committed change as failed can prompt an unsafe retry.
             return
+
+
+def _publication_target(locator: PreferenceLocator, endpoint: _Endpoint) -> PreferenceTarget:
+    stamp = endpoint.stamp
+    return PreferenceTarget(locator.project_id, endpoint.root, stamp.root, stamp.parent, stamp.file, stamp.mode)
 
 
 def _validate_locator(locator: PreferenceLocator) -> None:

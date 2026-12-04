@@ -1,6 +1,7 @@
 """Compose preference writes with a root-scoped guarded publication journal."""
 from __future__ import annotations
 
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -11,6 +12,7 @@ from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness.catalog import PROJECT_CAPABILITIES
 
 from .contracts import ObjectExpectation, RevisionFile
+from .git_portability import GitCandidate
 from .registry import FileIdentity
 
 if TYPE_CHECKING:
@@ -71,10 +73,15 @@ class PreferenceTransactions:
         self,
         journal_for: Callable[[UUID | None, Path, FileIdentity], PreferenceJournal],
         *,
-        verify_project: Callable[[UUID, Path, PurePosixPath, bytes], None],
+        verify_project: Callable[[UUID, Path, GitCandidate], None],
     ) -> None:
         self._journal_for = journal_for
         self._verify_project = verify_project
+
+    def verify_candidate(self, target: PreferenceTarget, content: bytes) -> None:
+        if target.project_id is not None:
+            executable = bool((target.expected_mode or 0) & stat.S_IXUSR)
+            self._verify_project(target.project_id, target.root, GitCandidate(SETTINGS_PATH, content, executable))
 
     def apply(self, target: PreferenceTarget, content: bytes, *, revalidate: Callable[[], None]) -> UUID:
         # The native writer is optional on platforms that can only read preferences.
@@ -94,15 +101,11 @@ class PreferenceTransactions:
                 mode=mode, expected_mode=mode,
             )
 
-        def verify_project() -> None:
-            if target.project_id is not None:
-                self._verify_project(target.project_id, target.root, SETTINGS_PATH, content)
-
         def before_publish(path: PurePosixPath) -> None:
             if path != write.path:
                 raise MutationError("The publication target changed.", 409, code="stale_preview")
             try:
-                verify_project()
+                self.verify_candidate(target, content)
                 revalidate()
             except MutationError:
                 raise
@@ -111,7 +114,7 @@ class PreferenceTransactions:
 
         # Reject a known Git policy violation before allocating a transaction.
         # Recheck with the same candidate under the publication lock.
-        verify_project()
+        self.verify_candidate(target, content)
         journal = self._journal_for(target.project_id, target.root, target.root_identity)
         return journal.apply((write,), before_publish=before_publish, purpose="copy_preferences")
 

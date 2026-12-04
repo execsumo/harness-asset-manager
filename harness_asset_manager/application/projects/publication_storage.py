@@ -1,0 +1,83 @@
+"""Private, same-device storage for checkout and User publication journals."""
+from __future__ import annotations
+
+import os
+import stat
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from uuid import UUID
+
+from harness_asset_manager.errors import MutationError
+
+from .filesystem import JournaledPublisher
+from .git_portability import GitCandidate, validate_git_portability
+from .registry import FileIdentity, ProjectRegistry, open_directory
+
+_DIRECTORY = "project-publication"
+
+
+class PublicationStorage:
+    def __init__(self, local_directory: Path) -> None:
+        self._local_directory = local_directory
+
+    def journal_for(
+        self, project_id: UUID | None, root: Path, root_identity: FileIdentity,
+    ) -> JournaledPublisher:
+        with self._open_scope(project_id, root_identity, create=True) as (directory, identity):
+            return JournaledPublisher(root, root_identity, directory, identity)
+
+    def pending(
+        self, project_id: UUID | None, root: Path, root_identity: FileIdentity,
+    ) -> tuple[UUID, ...]:
+        with ExitStack() as stack:
+            try:
+                directory, identity = stack.enter_context(self._open_scope(project_id, root_identity, create=False))
+            except FileNotFoundError:
+                return ()
+            return JournaledPublisher(root, root_identity, directory, identity).pending()
+
+    @contextmanager
+    def _open_scope(
+        self, project_id: UUID | None, root_identity: FileIdentity, *, create: bool,
+    ) -> Iterator[tuple[Path, FileIdentity]]:
+        scope = "user" if project_id is None else project_id.hex
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        with ExitStack() as stack:
+            try:
+                fd = stack.enter_context(open_directory(self._local_directory))
+                if os.fstat(fd).st_dev != root_identity.device:
+                    raise MutationError("A same-filesystem recovery directory is unavailable.", 422)
+                for name in (_DIRECTORY, scope):
+                    if create:
+                        try:
+                            os.mkdir(name, 0o700, dir_fd=fd)
+                        except FileExistsError:
+                            pass
+                        else:
+                            os.fsync(fd)
+                    fd = os.open(name, flags, dir_fd=fd)
+                    stack.callback(os.close, fd)
+                    info = os.fstat(fd)
+                    if (
+                        info.st_dev != root_identity.device or info.st_uid != os.geteuid()
+                        or stat.S_IMODE(info.st_mode) != 0o700
+                    ):
+                        raise MutationError("Publication storage is not private and on the target filesystem.", 422)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                raise MutationError("Publication storage is unavailable.", 422) from None
+            except (OSError, ValueError):
+                raise MutationError("Publication storage could not be opened safely.", 422) from None
+            yield self._local_directory / _DIRECTORY / scope, FileIdentity.from_stat(os.fstat(fd))
+
+
+def verify_project_preference_candidate(
+    registry: ProjectRegistry, project_id: UUID, root: Path, candidate: GitCandidate,
+) -> None:
+    project = registry.get(project_id)
+    if project.root != root:
+        raise MutationError("The registered checkout changed.", 409, code="stale_preview")
+    with registry.open_checkout(project_id, "claude", "configs"):
+        validate_git_portability(root, (candidate,))
