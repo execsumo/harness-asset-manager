@@ -71,7 +71,7 @@ def _present(registry: ProjectRegistry, project: Project) -> ProjectRecord:
 
 
 @router.get("", response_model=ProjectRegistryResponse)
-def list_projects(registry: ProjectRegistry = Depends(_registry)) -> ProjectRegistryResponse:
+def list_projects(request: Request, registry: ProjectRegistry = Depends(_registry)) -> ProjectRegistryResponse:
     return ProjectRegistryResponse(
         projects=[_present(registry, project) for project in registry.list()],
         targets=[
@@ -81,6 +81,7 @@ def list_projects(registry: ProjectRegistry = Depends(_registry)) -> ProjectRegi
             )
             for entry in PROJECT_CAPABILITIES
         ],
+        transferWritesAvailable=optional_project_transfers(request) is not None,
     )
 
 
@@ -171,6 +172,10 @@ def project_inventory(
                 ) if item.pin else None,
                 localStatus=item.local_status, sourceStatus=item.source.status,
                 availableRevision=item.source.available_revision, reason=item.reason,
+                resyncAvailable=(
+                    transfers is not None and not recovery_required and item.pin is not None
+                    and item.local_status in {"missing", "modified"} and transfers.cached_revision(item.pin.installed_digest)
+                ),
             )
             for item in result.items
         ],

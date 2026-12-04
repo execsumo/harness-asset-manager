@@ -626,6 +626,12 @@ class ProjectTransfers:
                 raise MutationError("The installation is already attached as this origin.", 409)
         return self._select(source, digest, source_id, digest, observed_pin=pin, attachment=source)
 
+    def cached_revision(self, digest: str) -> bool:
+        try:
+            return self._get(digest) is not None
+        except MutationError:
+            return False
+
     def check_updates(self, destination: ProjectAssetLocator) -> UpdateCheck:
         target = self._target(destination)
         pin = self._require_pin(target)
