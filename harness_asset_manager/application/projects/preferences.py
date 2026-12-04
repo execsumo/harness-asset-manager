@@ -82,6 +82,7 @@ class _Stamp:
     parent: FileIdentity | None
     file: ObjectExpectation | None
     mode: int | None
+    location_revision: int | None
 
 
 @dataclass(frozen=True)
@@ -232,6 +233,7 @@ class ProjectPreferencesService:
     def _open(self, locator: PreferenceLocator) -> Iterator[_Endpoint]:
         with ExitStack() as stack:
             project_id = locator.project_id
+            location_revision = None
             if project_id is None:
                 binding = self._kernel.binding_for("claude", "configs")
                 if not isinstance(binding, ConfigSubtreeBindingProfile):
@@ -245,8 +247,12 @@ class ProjectPreferencesService:
                 except (OSError, ValueError):
                     raise MutationError("The Claude User settings root is unavailable.", 422) from None
             else:
+                project = self._registry.get(project_id)
                 root_fd = stack.enter_context(self._registry.open_checkout(project_id, "claude", "configs"))
-                root_path = self._registry.get(project_id).root
+                if self._registry.get(project_id) != project:
+                    raise _stale()
+                root_path = project.root
+                location_revision = project.location_revision
                 path = root_path / SETTINGS_PATH
 
             root = FileIdentity.from_stat(os.fstat(root_fd))
@@ -256,7 +262,7 @@ class ProjectPreferencesService:
                 if error.status == 409:
                     raise _stale() from None
                 raise
-            stamp = _Stamp(root, parent, probe.stamp if probe else None, mode)
+            stamp = _Stamp(root, parent, probe.stamp if probe else None, mode, location_revision)
             yield _Endpoint(path, root_path, stamp, probe)
 
     def _record(self, pending: _Pending | None, outcome: str, error_type: str | None = None) -> None:

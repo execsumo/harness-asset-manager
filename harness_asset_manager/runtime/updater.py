@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable, Literal
 from urllib.error import HTTPError, URLError
@@ -21,8 +21,12 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from harness_asset_manager import __version__
+from harness_asset_manager.api.guards import is_loopback_host
 from harness_asset_manager.application.marketplace_http import (
     configured_marketplace_ca_file,
+)
+from harness_asset_manager.application.projects.write_settings import (
+    ProjectWriteOptions,
 )
 from harness_asset_manager.env_names import (
     RELEASE_BASE_URL_ENV,
@@ -32,7 +36,12 @@ from harness_asset_manager.env_names import (
 )
 
 from .process import is_owned_runtime_process, terminate_process
-from .state import RuntimeState, clear_runtime_state, load_runtime_state
+from .state import (
+    MANAGED_PROJECT_WRITES_ENV,
+    RuntimeState,
+    clear_runtime_state,
+    load_runtime_state,
+)
 
 DEFAULT_UPDATE_REPO = "execsumo/harness-asset-manager"
 BIN_SYMLINK_NAMES: tuple[str, ...] = ("ham", "harnessam", "harness-asset-manager")
@@ -637,13 +646,21 @@ def _restart_daemon_if_running(
     ]
     if state_dir:
         cmd.extend(["--state-dir", state_dir])
+    if state.launch is not None:
+        # Positive flags also work with releases before durable opt-ins. The
+        # snapshot keeps the newer launcher from enabling pending preferences.
+        cmd.extend(state.launch.arguments(include_disabled=False))
+    elif not is_loopback_host(state.host):
+        cmd.append("--allow-remote")  # A legacy managed non-loopback bind already required it.
+    writes = state.launch.project_writes if state.launch is not None else ProjectWriteOptions()
+    restart_env = {**env, MANAGED_PROJECT_WRITES_ENV: json.dumps(asdict(writes))}
     try:
         proc = subprocess.run(
             cmd,
             check=False,
             capture_output=True,
             text=True,
-            env=env,
+            env=restart_env,
             timeout=60.0,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
