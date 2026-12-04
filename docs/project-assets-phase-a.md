@@ -60,7 +60,7 @@ The strict settings proof checks byte equality outside changed values or inserti
 
 ## Later native discovery verification
 
-On macOS, Codex CLI 0.173.0 advertised a temporary checkout's `.agents/skills` fixture in `codex debug prompt-input`. Claude Code 2.1.336 listed the temporary project skill, subagent, and legacy command in its startup event. Both runs used isolated configuration directories, denied network access, and limited writes to the fixture. Claude stopped before making a model request. The offline run did not expose the effective values of `showTurnDuration` or `spinnerTipsEnabled`; runtime verification of those settings remains open.
+On macOS, Codex CLI 0.173.0 advertised a temporary checkout's `.agents/skills` fixture in `codex debug prompt-input`. Claude Code 2.1.336 listed the temporary project skill, subagent, and legacy command in its startup event. Both runs used isolated configuration directories, denied network access, and limited writes to the fixture. In project-only settings mode, Claude started without a settings diagnostic for Boolean `showTurnDuration` and `spinnerTipsEnabled` values. It named each key in a diagnostic when that value was replaced with a non-Boolean. Claude stopped before making a model request, so the timing and spinner display effects were outside the offline check.
 
 Transfer tests independently staged and committed an installed file and its lockfile, then verified both in a fresh clone. A journal with a process-local preview guard only confirms fully published changes after restart. A partially published guarded transaction retains its staged and displaced data and requires explicit resolution.
 
