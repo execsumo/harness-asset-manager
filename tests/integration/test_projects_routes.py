@@ -3,7 +3,19 @@ from __future__ import annotations
 import json
 import os
 import unittest
+from pathlib import Path
+from uuid import uuid4
 
+from harness_asset_manager.application.projects.contracts import (
+    RevisionFile,
+    revision_digest,
+)
+from harness_asset_manager.application.projects.lockfile import (
+    LOCKFILE_NAME,
+    InstallPin,
+    encode_lockfile,
+)
+from harness_asset_manager.application.projects.registry import Project
 from tests.integration.test_api_token import asgi_request
 from tests.support.app_harness import AppTestHarness
 from tests.unit.test_project_registry import file_snapshot, git
@@ -69,7 +81,7 @@ class ProjectRoutesTests(unittest.IsolatedAsyncioTestCase):
             status, _, updated = await request("PATCH", detail, body={"name": "Updated", "enabledHarnesses": []})
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(updated), {**project, "name": "Updated", "enabledHarnesses": []})
-            self.assertEqual((await request("GET", detail + "/inventory/claude/skills"))[0], 404)
+            self.assertEqual((await request("GET", detail + "/inventory/claude/skills"))[0], 422)
             self.assertEqual((await request("POST", detail + "/apply", body={"token": "example"}))[0], 404)
             self.assertEqual((await request("DELETE", detail))[0], 204)
             missing = await request("DELETE", detail)
@@ -77,6 +89,54 @@ class ProjectRoutesTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([file_snapshot(path) for path in (root, state)], before)
             user_after = await request("GET", "/api/settings")
             self.assertEqual((user_after[0], json.loads(user_after[2])), (200, json.loads(user_before[2])))
+
+    async def test_inventory_reads_pins_issues_and_allowlisted_preferences_without_writes(self) -> None:
+        with AppTestHarness(api_token="fixture-token") as harness:
+            app = harness.server.server.config.app
+            def add_project(name: str) -> tuple[Path, Project]:
+                root = harness.spec.home / f"checkout-{name}"
+                root.mkdir()
+                git(root, "init", "-q")
+                package = root / ".claude/skills/demo"
+                package.mkdir(parents=True)
+                (package / "SKILL.md").write_text(f"# Demo {name}\n")
+                project, _ = harness.container.projects.register(str(root), name, ("claude",))
+                return root, project
+
+            root_a, project_a = add_project("a")
+            root_b, project_b = add_project("b")
+            (root_a / ".claude/skills/bad name").mkdir()
+            (root_a / ".claude/settings.json").write_text('{"showTurnDuration":false,"env":{"SECRET":"fixture-secret"}}')
+            digest = revision_digest((RevisionFile("SKILL.md", b"# Demo a\n", False),))
+            pin = InstallPin("claude", "skills", "demo", uuid4(), digest, digest)
+            (root_a / LOCKFILE_NAME).write_bytes(encode_lockfile((pin,)))
+            (root_b / LOCKFILE_NAME).write_text('{"schemaVersion":2,"installs":[]}')
+            observed_paths = (root_a, root_b, harness.container.paths.data_dir)
+            before = [file_snapshot(path) for path in observed_paths]
+            a = f"/api/projects/{project_a.id}/inventory/claude"
+            b = f"/api/projects/{project_b.id}/inventory/claude"
+
+            async def read(path: str) -> dict:
+                status, _, body = await asgi_request(app, "GET", path, headers={"Host": "localhost"})
+                self.assertEqual(status, 200, body)
+                return json.loads(body)
+
+            inventory_a, inventory_b = await read(a + "/skills"), await read(b + "/skills")
+            asset_a, asset_b = inventory_a["items"][0], inventory_b["items"][0]
+            self.assertEqual(asset_a["locator"]["scope"]["projectId"], str(project_a.id))
+            self.assertEqual(asset_b["locator"]["scope"]["projectId"], str(project_b.id))
+            self.assertEqual(asset_a["localStatus"], "pinned")
+            self.assertEqual(asset_a["pin"]["installedDigest"], digest)
+            self.assertIsNone(asset_b["pin"])
+            self.assertEqual(inventory_a["issues"][0]["relativePath"], ".claude/skills/bad name")
+            self.assertEqual(inventory_b["issues"][0]["relativePath"], LOCKFILE_NAME)
+            self.assertEqual((await read(a + "/configs"))["values"], {"showTurnDuration": False})
+            remote = await asgi_request(
+                app, "GET", a + "/skills", client=("192.0.2.10", 50000),
+                headers={"Host": "localhost", "Authorization": "Bearer fixture-token"},
+            )
+            self.assertEqual(remote[0], 403)
+            self.assertEqual([file_snapshot(path) for path in observed_paths], before)
 
     async def test_allow_remote_does_not_open_project_routes(self) -> None:
         with AppTestHarness(allow_remote=True, api_token="fixture-token") as harness:

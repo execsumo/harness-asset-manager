@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import PurePosixPath
+from typing import cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response
@@ -7,15 +9,43 @@ from fastapi import APIRouter, Depends, Response
 from harness_asset_manager.api.deps import get_container
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import (
+    AssetLocator,
+    PreferenceValues,
+    ProjectAsset,
+    ProjectAssetsInventory,
     ProjectCreate,
+    ProjectInventoryIssue,
+    ProjectPreferencesInventory,
     ProjectRecord,
     ProjectRegistryResponse,
+    ProjectScope,
     ProjectTarget,
     ProjectUpdate,
+    RevisionPin,
 )
 from harness_asset_manager.application import BackendContainer
+from harness_asset_manager.application.projects.contracts import probe_file
+from harness_asset_manager.application.projects.discovery import (
+    AssetPin,
+    ProjectAssetDiscovery,
+)
+from harness_asset_manager.application.projects.lockfile import (
+    LOCKFILE_NAME,
+    LockfileError,
+    decode_lockfile,
+)
+from harness_asset_manager.application.projects.preferences import (
+    read_project_preferences,
+)
 from harness_asset_manager.application.projects.registry import Project, ProjectRegistry
-from harness_asset_manager.harness.catalog import PROJECT_CAPABILITIES
+from harness_asset_manager.errors import MutationError
+from harness_asset_manager.harness.catalog import (
+    PROJECT_CAPABILITIES,
+    ProjectFamily,
+    ProjectHarness,
+)
+
+_MAX_LOCKFILE_BYTES = 1024 * 1024
 
 router = APIRouter(
     prefix="/api/projects", tags=["projects"],
@@ -75,3 +105,59 @@ def update_project(
 def unregister_project(project_id: UUID, registry: ProjectRegistry = Depends(_registry)) -> Response:
     registry.unregister(project_id)
     return Response(status_code=204)
+
+
+@router.get(
+    "/{project_id}/inventory/{harness}/{family}",
+    response_model=ProjectAssetsInventory | ProjectPreferencesInventory,
+)
+def project_inventory(
+    project_id: UUID, harness: ProjectHarness, family: ProjectFamily, registry: ProjectRegistry = Depends(_registry),
+) -> ProjectAssetsInventory | ProjectPreferencesInventory:
+    scope = ProjectScope(kind="project", projectId=project_id)
+    if family == "configs":
+        if harness != "claude":
+            raise MutationError("That harness and family have no project target.", 422)
+        values = read_project_preferences(registry, project_id)
+        return ProjectPreferencesInventory(
+            scope=scope, harness=harness, family=family, values=cast(PreferenceValues, values), recoveryRequired=False,
+        )
+
+    pins: dict[str, AssetPin] = {}
+    issues: list[ProjectInventoryIssue] = []
+    lockfile_path = PurePosixPath(LOCKFILE_NAME)
+    with registry.open_checkout(project_id, harness, family) as root_fd:
+        lockfile = probe_file(root_fd, lockfile_path, max_bytes=_MAX_LOCKFILE_BYTES)
+        if lockfile is not None:
+            try:
+                pins = {
+                    pin.slug: AssetPin(pin.source_id, pin.revision, pin.installed_digest)
+                    for pin in decode_lockfile(lockfile.content)
+                    if (pin.harness, pin.family) == (harness, family)
+                }
+            except LockfileError:
+                issues.append(ProjectInventoryIssue(
+                    relativePath=LOCKFILE_NAME,
+                    reason="Pin status is unavailable because the lockfile is invalid or unsupported.",
+                ))
+        result = ProjectAssetDiscovery(registry).scan(project_id, harness, family, pins=pins)
+        current = probe_file(root_fd, lockfile_path, max_bytes=_MAX_LOCKFILE_BYTES)
+        if (current.stamp if current else None) != (lockfile.stamp if lockfile else None):
+            raise MutationError("The project lockfile changed during discovery.", 409)
+
+    issues.extend(ProjectInventoryIssue(relativePath=issue.relative_path, reason=issue.reason) for issue in result.issues)
+    return ProjectAssetsInventory(
+        scope=scope, harness=harness, family=family, recoveryRequired=False, issues=issues,
+        items=[
+            ProjectAsset(
+                locator=AssetLocator(scope=scope, harness=harness, family=family, slug=item.locator.slug),
+                relativePath=item.relative_path,
+                pin=RevisionPin(
+                    sourceId=item.pin.source_id, revision=item.pin.revision, installedDigest=item.pin.installed_digest,
+                ) if item.pin else None,
+                localStatus=item.local_status, sourceStatus=item.source.status,
+                availableRevision=item.source.available_revision, reason=item.reason,
+            )
+            for item in result.items
+        ],
+    )

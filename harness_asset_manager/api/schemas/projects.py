@@ -125,12 +125,18 @@ class ProjectAsset(ProjectModel):
     reason: str | None = None
 
 
+class ProjectInventoryIssue(ProjectModel):
+    relativePath: str
+    reason: str
+
+
 class ProjectAssetsInventory(ProjectModel):
     scope: ProjectScope
     harness: ProjectHarness
     family: Literal["skills", "agents", "slash_commands"]
     items: list[ProjectAsset]
     recoveryRequired: bool
+    issues: list[ProjectInventoryIssue] = Field(default_factory=list)
 
 
 class ProjectPreferencesInventory(ProjectModel):
@@ -222,7 +228,6 @@ class ReconnectSourceResult(ProjectModel):
 # Published as components for typed mocks and downstream development.
 # Runtime route registration is separate.
 FUTURE_PROJECT_MODELS = (
-    ProjectAssetsInventory, ProjectPreferencesInventory,
     AssetPreviewRequest, PreferencePreviewRequest, AssetPreview, PreferencePreview,
     ApplyRequest, ApplyResult, CheckUpdatesRequest, CheckUpdatesResult,
     ReconnectSourceRequest, ReconnectSourceResult,

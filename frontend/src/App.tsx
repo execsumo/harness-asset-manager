@@ -15,7 +15,7 @@ import { getHooksRouteElements } from "./features/hooks/routes";
 import { getMcpRouteElements } from "./features/mcp/routes";
 import { getAgentsRouteElements } from "./features/agents/routes";
 import { getSlashCommandsRouteElements } from "./features/slash-commands/routes";
-import { refreshProjectQueries } from "./features/projects/api";
+import { readProjectInventory, refreshProjectQueries } from "./features/projects/api";
 import { PROJECT_SETTINGS_PATH } from "./features/projects/model";
 import { useProjectWorkspaceMatch } from "./features/projects/navigation";
 import { getProjectRouteElements } from "./features/projects/routes";
@@ -147,7 +147,7 @@ function AppContent() {
             }
           />
 
-          {getProjectRouteElements()}
+          {getProjectRouteElements(readProjectInventory)}
           <Route path="*" element={<Navigate to="/overview" replace />} />
         </Routes>
       </Shell>

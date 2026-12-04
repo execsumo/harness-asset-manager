@@ -72,6 +72,11 @@ class PreferenceApplyResult:
     changed: bool
 
 
+def read_project_preferences(registry: ProjectRegistry, project_id: UUID) -> dict[PreferenceKey, bool]:
+    with registry.open_checkout(project_id, "claude", "configs") as root_fd:
+        return _read_settings(probe_file(root_fd, _PROJECT_PATH, max_bytes=_MAX_BYTES))
+
+
 @dataclass
 class StagedPreference:
     parent_fd: int
