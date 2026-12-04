@@ -4,6 +4,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from harness_asset_manager.application.bootstrap import BootstrapPlanner
 from harness_asset_manager.application.container import build_backend_container
@@ -152,7 +153,10 @@ class BootstrapPlannerDecisionTableTests(unittest.TestCase):
         if self.spec.cursor_root.exists():
             import shutil
             shutil.rmtree(self.spec.cursor_root)
-        plan = planner.plan()
+        # The fake home does not isolate the catalog's system-wide app probe.
+        path_exists = Path.exists
+        with patch.object(Path, "exists", lambda path: path != Path("/Applications/Cursor.app") and path_exists(path)):
+            plan = planner.plan()
         cursor_action = next(a for a in plan.actions if a.family == "skills" and a.harness == "cursor")
         self.assertEqual(cursor_action.action, "skip")
         self.assertEqual(cursor_action.reason, "harness-not-installed")
