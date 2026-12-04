@@ -196,6 +196,6 @@ def _emit_relocation_result(
     if isinstance(linkable, int) and linkable > 0:
         print(
             f"Found {linkable} recorded binding(s) in this store. "
-            "Run 'harnessam bootstrap --dry-run' to review or 'harnessam bootstrap' to apply."
+            "Run 'ham bootstrap --dry-run' to review or 'ham bootstrap' to apply."
         )
     return 1 if result.failed_links else 0
