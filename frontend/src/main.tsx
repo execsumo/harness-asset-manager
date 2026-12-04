@@ -19,6 +19,7 @@ import "./components/detail/index.css";
 import "./features/overview/styles/overview.css";
 import "./features/marketplace/styles/cards.css";
 import "./features/settings/styles/settings.css";
+import "./features/projects/styles/projects.css";
 import "./features/slash-commands/styles/slash-commands.css";
 import "./features/skills/styles/detail.css";
 import "./features/skills/styles/board.css";

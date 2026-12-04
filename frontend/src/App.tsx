@@ -1,6 +1,6 @@
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useMatch } from "react-router-dom";
 
 import RouteLoadingPanel from "./components/RouteLoadingPanel";
 import { Shell } from "./components/Shell";
@@ -15,6 +15,10 @@ import { getHooksRouteElements } from "./features/hooks/routes";
 import { getMcpRouteElements } from "./features/mcp/routes";
 import { getAgentsRouteElements } from "./features/agents/routes";
 import { getSlashCommandsRouteElements } from "./features/slash-commands/routes";
+import { refreshProjectQueries } from "./features/projects/api";
+import { PROJECT_SETTINGS_PATH } from "./features/projects/model";
+import { useProjectWorkspaceMatch } from "./features/projects/navigation";
+import { getProjectRouteElements } from "./features/projects/routes";
 import { useCommonCopy } from "./i18n";
 
 import { HomeDirProvider } from "./lib/paths";
@@ -48,17 +52,24 @@ function AppContent() {
   const queryClient = useQueryClient();
   const [refreshPending, setRefreshPending] = useState(false);
   const common = useCommonCopy();
+  const projectWorkspace = useProjectWorkspaceMatch();
+  const projectSettings = useMatch(PROJECT_SETTINGS_PATH);
+  const inProjectArea = Boolean(projectWorkspace || projectSettings);
 
   // Start the shared tag vocabulary with the app rather than after a page's
   // lazy chunk loads, so the first tag bar can render it from cache.
   useEffect(() => {
-    void prefetchAssetTagVocabulary(queryClient);
-  }, [queryClient]);
+    if (!inProjectArea) void prefetchAssetTagVocabulary(queryClient);
+  }, [inProjectArea, queryClient]);
 
   async function handleRefreshData() {
     setRefreshPending(true);
     try {
-      await invalidateCapabilityQueries(queryClient);
+      if (inProjectArea) {
+        await refreshProjectQueries(queryClient, projectWorkspace?.params.projectId);
+      } else {
+        await invalidateCapabilityQueries(queryClient);
+      }
     } finally {
       setRefreshPending(false);
     }
@@ -66,7 +77,7 @@ function AppContent() {
 
   return (
     <SkillsWorkspaceSessionProvider>
-      <Shell onRefresh={handleRefreshData} refreshPending={refreshPending}>
+      <Shell onRefresh={handleRefreshData} refreshPending={refreshPending} inProjectArea={inProjectArea}>
         <Routes>
           <Route index element={<Navigate to="/overview" replace />} />
 
@@ -136,6 +147,7 @@ function AppContent() {
             }
           />
 
+          {getProjectRouteElements()}
           <Route path="*" element={<Navigate to="/overview" replace />} />
         </Routes>
       </Shell>
