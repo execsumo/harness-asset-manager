@@ -312,6 +312,40 @@
         "title": "AdoptMcpRequest",
         "type": "object"
       },
+      "AffectedTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "locator": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetLocator"
+              },
+              {
+                "$ref": "#/components/schemas/PreferenceLocator"
+              }
+            ],
+            "title": "Locator"
+          },
+          "resultingDigest": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resultingdigest"
+          }
+        },
+        "required": [
+          "locator",
+          "resultingDigest"
+        ],
+        "title": "AffectedTarget",
+        "type": "object"
+      },
       "AgentActionsResponse": {
         "properties": {
           "canAdopt": {
@@ -1069,6 +1103,292 @@
         "title": "AgentTagsResponse",
         "type": "object"
       },
+      "ApplyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmReplacement": {
+            "description": "Explicit confirmation of the reviewed replacement. Required when effect is replace.",
+            "title": "Confirmreplacement",
+            "type": "boolean"
+          },
+          "token": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "ApplyRequest",
+        "type": "object"
+      },
+      "ApplyResult": {
+        "additionalProperties": false,
+        "properties": {
+          "affected": {
+            "items": {
+              "$ref": "#/components/schemas/AffectedTarget"
+            },
+            "title": "Affected",
+            "type": "array"
+          }
+        },
+        "required": [
+          "affected"
+        ],
+        "title": "ApplyResult",
+        "type": "object"
+      },
+      "AssetCollision": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "collision",
+            "default": "collision",
+            "title": "Code",
+            "type": "string"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/AssetLocator"
+          },
+          "destinationPath": {
+            "title": "Destinationpath",
+            "type": "string"
+          },
+          "diff": {
+            "title": "Diff",
+            "type": "string"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "fileChanges": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectFileChange"
+            },
+            "title": "Filechanges",
+            "type": "array"
+          }
+        },
+        "required": [
+          "error",
+          "destination",
+          "destinationPath",
+          "diff",
+          "fileChanges"
+        ],
+        "title": "AssetCollision",
+        "type": "object"
+      },
+      "AssetLocator": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "enum": [
+              "skills",
+              "agents",
+              "slash_commands"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "harness": {
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "title": "Harness",
+            "type": "string"
+          },
+          "scope": {
+            "discriminator": {
+              "mapping": {
+                "project": "#/components/schemas/ProjectScope",
+                "user": "#/components/schemas/UserScope"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserScope"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectScope"
+              }
+            ],
+            "title": "Scope"
+          },
+          "slug": {
+            "pattern": "^[a-z0-9](?:[a-z0-9_-]{0,126}[a-z0-9])?$",
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "harness",
+          "family",
+          "slug"
+        ],
+        "title": "AssetLocator",
+        "type": "object"
+      },
+      "AssetPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "$ref": "#/components/schemas/AssetLocator"
+          },
+          "destinationPath": {
+            "title": "Destinationpath",
+            "type": "string"
+          },
+          "diff": {
+            "title": "Diff",
+            "type": "string"
+          },
+          "effect": {
+            "enum": [
+              "create",
+              "replace",
+              "link",
+              "no_change"
+            ],
+            "title": "Effect",
+            "type": "string"
+          },
+          "expiresAt": {
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "fileChanges": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectFileChange"
+            },
+            "title": "Filechanges",
+            "type": "array"
+          },
+          "localChanges": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ProjectFileChange"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Localchanges"
+          },
+          "operation": {
+            "enum": [
+              "install",
+              "update",
+              "resync",
+              "import_to_user"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "pin": {
+            "$ref": "#/components/schemas/RevisionPin"
+          },
+          "rendererVersion": {
+            "title": "Rendererversion",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "expiresAt",
+          "destinationPath",
+          "operation",
+          "destination",
+          "effect",
+          "diff",
+          "pin",
+          "rendererVersion"
+        ],
+        "title": "AssetPreview",
+        "type": "object"
+      },
+      "AssetPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "$ref": "#/components/schemas/AssetLocator"
+          },
+          "linkExisting": {
+            "default": false,
+            "title": "Linkexisting",
+            "type": "boolean"
+          },
+          "operation": {
+            "enum": [
+              "install",
+              "update",
+              "resync",
+              "import_to_user"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Revision"
+          },
+          "selectionToken": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Selection from explicit capture or check-updates. Required for install and update.",
+            "title": "Selectiontoken"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetLocator"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "operation",
+          "destination"
+        ],
+        "title": "AssetPreviewRequest",
+        "type": "object"
+      },
       "AttachAgentsRequest": {
         "properties": {
           "agentRefs": {
@@ -1480,6 +1800,131 @@
           "failures"
         ],
         "title": "BulkManageResultResponse",
+        "type": "object"
+      },
+      "CaptureRevisionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "saveAsOrigin": {
+            "default": false,
+            "title": "Saveasorigin",
+            "type": "boolean"
+          },
+          "source": {
+            "$ref": "#/components/schemas/AssetLocator"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "CaptureRevisionRequest",
+        "type": "object"
+      },
+      "CaptureRevisionResult": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Revision",
+            "type": "string"
+          },
+          "selectionToken": {
+            "format": "uuid",
+            "title": "Selectiontoken",
+            "type": "string"
+          },
+          "sourceId": {
+            "format": "uuid",
+            "title": "Sourceid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceId",
+          "revision",
+          "selectionToken"
+        ],
+        "title": "CaptureRevisionResult",
+        "type": "object"
+      },
+      "CheckUpdatesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/AssetLocator"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "CheckUpdatesRequest",
+        "type": "object"
+      },
+      "CheckUpdatesResult": {
+        "additionalProperties": false,
+        "properties": {
+          "availableRevision": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Availablerevision"
+          },
+          "localStatus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pinned",
+                  "modified",
+                  "missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Localstatus"
+          },
+          "selectionToken": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Selectiontoken"
+          },
+          "sourceStatus": {
+            "enum": [
+              "unmapped",
+              "unavailable",
+              "current",
+              "update_available"
+            ],
+            "title": "Sourcestatus",
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/AssetLocator"
+          }
+        },
+        "required": [
+          "target",
+          "sourceStatus",
+          "availableRevision"
+        ],
+        "title": "CheckUpdatesResult",
         "type": "object"
       },
       "CliMarketplaceDetailResponse": {
@@ -5063,6 +5508,758 @@
         "title": "PermissionTagsResponse",
         "type": "object"
       },
+      "PreferenceApplyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/PreferenceLocator"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PreferenceLocator"
+          },
+          "token": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmed",
+          "token",
+          "source",
+          "destination"
+        ],
+        "title": "PreferenceApplyRequest",
+        "type": "object"
+      },
+      "PreferenceChange": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "title": "After",
+            "type": "boolean"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "key": {
+            "enum": [
+              "showTurnDuration",
+              "spinnerTipsEnabled"
+            ],
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "before",
+          "after"
+        ],
+        "title": "PreferenceChange",
+        "type": "object"
+      },
+      "PreferenceLocator": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "const": "configs",
+            "title": "Family",
+            "type": "string"
+          },
+          "harness": {
+            "const": "claude",
+            "title": "Harness",
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "enum": [
+                "showTurnDuration",
+                "spinnerTipsEnabled"
+              ],
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Keys",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "scope": {
+            "discriminator": {
+              "mapping": {
+                "project": "#/components/schemas/ProjectScope",
+                "user": "#/components/schemas/UserScope"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserScope"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectScope"
+              }
+            ],
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "scope",
+          "harness",
+          "family",
+          "keys"
+        ],
+        "title": "PreferenceLocator",
+        "type": "object"
+      },
+      "PreferencePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PreferenceChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/PreferenceLocator"
+          },
+          "destinationPath": {
+            "title": "Destinationpath",
+            "type": "string"
+          },
+          "effect": {
+            "enum": [
+              "create",
+              "patch",
+              "no_change"
+            ],
+            "title": "Effect",
+            "type": "string"
+          },
+          "expiresAt": {
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "operation": {
+            "const": "copy_preferences",
+            "title": "Operation",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "expiresAt",
+          "destinationPath",
+          "operation",
+          "destination",
+          "effect",
+          "changes"
+        ],
+        "title": "PreferencePreview",
+        "type": "object"
+      },
+      "PreferencePreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "$ref": "#/components/schemas/PreferenceLocator"
+          },
+          "operation": {
+            "const": "copy_preferences",
+            "title": "Operation",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PreferenceLocator"
+          }
+        },
+        "required": [
+          "operation",
+          "source",
+          "destination"
+        ],
+        "title": "PreferencePreviewRequest",
+        "type": "object"
+      },
+      "PreferenceValues": {
+        "additionalProperties": false,
+        "properties": {
+          "showTurnDuration": {
+            "title": "Showturnduration",
+            "type": "boolean"
+          },
+          "spinnerTipsEnabled": {
+            "title": "Spinnertipsenabled",
+            "type": "boolean"
+          }
+        },
+        "title": "PreferenceValues",
+        "type": "object"
+      },
+      "ProjectAsset": {
+        "additionalProperties": false,
+        "properties": {
+          "availableRevision": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Availablerevision"
+          },
+          "localStatus": {
+            "enum": [
+              "unmanaged",
+              "pinned",
+              "modified",
+              "missing",
+              "invalid",
+              "collision"
+            ],
+            "title": "Localstatus",
+            "type": "string"
+          },
+          "locator": {
+            "$ref": "#/components/schemas/AssetLocator"
+          },
+          "pin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RevisionPin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "relativePath": {
+            "title": "Relativepath",
+            "type": "string"
+          },
+          "resyncAvailable": {
+            "title": "Resyncavailable",
+            "type": "boolean"
+          },
+          "sourceStatus": {
+            "enum": [
+              "unmapped",
+              "unavailable",
+              "current",
+              "update_available"
+            ],
+            "title": "Sourcestatus",
+            "type": "string"
+          }
+        },
+        "required": [
+          "locator",
+          "relativePath",
+          "pin",
+          "localStatus",
+          "sourceStatus"
+        ],
+        "title": "ProjectAsset",
+        "type": "object"
+      },
+      "ProjectAssetsInventory": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "enum": [
+              "skills",
+              "agents",
+              "slash_commands"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "harness": {
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "title": "Harness",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectInventoryIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectAsset"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "recoveryRequired": {
+            "title": "Recoveryrequired",
+            "type": "boolean"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ProjectScope"
+          }
+        },
+        "required": [
+          "scope",
+          "harness",
+          "family",
+          "items",
+          "recoveryRequired"
+        ],
+        "title": "ProjectAssetsInventory",
+        "type": "object"
+      },
+      "ProjectCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "enabledHarnesses": {
+            "default": [],
+            "items": {
+              "enum": [
+                "claude",
+                "codex"
+              ],
+              "type": "string"
+            },
+            "title": "Enabledharnesses",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "name"
+        ],
+        "title": "ProjectCreate",
+        "type": "object"
+      },
+      "ProjectFileChange": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectFileVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectFileVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "before",
+          "after"
+        ],
+        "title": "ProjectFileChange",
+        "type": "object"
+      },
+      "ProjectFileVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "executable": {
+            "title": "Executable",
+            "type": "boolean"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "digest",
+          "size",
+          "executable"
+        ],
+        "title": "ProjectFileVersion",
+        "type": "object"
+      },
+      "ProjectInventoryIssue": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "relativePath": {
+            "title": "Relativepath",
+            "type": "string"
+          }
+        },
+        "required": [
+          "relativePath",
+          "reason"
+        ],
+        "title": "ProjectInventoryIssue",
+        "type": "object"
+      },
+      "ProjectPreferencesInventory": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "const": "configs",
+            "title": "Family",
+            "type": "string"
+          },
+          "harness": {
+            "const": "claude",
+            "title": "Harness",
+            "type": "string"
+          },
+          "recoveryRequired": {
+            "title": "Recoveryrequired",
+            "type": "boolean"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ProjectScope"
+          },
+          "values": {
+            "$ref": "#/components/schemas/PreferenceValues"
+          }
+        },
+        "required": [
+          "scope",
+          "harness",
+          "family",
+          "values",
+          "recoveryRequired"
+        ],
+        "title": "ProjectPreferencesInventory",
+        "type": "object"
+      },
+      "ProjectRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "enabledHarnesses": {
+            "items": {
+              "enum": [
+                "claude",
+                "codex"
+              ],
+              "type": "string"
+            },
+            "title": "Enabledharnesses",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "rootStatus": {
+            "enum": [
+              "available",
+              "missing",
+              "replaced",
+              "unavailable"
+            ],
+            "title": "Rootstatus",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "root",
+          "name",
+          "enabledHarnesses",
+          "rootStatus"
+        ],
+        "title": "ProjectRecord",
+        "type": "object"
+      },
+      "ProjectRegistryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "preferenceCopyWritesAvailable": {
+            "description": "The local allowlisted Claude preference copy routes are enabled.",
+            "title": "Preferencecopywritesavailable",
+            "type": "boolean"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectRecord"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "transferWritesAvailable": {
+            "title": "Transferwritesavailable",
+            "type": "boolean"
+          },
+          "userImportWritesAvailable": {
+            "description": "Create-only canonical User imports are enabled.",
+            "title": "Userimportwritesavailable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projects",
+          "targets"
+        ],
+        "title": "ProjectRegistryResponse",
+        "type": "object"
+      },
+      "ProjectScope": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "project",
+            "title": "Kind",
+            "type": "string"
+          },
+          "projectId": {
+            "format": "uuid",
+            "title": "Projectid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "projectId"
+        ],
+        "title": "ProjectScope",
+        "type": "object"
+      },
+      "ProjectTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "enum": [
+              "skills",
+              "agents",
+              "slash_commands",
+              "configs"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "harness": {
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "title": "Harness",
+            "type": "string"
+          },
+          "pathTemplate": {
+            "title": "Pathtemplate",
+            "type": "string"
+          },
+          "preferenceKeys": {
+            "items": {
+              "enum": [
+                "showTurnDuration",
+                "spinnerTipsEnabled"
+              ],
+              "type": "string"
+            },
+            "title": "Preferencekeys",
+            "type": "array"
+          },
+          "verification": {
+            "const": "pending",
+            "default": "pending",
+            "title": "Verification",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness",
+          "family",
+          "pathTemplate",
+          "preferenceKeys"
+        ],
+        "title": "ProjectTarget",
+        "type": "object"
+      },
+      "ProjectTransferPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "$ref": "#/components/schemas/AssetLocator"
+          },
+          "linkExisting": {
+            "default": false,
+            "title": "Linkexisting",
+            "type": "boolean"
+          },
+          "operation": {
+            "enum": [
+              "install",
+              "update",
+              "resync"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "selectionToken": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Selection from explicit capture or check-updates. Required for install and update.",
+            "title": "Selectiontoken"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetLocator"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "operation",
+          "destination"
+        ],
+        "title": "ProjectTransferPreviewRequest",
+        "type": "object"
+      },
+      "ProjectUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "enabledHarnesses": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "claude",
+                    "codex"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabledharnesses"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "ProjectUpdate",
+        "type": "object"
+      },
       "PromoteHookRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5228,6 +6425,52 @@
         "title": "ReconcilePermissionRequest",
         "type": "object"
       },
+      "ReconnectSourceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "source": {
+            "$ref": "#/components/schemas/AssetLocator"
+          },
+          "target": {
+            "$ref": "#/components/schemas/AssetLocator"
+          },
+          "verifiedRevision": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Verifiedrevision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "source",
+          "verifiedRevision",
+          "confirmed"
+        ],
+        "title": "ReconnectSourceRequest",
+        "type": "object"
+      },
+      "ReconnectSourceResult": {
+        "additionalProperties": false,
+        "properties": {
+          "pin": {
+            "$ref": "#/components/schemas/RevisionPin"
+          },
+          "target": {
+            "$ref": "#/components/schemas/AssetLocator"
+          }
+        },
+        "required": [
+          "target",
+          "pin"
+        ],
+        "title": "ReconnectSourceResult",
+        "type": "object"
+      },
       "RelocateStoreRequest": {
         "properties": {
           "create": {
@@ -5346,6 +6589,33 @@
           "assets_changed"
         ],
         "title": "RenameTagResponse",
+        "type": "object"
+      },
+      "RevisionPin": {
+        "additionalProperties": false,
+        "properties": {
+          "installedDigest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Installeddigest",
+            "type": "string"
+          },
+          "revision": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Revision",
+            "type": "string"
+          },
+          "sourceId": {
+            "format": "uuid",
+            "title": "Sourceid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sourceId",
+          "revision",
+          "installedDigest"
+        ],
+        "title": "RevisionPin",
         "type": "object"
       },
       "ScaffoldRequest": {
@@ -7470,6 +8740,85 @@
           "body"
         ],
         "title": "UpdateSkillDocumentRequest",
+        "type": "object"
+      },
+      "UserImportApplyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/AssetLocator"
+          },
+          "source": {
+            "$ref": "#/components/schemas/AssetLocator"
+          },
+          "token": {
+            "format": "uuid",
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmed",
+          "token",
+          "source",
+          "destination"
+        ],
+        "title": "UserImportApplyRequest",
+        "type": "object"
+      },
+      "UserImportPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "destination": {
+            "$ref": "#/components/schemas/AssetLocator"
+          },
+          "operation": {
+            "const": "import_to_user",
+            "title": "Operation",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "source": {
+            "$ref": "#/components/schemas/AssetLocator"
+          }
+        },
+        "required": [
+          "operation",
+          "source",
+          "destination"
+        ],
+        "title": "UserImportPreviewRequest",
+        "type": "object"
+      },
+      "UserScope": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "user",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "UserScope",
         "type": "object"
       }
     }
@@ -14635,6 +15984,1617 @@
           }
         },
         "summary": "Unmanage Permission"
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "operationId": "list_projects_api_projects_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRegistryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "List Projects",
+        "tags": [
+          "projects"
+        ]
+      },
+      "post": {
+        "operationId": "register_project_api_projects_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRecord"
+                }
+              }
+            },
+            "description": "Checkout already registered"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Register Project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}": {
+      "delete": {
+        "operationId": "unregister_project_api_projects__project_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Unregister Project",
+        "tags": [
+          "projects"
+        ]
+      },
+      "patch": {
+        "operationId": "update_project_api_projects__project_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Update Project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/apply": {
+      "post": {
+        "operationId": "apply_api_projects__project_id__apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Apply",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/capture": {
+      "post": {
+        "operationId": "capture_api_projects__project_id__capture_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureRevisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureRevisionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Capture",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/check-updates": {
+      "post": {
+        "operationId": "check_updates_api_projects__project_id__check_updates_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckUpdatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckUpdatesResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Check Updates",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/copy-preferences/apply": {
+      "post": {
+        "operationId": "apply_preference_copy_api_projects__project_id__copy_preferences_apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferenceApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project request exceeds the size limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Apply Preference Copy",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/copy-preferences/preview": {
+      "post": {
+        "operationId": "preview_preference_copy_api_projects__project_id__copy_preferences_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project request exceeds the size limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Preview Preference Copy",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/import-to-user/apply": {
+      "post": {
+        "operationId": "apply_user_import_api_projects__project_id__import_to_user_apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserImportApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project request exceeds the size limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Apply User Import",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/import-to-user/preview": {
+      "post": {
+        "operationId": "preview_user_import_api_projects__project_id__import_to_user_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserImportPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project request exceeds the size limit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Preview User Import",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/inventory/{harness}/{family}": {
+      "get": {
+        "operationId": "project_inventory_api_projects__project_id__inventory__harness___family__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "harness",
+            "required": true,
+            "schema": {
+              "enum": [
+                "claude",
+                "codex"
+              ],
+              "title": "Harness",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "family",
+            "required": true,
+            "schema": {
+              "enum": [
+                "skills",
+                "agents",
+                "slash_commands",
+                "configs"
+              ],
+              "title": "Family",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectAssetsInventory"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProjectPreferencesInventory"
+                    }
+                  ],
+                  "title": "Response Project Inventory Api Projects  Project Id  Inventory  Harness   Family  Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Project Inventory",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/preview": {
+      "post": {
+        "operationId": "preview_api_projects__project_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectTransferPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AssetCollision"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    }
+                  ],
+                  "title": "Response 409 Preview Api Projects  Project Id  Preview Post"
+                }
+              }
+            },
+            "description": "Transfer conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Preview",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/reconnect-source": {
+      "post": {
+        "operationId": "reconnect_source_api_projects__project_id__reconnect_source_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReconnectSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconnectSourceResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Project access requires a local request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Reconnect Source",
+        "tags": [
+          "projects"
+        ]
       }
     },
     "/api/scaffold": {

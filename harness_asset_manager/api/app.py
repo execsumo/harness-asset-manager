@@ -3,18 +3,41 @@ from __future__ import annotations
 import os
 import secrets
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
+from anyio import CapacityLimiter
 from fastapi import FastAPI, Request
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from pydantic.json_schema import models_json_schema
 
 from harness_asset_manager.api.deps import store_config_stamp
 from harness_asset_manager.api.schemas import ErrorResponse
+from harness_asset_manager.api.schemas.projects import FUTURE_PROJECT_MODELS
 from harness_asset_manager.application import BackendContainer
+from harness_asset_manager.application.projects.publication_storage import (
+    PublicationStorage,
+)
+from harness_asset_manager.application.projects.registry import registry_path
+from harness_asset_manager.application.projects.transfers import (
+    CanonicalUserSources,
+    ProjectTransfers,
+    build_project_transfers,
+)
 
 from .errors import install_error_handlers
-from .guards import ApiTokenMiddleware, LoopbackOnlyMiddleware
+from .guards import (
+    ApiTokenMiddleware,
+    LoopbackOnlyMiddleware,
+    ProjectLocalOnlyMiddleware,
+)
+from .project_effects import (
+    ProjectEffects,
+    build_preference_copies,
+    build_user_imports,
+    native_publication_available,
+)
 from .routers import (
     agents,
     asset_tags,
@@ -25,6 +48,9 @@ from .routers import (
     marketplace,
     mcp,
     permissions,
+    project_effects,
+    project_transfers,
+    projects,
     scaffold,
     settings,
     skills,
@@ -57,8 +83,70 @@ def custom_openapi(app: FastAPI) -> dict[str, object]:
                 resp_422 = operation["responses"].get("422")
                 if isinstance(resp_422, dict) and resp_422.get("description") == "Unprocessable Content":
                     resp_422["description"] = "Unprocessable Entity"
+    _, future_schema = models_json_schema(
+        [(model, "validation") for model in FUTURE_PROJECT_MODELS],
+        ref_template="#/components/schemas/{model}",
+    )
+    openapi_schema["components"]["schemas"].update(future_schema.get("$defs", {}))
     app.openapi_schema = openapi_schema
     return app.openapi_schema
+
+
+def _project_transfer_provider() -> Callable[[BackendContainer], ProjectTransfers | None]:
+    lock = threading.Lock()
+    bound_container: BackendContainer | None = None
+    transfers: ProjectTransfers | None = None
+
+    def get(container: BackendContainer) -> ProjectTransfers | None:
+        nonlocal bound_container, transfers
+        with lock:
+            if bound_container is container:
+                return transfers
+            paths = container.paths
+            registry = registry_path(paths.state_dir, paths.data_dir, paths.default_data_dir)
+            if registry is None or not native_publication_available():
+                transfers = None
+            else:
+                transfers = build_project_transfers(
+                    container.projects, paths.data_dir.resolve(), registry.parent,
+                    CanonicalUserSources(
+                        container.skills_store, container.agents_store, container.slash_command_store,
+                        data_directory=paths.data_dir,
+                    ),
+                    container.mutation_audit,
+                )
+            bound_container = container
+            return transfers
+
+    return get
+
+
+def _project_effect_provider(
+    *, imports_enabled: bool, preferences_enabled: bool,
+) -> Callable[[BackendContainer], ProjectEffects | None]:
+    lock = threading.Lock()
+    bound_container: BackendContainer | None = None
+    effects: ProjectEffects | None = None
+
+    def get(container: BackendContainer) -> ProjectEffects | None:
+        nonlocal bound_container, effects
+        with lock:
+            if bound_container is container:
+                return effects
+            paths = container.paths
+            registry = registry_path(paths.state_dir, paths.data_dir, paths.default_data_dir)
+            effects = None
+            if registry is not None and native_publication_available():
+                storage = PublicationStorage(registry.parent)
+                effects = ProjectEffects(
+                    storage,
+                    build_user_imports(container, registry.parent) if imports_enabled else None,
+                    build_preference_copies(container, storage) if preferences_enabled else None,
+                )
+            bound_container = container
+            return effects
+
+    return get
 
 
 def create_app(
@@ -68,6 +156,9 @@ def create_app(
     allow_remote: bool = False,
     trusted_hosts: tuple[str, ...] = (),
     api_token: str | None = None,
+    enable_project_transfers: bool = False,
+    enable_project_user_imports: bool = False,
+    enable_project_preference_copies: bool = False,
 ) -> FastAPI:
     resolved_token = api_token or os.environ.get("HARNESSAM_API_TOKEN") or secrets.token_urlsafe(32)
     app = FastAPI(
@@ -100,10 +191,27 @@ def create_app(
         allow_remote=allow_remote,
         trusted_hosts=trusted_hosts,
     )
+    app.add_middleware(ProjectLocalOnlyMiddleware)
     install_error_handlers(app)
     app.include_router(asset_tags.router)
     app.include_router(health.router)
     app.include_router(configs.router)
+    app.include_router(projects.router)
+    if enable_project_transfers or enable_project_user_imports or enable_project_preference_copies:
+        app.state.project_store_lock_workers = CapacityLimiter(1)
+    if enable_project_transfers:
+        app.state.get_project_transfers = _project_transfer_provider()
+        app.state.get_project_transfers(container)
+        app.include_router(project_transfers.router)
+    if enable_project_user_imports or enable_project_preference_copies:
+        app.state.get_project_effects = _project_effect_provider(
+            imports_enabled=enable_project_user_imports, preferences_enabled=enable_project_preference_copies,
+        )
+        app.state.get_project_effects(container)
+        if enable_project_user_imports:
+            app.include_router(project_effects.import_router)
+        if enable_project_preference_copies:
+            app.include_router(project_effects.preference_router)
     app.include_router(settings.router)
     app.include_router(skills.router)
     app.include_router(slash_commands.router)
