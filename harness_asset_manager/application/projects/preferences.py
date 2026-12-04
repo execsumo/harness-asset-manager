@@ -3,34 +3,33 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import stat
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from threading import Lock
-from typing import Literal, Protocol
+from typing import Literal
 from uuid import UUID
 
 from harness_asset_manager.application.mutation_audit import MutationAuditJournal
 from harness_asset_manager.config_document import JsoncDocument, load_config_document
 from harness_asset_manager.errors import MutationError
-from harness_asset_manager.harness.catalog import PROJECT_CAPABILITIES, PreferenceKey
+from harness_asset_manager.harness.catalog import PreferenceKey
 from harness_asset_manager.harness.contracts import ConfigSubtreeBindingProfile
 from harness_asset_manager.harness.kernel import HarnessKernelService
 from harness_asset_manager.hashing import hash_bytes
 
-from .contracts import (
-    FileProbe,
-    GuardedPublisher,
-    ObjectExpectation,
-    Publication,
-    probe_file,
+from .contracts import FileProbe, ObjectExpectation, probe_file
+from .preference_transactions import (
+    CLAUDE_PREFERENCES,
+    SETTINGS_PATH,
+    PreferenceTarget,
+    PreferenceTransactions,
 )
 from .registry import FileIdentity, ProjectRegistry, open_directory
 
-_CAPABILITY = next(entry for entry in PROJECT_CAPABILITIES if (entry.harness, entry.family) == ("claude", "configs"))
-_PROJECT_PATH = PurePosixPath(_CAPABILITY.path_template)
 _MAX_BYTES = 1024 * 1024
 _PREVIEW_LIFETIME = timedelta(minutes=5)
 _MAX_PREVIEWS = 256
@@ -74,41 +73,7 @@ class PreferenceApplyResult:
 
 def read_project_preferences(registry: ProjectRegistry, project_id: UUID) -> dict[PreferenceKey, bool]:
     with registry.open_checkout(project_id, "claude", "configs") as root_fd:
-        return _read_settings(probe_file(root_fd, _PROJECT_PATH, max_bytes=_MAX_BYTES))
-
-
-@dataclass
-class StagedPreference:
-    parent_fd: int
-    target_name: str
-    staging_fd: int
-    staged_name: str
-    staged: ObjectExpectation
-    publication: Publication | None = None
-
-
-class PreferenceStager(Protocol):
-    def stage(
-        self,
-        *,
-        destination: PreferenceLocator,
-        root_fd: int,
-        relative_path: PurePosixPath,
-        parent_identity: FileIdentity | None,
-        expected: ObjectExpectation | None,
-        content: bytes,
-    ) -> AbstractContextManager[StagedPreference]:
-        """Hold the applicable project or User write lock and journal durable staging.
-
-        Stage on the target filesystem and borrow root_fd for the context lifetime. Validate Git boundaries and
-        portability, preserve the existing file mode, and verify descriptor
-        reachability before and after publication. Leave the live path untouched
-        during staging. For an absent settings parent, stage the parent directory
-        with the candidate file inside it for exclusive directory publication.
-        Use publication on exit to retain displaced or staged objects when needed
-        and resolve the journal only when the outcome is known.
-        """
-        ...
+        return _read_settings(probe_file(root_fd, SETTINGS_PATH, max_bytes=_MAX_BYTES))
 
 
 @dataclass(frozen=True)
@@ -116,13 +81,13 @@ class _Stamp:
     root: FileIdentity
     parent: FileIdentity | None
     file: ObjectExpectation | None
+    mode: int | None
 
 
 @dataclass(frozen=True)
 class _Endpoint:
-    root_fd: int
     path: Path
-    relative_path: PurePosixPath
+    root: Path
     stamp: _Stamp
     probe: FileProbe | None = field(repr=False)
 
@@ -145,15 +110,13 @@ class ProjectPreferencesService:
         registry: ProjectRegistry,
         kernel: HarnessKernelService,
         *,
-        publisher: GuardedPublisher,
-        stager: PreferenceStager,
+        transactions: PreferenceTransactions,
         audit: MutationAuditJournal,
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
         self._registry = registry
         self._kernel = kernel
-        self._publisher = publisher
-        self._stager = stager
+        self._transactions = transactions
         self._audit = audit
         self._now = now
         self._pending: dict[str, _Pending] = {}
@@ -221,31 +184,25 @@ class ProjectPreferencesService:
                 return PreferenceApplyResult(pending.destination, target.stamp.file.digest, changed=False)
 
             content = _patch(target.probe, changes)
-            publishing = False
-            staged: StagedPreference | None = None
+
+            def revalidate() -> None:
+                # Reopen both endpoints after staging and the Git policy check.
+                with self._open(pending.destination) as current_target, self._open(pending.source) as current_source:
+                    if (current_source.stamp, current_target.stamp) != (source.stamp, target.stamp):
+                        raise _stale()
+
             try:
-                with self._stager.stage(
-                    destination=pending.destination, root_fd=target.root_fd, relative_path=target.relative_path,
-                    parent_identity=target.stamp.parent, expected=target.stamp.file, content=content,
-                ) as staged:
-                    with self._open(pending.source) as current_source, self._open(pending.destination) as current_target:
-                        if (current_source.stamp, current_target.stamp) != (source.stamp, target.stamp):
-                            raise _stale()
-                    publishing = True
-                    staged.publication = self._publisher.publish(
-                        parent_fd=staged.parent_fd, target_name=staged.target_name,
-                        staging_fd=staged.staging_fd, staged_name=staged.staged_name,
-                        staged=staged.staged, expected=target.stamp.file,
-                    )
-                    if staged.publication.outcome == "collision":
-                        raise MutationError("The settings destination is occupied.", 409, code="collision")
-                    if staged.publication.outcome == "conflict":
-                        raise MutationError("Settings publication requires recovery.", 409, code="recovery_required")
+                self._transactions.apply(
+                    PreferenceTarget(
+                        pending.destination.project_id, target.root, target.stamp.root,
+                        target.stamp.parent, target.stamp.file, target.stamp.mode,
+                    ),
+                    content,
+                    revalidate=revalidate,
+                )
             except MutationError as error:
                 # Transaction components can report statuses but their diagnostics
                 # may contain private paths or raw settings. Expose fixed messages.
-                if staged and staged.publication and staged.publication.outcome == "published":
-                    raise MutationError("Settings publication requires recovery.", 409, code="recovery_required") from None
                 messages = {
                     "stale_preview": "Settings changed or the preview is unavailable.",
                     "collision": "The settings destination is occupied.",
@@ -255,8 +212,6 @@ class ProjectPreferencesService:
                 message = messages[code] if code else "Settings could not be safely published."
                 raise MutationError(message, error.status, code=code) from None
             except Exception:
-                if publishing:
-                    raise MutationError("Settings publication requires recovery.", 409, code="recovery_required") from None
                 raise MutationError("Settings could not be safely published.", 503) from None
             return PreferenceApplyResult(pending.destination, hash_bytes(content), changed=True)
 
@@ -268,32 +223,28 @@ class ProjectPreferencesService:
                 binding = self._kernel.binding_for("claude", "configs")
                 if not isinstance(binding, ConfigSubtreeBindingProfile):
                     raise MutationError("The Claude User settings binding is unavailable.", 422)
-                home = self._kernel.context.home
+                root_path = self._kernel.context.home
                 path = binding.resolve_config_path(self._kernel.context)
                 try:
-                    relative_path = PurePosixPath(path.relative_to(home))
-                    if relative_path != _PROJECT_PATH:
+                    if PurePosixPath(path.relative_to(root_path)) != SETTINGS_PATH:
                         raise ValueError
-                    root_fd = stack.enter_context(open_directory(home))
+                    root_fd = stack.enter_context(open_directory(root_path))
                 except (OSError, ValueError):
                     raise MutationError("The Claude User settings root is unavailable.", 422) from None
             else:
-                relative_path = _PROJECT_PATH
                 root_fd = stack.enter_context(self._registry.open_checkout(project_id, "claude", "configs"))
-                path = self._registry.get(project_id).root / relative_path
+                root_path = self._registry.get(project_id).root
+                path = root_path / SETTINGS_PATH
 
             root = FileIdentity.from_stat(os.fstat(root_fd))
-            parent = _parent_identity(root_fd, relative_path)
             try:
-                probe = probe_file(root_fd, relative_path, max_bytes=_MAX_BYTES)
+                parent, probe, mode = _probe_settings(root_fd, stack)
             except MutationError as error:
                 if error.status == 409:
                     raise _stale() from None
                 raise
-            if parent != _parent_identity(root_fd, relative_path):
-                raise _stale()
-            stamp = _Stamp(root, parent, probe.stamp if probe else None)
-            yield _Endpoint(root_fd, path, relative_path, stamp, probe)
+            stamp = _Stamp(root, parent, probe.stamp if probe else None, mode)
+            yield _Endpoint(path, root_path, stamp, probe)
 
     def _record(self, pending: _Pending | None, outcome: str, error_type: str | None = None) -> None:
         parameters: dict[str, object] = {"harness": "claude"}
@@ -322,20 +273,54 @@ def _validate_locator(locator: PreferenceLocator) -> None:
         raise MutationError("Expected a Claude preferences endpoint.", 422)
     if (
         not isinstance(locator.keys, tuple) or not locator.keys
-        or any(type(key) is not str or key not in _CAPABILITY.preference_keys for key in locator.keys)
+        or any(type(key) is not str or key not in CLAUDE_PREFERENCES.preference_keys for key in locator.keys)
         or len(set(locator.keys)) != len(locator.keys)
     ):
         raise MutationError("Expected distinct allowlisted preference keys.", 422)
 
 
-def _parent_identity(root_fd: int, path: PurePosixPath) -> FileIdentity | None:
+def _entry(fd: int, name: str) -> os.stat_result | None:
     try:
-        entry = os.stat(path.parts[0], dir_fd=root_fd, follow_symlinks=False)
+        return os.stat(name, dir_fd=fd, follow_symlinks=False)
     except FileNotFoundError:
         return None
+
+
+def _probe_settings(
+    root_fd: int, stack: ExitStack,
+) -> tuple[FileIdentity | None, FileProbe | None, int | None]:
+    """Bind the mode to the same file observation as the byte digest."""
+    parent_name = SETTINGS_PATH.parent.name
+    filename = SETTINGS_PATH.name
+    try:
+        parent = _entry(root_fd, parent_name)
+        if parent is None:
+            return None, None, None
+        identity = FileIdentity.from_stat(parent)
+        parent_fd = os.open(parent_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+        stack.callback(os.close, parent_fd)
+        if FileIdentity.from_stat(os.fstat(parent_fd)) != identity:
+            raise _stale()
+        before = _entry(parent_fd, filename)
+        probe = probe_file(root_fd, SETTINGS_PATH, max_bytes=_MAX_BYTES)
+        after = _entry(parent_fd, filename)
+        reachable = _entry(root_fd, parent_name)
+    except FileNotFoundError:
+        raise _stale() from None
     except OSError:
-        raise MutationError("The settings directory could not be safely read.", 422) from None
-    return FileIdentity.from_stat(entry)
+        raise MutationError("The settings path could not be safely read.", 422) from None
+    if reachable is None or FileIdentity.from_stat(reachable) != identity:
+        raise _stale()
+    if before is None and after is None and probe is None:
+        return identity, None, None
+    if (
+        before is None or after is None or probe is None
+        or FileIdentity.from_stat(before) != probe.stamp.identity
+        or FileIdentity.from_stat(after) != probe.stamp.identity
+        or (before.st_mode, before.st_ctime_ns) != (after.st_mode, after.st_ctime_ns)
+    ):
+        raise _stale()
+    return identity, probe, stat.S_IMODE(after.st_mode)
 
 
 def _stale() -> MutationError:
@@ -366,7 +351,7 @@ def _read_settings(probe: FileProbe | None) -> dict[PreferenceKey, bool]:
     if not isinstance(value, dict):
         raise MutationError("Settings must contain a JSON object.", 422)
     values: dict[PreferenceKey, bool] = {}
-    for key in _CAPABILITY.preference_keys:
+    for key in CLAUDE_PREFERENCES.preference_keys:
         if key in value:
             item = value[key]
             if type(item) is not bool:
