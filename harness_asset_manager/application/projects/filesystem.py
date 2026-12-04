@@ -3,10 +3,9 @@
 The caller supplies an independently verified root and a dedicated, private,
 same-device recovery directory. Use one machine-local recovery directory per
 root, acquire any existing family-store locks, and validate Git index
-boundaries and portability before calling apply or recover. The low-level
-publisher alone is insufficient for the PreferenceStager seam: composition
-must make the final source check part of the journaled apply and map a missing
-settings parent to a directory create. No parent is created as a side effect.
+boundaries and portability before calling apply or recover. Preference
+publication uses a final source check and maps a missing settings parent to a
+directory create. No parent is created as a side effect.
 
 The journal records intent before any target rename. Recovery only rolls
 forward a known prefix. It never rolls back or removes a displaced object,
@@ -30,10 +29,11 @@ import re
 import stat
 import sys
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter
@@ -57,6 +57,7 @@ _MAX_STEPS = 16
 _JOURNAL_LIMIT = 128 * 1024
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _INTENT_NAME = re.compile(r"intent-[0-9a-f]{64}")
+PublicationPurpose = Literal["asset_transfer", "copy_preferences"]
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,7 @@ class _Step:
 @dataclass(frozen=True)
 class _Intent:
     version: int
+    purpose: PublicationPurpose
     root: FileIdentity
     marker: FileIdentity | None
     storage: FileIdentity
@@ -481,10 +483,16 @@ class JournaledPublisher:
         with self._open_storage() as storage:
             return self._pending(storage)
 
-    def apply(self, writes: tuple[Write, ...]) -> UUID:
+    def apply(
+        self, writes: tuple[Write, ...], *,
+        before_publish: Callable[[PurePosixPath], None] | None = None,
+        purpose: PublicationPurpose = "asset_transfer",
+    ) -> UUID:
         rename = _NativeRename()
         if not 0 < len(writes) <= _MAX_STEPS:
             raise ValueError("Invalid number of publication targets.")
+        if purpose == "copy_preferences" and (len(writes) != 1 or before_publish is None):
+            raise ValueError("Preference publication requires one guarded target.")
         self._check_targets(tuple(write.path for write in writes))
         for write in writes:
             required = 0o400 if isinstance(write.content, bytes) else 0o500
@@ -528,7 +536,7 @@ class JournaledPublisher:
                 _Step(write.path.as_posix(), write.parent, before, _stage(tx, str(index), write))
                 for index, (write, before) in enumerate(zip(writes, originals, strict=True))
             )
-            intent = _Intent(1, self._root_identity, marker, self._storage_identity, _identity(tx), steps)
+            intent = _Intent(1, purpose, self._root_identity, marker, self._storage_identity, _identity(tx), steps)
             journal = _INTENT.dump_json(intent)
             if len(journal) > _JOURNAL_LIMIT:
                 raise ValueError("Publication intent exceeds the journal size limit.")
@@ -540,10 +548,14 @@ class JournaledPublisher:
                 os.fsync(tx)
             except OSError:
                 raise _recovery() from None
-            self._resume(rename, storage, root, tx, transaction_id, intent, tuple(parents))
+            self._resume(rename, storage, root, tx, transaction_id, intent, tuple(parents), before_publish=before_publish)
         return transaction_id
 
-    def recover(self, transaction_id: UUID) -> None:
+    def recover(
+        self, transaction_id: UUID, *,
+        confirm_published: frozenset[PurePosixPath] | None = None,
+        purpose: PublicationPurpose = "asset_transfer",
+    ) -> None:
         """Resume an interrupted transaction only when both sides match known objects."""
         rename = _NativeRename()
         try:
@@ -552,6 +564,13 @@ class JournaledPublisher:
                 _directory(storage, transaction_id.hex) as tx, ExitStack() as stack,
             ):
                 intent = self._load(tx)
+                if intent.purpose != purpose:
+                    raise _recovery()
+                if purpose == "copy_preferences" and (
+                    confirm_published is None or len(intent.steps) != 1
+                    or PurePosixPath(intent.steps[0].path) not in confirm_published
+                ):
+                    raise _recovery()
                 if self._complete(tx):
                     return
                 parents = tuple(
@@ -559,7 +578,9 @@ class JournaledPublisher:
                 )
                 # Verify the entire state before creating probes or publishing.
                 self._reachable(storage, root, tx, transaction_id, intent, parents)
-                self._prefix(tx, intent, parents)
+                prefix = self._prefix(tx, intent, parents)
+                if purpose == "copy_preferences" and prefix != len(intent.steps):
+                    raise _recovery()
                 _preflight(rename, tx, parents)
                 os.fsync(storage)
                 os.fsync(tx)
@@ -678,7 +699,8 @@ class JournaledPublisher:
 
     def _resume(
         self, rename: _NativeRename, storage: int, root: int, tx: int, transaction_id: UUID,
-        intent: _Intent, parents: tuple[int, ...],
+        intent: _Intent, parents: tuple[int, ...], *,
+        before_publish: Callable[[PurePosixPath], None] | None = None,
     ) -> None:
         publisher = _NativePublisher(rename)
         try:
@@ -693,8 +715,12 @@ class JournaledPublisher:
                     raise _recovery()
                 self._reachable(storage, root, tx, transaction_id, intent, parents)
                 step = intent.steps[index]
+                path = PurePosixPath(step.path)
+                if before_publish is not None:
+                    before_publish(path)
+                    self._reachable(storage, root, tx, transaction_id, intent, parents)
                 result = publisher.publish(
-                    parent_fd=parents[index], target_name=PurePosixPath(step.path).name,
+                    parent_fd=parents[index], target_name=path.name,
                     staging_fd=tx, staged_name=str(index), staged=step.candidate.stamp,
                     expected=step.before.stamp if step.before else None,
                 )
