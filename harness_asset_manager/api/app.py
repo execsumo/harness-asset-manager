@@ -12,6 +12,11 @@ from pydantic.json_schema import models_json_schema
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import FUTURE_PROJECT_MODELS
 from harness_asset_manager.application import BackendContainer
+from harness_asset_manager.application.projects.registry import registry_path
+from harness_asset_manager.application.projects.transfers import (
+    CanonicalUserSources,
+    build_project_transfers,
+)
 
 from .errors import install_error_handlers
 from .guards import (
@@ -29,6 +34,7 @@ from .routers import (
     marketplace,
     mcp,
     permissions,
+    project_transfers,
     projects,
     scaffold,
     settings,
@@ -78,6 +84,7 @@ def create_app(
     allow_remote: bool = False,
     trusted_hosts: tuple[str, ...] = (),
     api_token: str | None = None,
+    enable_project_transfers: bool = False,
 ) -> FastAPI:
     resolved_token = api_token or os.environ.get("HARNESSAM_API_TOKEN") or secrets.token_urlsafe(32)
     app = FastAPI(
@@ -114,6 +121,20 @@ def create_app(
     app.include_router(health.router)
     app.include_router(configs.router)
     app.include_router(projects.router)
+    if enable_project_transfers:
+        paths = container.paths
+        registration_store = registry_path(paths.state_dir, paths.data_dir)
+        if registration_store is None:
+            raise ValueError("Machine-local project storage is unavailable.")
+        app.state.project_transfers = build_project_transfers(
+            container.projects, paths.data_dir.resolve(), registration_store.parent,
+            CanonicalUserSources(
+                container.skills_store, container.agents_store, container.slash_command_store,
+                data_directory=paths.data_dir,
+            ),
+            container.mutation_audit,
+        )
+        app.include_router(project_transfers.router)
     app.include_router(settings.router)
     app.include_router(skills.router)
     app.include_router(slash_commands.router)

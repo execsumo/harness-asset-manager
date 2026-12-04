@@ -27,7 +27,8 @@ def main() -> int:
             "XDG_STATE_HOME": tempdir,
         }
         container = build_backend_container(env, marketplace_catalog=catalog)
-        app = create_app(container)
+        # Include opt-in project routes in the generated client contract.
+        app = create_app(container, enable_project_transfers=True)
         schema = app.openapi()
     output_path = Path(__file__).resolve().parent.parent / "frontend" / "src" / "api" / "openapi.json"
     output_path.parent.mkdir(parents=True, exist_ok=True)

@@ -4,9 +4,12 @@ from pathlib import PurePosixPath
 from typing import cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 
 from harness_asset_manager.api.deps import get_container
+from harness_asset_manager.api.routers.project_transfers import (
+    optional_project_transfers,
+)
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import (
     AssetLocator,
@@ -112,15 +115,26 @@ def unregister_project(project_id: UUID, registry: ProjectRegistry = Depends(_re
     response_model=ProjectAssetsInventory | ProjectPreferencesInventory,
 )
 def project_inventory(
-    project_id: UUID, harness: ProjectHarness, family: ProjectFamily, registry: ProjectRegistry = Depends(_registry),
+    project_id: UUID, harness: ProjectHarness, family: ProjectFamily, request: Request,
+    registry: ProjectRegistry = Depends(_registry),
 ) -> ProjectAssetsInventory | ProjectPreferencesInventory:
     scope = ProjectScope(kind="project", projectId=project_id)
+    transfers = optional_project_transfers(request)
+    recovery_required = False
+    if transfers is not None:
+        try:
+            recovery_required = bool(transfers.pending_in_checkout(project_id, harness, family))
+        except MutationError as error:
+            if error.code != "recovery_required":
+                raise
+            recovery_required = True
     if family == "configs":
         if harness != "claude":
             raise MutationError("That harness and family have no project target.", 422)
         values = read_project_preferences(registry, project_id)
         return ProjectPreferencesInventory(
-            scope=scope, harness=harness, family=family, values=cast(PreferenceValues, values), recoveryRequired=False,
+            scope=scope, harness=harness, family=family,
+            values=cast(PreferenceValues, values), recoveryRequired=recovery_required,
         )
 
     pins: dict[str, AssetPin] = {}
@@ -147,7 +161,7 @@ def project_inventory(
 
     issues.extend(ProjectInventoryIssue(relativePath=issue.relative_path, reason=issue.reason) for issue in result.issues)
     return ProjectAssetsInventory(
-        scope=scope, harness=harness, family=family, recoveryRequired=False, issues=issues,
+        scope=scope, harness=harness, family=family, recoveryRequired=recovery_required, issues=issues,
         items=[
             ProjectAsset(
                 locator=AssetLocator(scope=scope, harness=harness, family=family, slug=item.locator.slug),
