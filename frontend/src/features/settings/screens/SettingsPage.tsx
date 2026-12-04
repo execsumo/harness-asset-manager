@@ -5,6 +5,7 @@ import { ErrorBanner } from "../../../components/ErrorBanner";
 import { LoadingSpinner } from "../../../components/LoadingSpinner";
 import { PageHeader } from "../../../components/PageHeader";
 import { ToggleSwitch } from "../../../components/ToggleSwitch";
+import { ManageProjectsLink } from "../../projects/navigation";
 import { useFormatPath } from "../../../lib/paths";
 import { ChangeStoreLocationDialog } from "../components/ChangeStoreLocationDialog";
 import { SettingsHarnessMaintenanceMatrix } from "../components/SettingsHarnessMaintenanceMatrix";
@@ -32,6 +33,7 @@ export default function SettingsPage() {
         <PageHeader
           title={copy.title}
           subtitle={copy.subtitle}
+          actions={<ManageProjectsLink />}
         />
       </div>
 

@@ -153,13 +153,12 @@ class ConfigsService:
             )
 
         path = profile.resolve_config_path(self.kernel.context)
-        doc = _read(path, profile.file_format, harness)
-        for key, value in record.preferences.items():
-            doc[key] = value
-
         path.parent.mkdir(parents=True, exist_ok=True)
         lock_path = path.with_suffix(path.suffix + ".lock")
         with file_lock(lock_path):
+            doc = _read(path, profile.file_format, harness)
+            for key, value in record.preferences.items():
+                doc[key] = value
             atomic_write_text(
                 path,
                 dump_config_document(doc, file_format=profile.file_format),

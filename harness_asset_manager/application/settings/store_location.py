@@ -16,6 +16,7 @@ from harness_asset_manager.application.agents.ledger import (
 )
 from harness_asset_manager.application.bootstrap import BootstrapDismissalStore
 from harness_asset_manager.application.mutation_audit import MutationAuditJournal
+from harness_asset_manager.application.projects.revisions import REVISION_DIRECTORY
 from harness_asset_manager.atomic_files import atomic_write_text, file_lock
 from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness import (
@@ -372,6 +373,10 @@ class StoreLocationService:
             _copy_file_if_present(old_store / filename, dest / filename, plan)
 
         _copy_tree_if_present(old_store / "skills", dest / "skills", plan)
+        revisions = old_store / REVISION_DIRECTORY
+        if revisions.is_symlink():
+            raise MutationError("The project revision directory is a symbolic link.", 409, code="invalid_store_path")
+        _copy_tree_if_present(revisions, dest / REVISION_DIRECTORY, plan)
 
         agents_src = old_store / "agents"
         if agents_src.is_dir():
@@ -571,6 +576,9 @@ def _is_portable_agent_file(entry: Path) -> bool:
 
 
 def _has_portable_store_content(dest: Path) -> bool:
+    revisions = dest / REVISION_DIRECTORY
+    if revisions.exists() or revisions.is_symlink():
+        return True
     for filename in _TOP_LEVEL_PORTABLE_FILES:
         if (dest / filename).exists():
             return True
@@ -595,6 +603,8 @@ def _has_portable_store_content(dest: Path) -> bool:
 
 
 def _store_looks_empty(dest: Path) -> bool:
+    if (dest / REVISION_DIRECTORY).is_dir():
+        return False
     if any((dest / marker).is_file() for marker in _EMPTY_STORE_MARKERS):
         return False
     skills_dir = dest / "skills"

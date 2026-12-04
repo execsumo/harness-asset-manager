@@ -26,6 +26,7 @@ import {
 import { Link, NavLink, useLocation } from "react-router-dom";
 
 import { useSidebarModel, type SidebarIconKey } from "../app/capability-registry";
+import { ProjectScopeSwitcher } from "../features/projects/navigation";
 import { AppBrand } from "./AppBrand";
 import { LoadingSpinner } from "./LoadingSpinner";
 import { useCommonCopy } from "../i18n";
@@ -34,10 +35,10 @@ import { useTheme } from "../lib/theme";
 interface SidebarProps {
   onRefresh: () => void | Promise<void>;
   refreshPending: boolean;
+  inProjectArea: boolean;
 }
 
-export function Sidebar({ onRefresh, refreshPending }: SidebarProps) {
-  const model = useSidebarModel();
+export function Sidebar({ onRefresh, refreshPending, inProjectArea }: SidebarProps) {
   const common = useCommonCopy();
   const { theme, toggleTheme } = useTheme();
 
@@ -50,49 +51,8 @@ export function Sidebar({ onRefresh, refreshPending }: SidebarProps) {
       </div>
 
       <nav className="sidebar__nav">
-        {model.topLinks.map((link) => (
-          <SidebarTopLink
-            key={link.key}
-            to={link.to}
-            label={link.label}
-            icon={sidebarIcon(link.iconKey)}
-            count={link.count}
-          />
-        ))}
-
-        {model.groups.map((group) => {
-          // Families converged to a single unified page: the heading itself links
-          // there instead of expanding to a nested child entry.
-          if (group.links.length === 1) {
-            const link = group.links[0];
-            return (
-              <SidebarTopLink
-                key={group.key}
-                to={link.to}
-                label={group.label}
-                icon={sidebarIcon(group.iconKey)}
-                count={group.count}
-              />
-            );
-          }
-          return (
-            <NavGroup
-              key={group.key}
-              label={group.label}
-              icon={sidebarIcon(group.iconKey)}
-              count={group.count}
-            >
-              {group.links.map((link) => (
-                <SidebarLink
-                  key={link.key}
-                  to={link.to}
-                  label={link.label}
-                  count={link.count}
-                />
-              ))}
-            </NavGroup>
-          );
-        })}
+        <ProjectScopeSwitcher />
+        {!inProjectArea ? <UserSidebarNavigation /> : null}
       </nav>
 
       <div className="sidebar__footer">
@@ -124,6 +84,57 @@ export function Sidebar({ onRefresh, refreshPending }: SidebarProps) {
         </NavLink>
       </div>
     </aside>
+  );
+}
+
+function UserSidebarNavigation() {
+  const model = useSidebarModel();
+  return (
+    <>
+      {model.topLinks.map((link) => (
+        <SidebarTopLink
+          key={link.key}
+          to={link.to}
+          label={link.label}
+          icon={sidebarIcon(link.iconKey)}
+          count={link.count}
+        />
+      ))}
+
+      {model.groups.map((group) => {
+        // Families converged to a single unified page: the heading itself links
+        // there instead of expanding to a nested child entry.
+        if (group.links.length === 1) {
+          const link = group.links[0];
+          return (
+            <SidebarTopLink
+              key={group.key}
+              to={link.to}
+              label={group.label}
+              icon={sidebarIcon(group.iconKey)}
+              count={group.count}
+            />
+          );
+        }
+        return (
+          <NavGroup
+            key={group.key}
+            label={group.label}
+            icon={sidebarIcon(group.iconKey)}
+            count={group.count}
+          >
+            {group.links.map((link) => (
+              <SidebarLink
+                key={link.key}
+                to={link.to}
+                label={link.label}
+                count={link.count}
+              />
+            ))}
+          </NavGroup>
+        );
+      })}
+    </>
   );
 }
 

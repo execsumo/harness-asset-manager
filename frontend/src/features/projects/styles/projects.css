@@ -1,0 +1,127 @@
+@layer features {
+  .project-scope {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .project-scope__label,
+  .project-editor__field {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .project-scope__select,
+  .project-editor__field .text-input {
+    width: 100%;
+  }
+
+  .project-scope__label {
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+  }
+
+  .project-links,
+  .project-target,
+  .project-row__line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .project-links [aria-current="page"] {
+    color: var(--color-accent);
+    background: var(--color-surface-raised);
+    font-weight: var(--weight-semibold);
+  }
+
+  .project-text-link {
+    justify-self: start;
+    color: var(--color-accent);
+    text-decoration: underline;
+  }
+
+  .project-path,
+  .project-facts code {
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+
+  .project-list {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .project-row {
+    padding: var(--space-4);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+  }
+
+  .project-row__line {
+    justify-content: space-between;
+  }
+
+  .project-row__summary {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-1);
+    justify-items: start;
+    overflow-wrap: anywhere;
+  }
+
+  .project-facts {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0;
+  }
+
+  .project-facts dd {
+    margin: 0;
+  }
+
+  .project-editor {
+    max-height: calc(100dvh - var(--space-7));
+    overflow: auto;
+  }
+
+  .project-editor__fields {
+    min-width: 0;
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .project-editor__check {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding-block: var(--space-1);
+  }
+
+  .project-transfer-fields {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0;
+  }
+
+  .project-action-choice {
+    max-width: 100%;
+  }
+
+  .project-preview-diff {
+    margin: 0;
+    padding: var(--space-3);
+    overflow: auto;
+    background: var(--color-surface-sunken);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    font: var(--font-size-xs) var(--font-mono);
+  }
+}

@@ -33,10 +33,12 @@ import json
 import secrets
 from urllib.parse import urlsplit
 
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _MUTATION_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _LOOPBACK_HOSTNAMES = frozenset({"localhost", "localhost."})
+_MAX_PROJECT_EFFECT_BODY = 8 * 1024
 
 
 def _extract_hostname(host: str) -> str:
@@ -191,3 +193,84 @@ async def _reject_unauthorized(send: Send, message: str) -> None:
         }
     )
     await send({"type": "http.response.body", "body": body})
+
+
+def is_project_api_path(path: str) -> bool:
+    return path == "/api/projects" or path.startswith("/api/projects/")
+
+
+class ProjectLocalOnlyMiddleware:
+    """Apply the local boundary to the whole project namespace, even with remote auth."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not is_project_api_path(scope.get("path", "")):
+            await self.app(scope, receive, send)
+            return
+
+        hosts: list[str] = []
+        origins: list[str] = []
+        proxied = False
+        for key, value in scope.get("headers", ()):
+            if key == b"host":
+                hosts.append(value.decode("latin-1"))
+            elif key == b"origin":
+                origins.append(value.decode("latin-1"))
+            elif key in {b"tailscale-user-login", b"forwarded", b"x-forwarded-host", b"x-forwarded-for"}:
+                proxied = True
+        local_origin = not origins
+        if len(origins) == 1:
+            try:
+                origin = urlsplit(origins[0])
+                local_origin = origin.scheme in {"http", "https"} and is_loopback_host(origin.hostname or "")
+            except ValueError:
+                pass
+        if (
+            proxied or not is_loopback_client(scope.get("client"))
+            or len(hosts) != 1 or not is_loopback_host(hosts[0]) or not local_origin
+        ):
+            response = JSONResponse(
+                {"code": "forbidden", "error": "Project access requires a local request."},
+                status_code=403,
+            )
+            await response(scope, receive, send)
+            return
+        parts = scope["path"].rstrip("/").split("/")
+        if (
+            scope["method"] == "POST" and len(parts) == 6
+            and parts[4] in {"import-to-user", "copy-preferences"} and parts[5] in {"preview", "apply"}
+        ):
+            await _bounded_project_effect(self.app, scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+async def _bounded_project_effect(app: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+    body = bytearray()
+    while True:
+        message = await receive()
+        if message["type"] == "http.disconnect":
+            return
+        chunk = message.get("body", b"")
+        if len(body) + len(chunk) > _MAX_PROJECT_EFFECT_BODY:
+            response = JSONResponse(
+                {"code": "request_too_large", "error": "Project request exceeds the size limit."}, status_code=413,
+            )
+            await response(scope, receive, send)
+            return
+        body.extend(chunk)
+        if not message.get("more_body", False):
+            break
+
+    buffered = True
+
+    async def receive_body() -> Message:
+        nonlocal buffered
+        if buffered:
+            buffered = False
+            return {"type": "http.request", "body": bytes(body), "more_body": False}
+        return await receive()
+
+    await app(scope, receive_body, send)
