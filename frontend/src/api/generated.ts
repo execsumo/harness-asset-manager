@@ -4157,7 +4157,7 @@ export interface components {
              * Purpose
              * @enum {string}
              */
-            purpose: "asset_transfer" | "copy_preferences" | "unknown";
+            purpose: "asset_transfer" | "copy_preferences" | "project_asset_edit" | "unknown";
             /** Relativepaths */
             relativePaths: string[];
             /** Retainedpath */

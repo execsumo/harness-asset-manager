@@ -412,7 +412,10 @@ describe("injected project actions", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Apply change" }));
     expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: installPreview.token });
     expect(await screen.findByText("Project change applied.")).toBeVisible();
-    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: relevant, exact: true });
+    expect(invalidate.mock.calls).toEqual([
+      [{ queryKey: relevant, exact: true }],
+      [{ queryKey: projectKeys.edit(inventoryB, fixture.installPreview.destination.slug), exact: true }],
+    ]);
     expect(reader.mock.calls.map(([locator]) => projectKeys.inventory(locator))).toEqual([relevant, relevant]);
     for (const key of unrelated) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
   });
@@ -436,7 +439,10 @@ describe("injected project actions", () => {
     expect(applyButton).toBeEnabled();
     fireEvent.click(applyButton);
     expect(await dialog.findByRole("alert")).toHaveTextContent(fixture.staleApply.body.error);
-    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: projectKeys.inventory(inventoryB), exact: true });
+    expect(invalidate.mock.calls).toEqual([
+      [{ queryKey: projectKeys.inventory(inventoryB), exact: true }],
+      [{ queryKey: projectKeys.edit(inventoryB, changedAsset.locator.slug), exact: true }],
+    ]);
     expect(dialog.queryByRole("button", { name: "Apply change" })).not.toBeInTheDocument();
     previewChange(dialog);
     expect(await dialog.findByRole("button", { name: "Apply change" })).toBeDisabled();
@@ -455,7 +461,10 @@ describe("injected project actions", () => {
     fireEvent.change(workspace, { target: { value: projectA.id } });
     expect(await screen.findByText("Pinned")).toBeVisible();
     await act(async () => pending.resolve({ affected: [{ locator: install.destination, resultingDigest: null }] }));
-    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: projectKeys.inventory(inventoryB), exact: true });
+    expect(invalidate.mock.calls).toEqual([
+      [{ queryKey: projectKeys.inventory(inventoryB), exact: true }],
+      [{ queryKey: projectKeys.edit(inventoryB, fixture.installPreview.destination.slug), exact: true }],
+    ]);
     expect(screen.queryByText("Project change applied.")).not.toBeInTheDocument();
   });
 
@@ -510,7 +519,7 @@ describe("injected project actions", () => {
     expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: preferencesPreview.token },
       expect.objectContaining({ operation: "copy_preferences", destination }));
     expect(await screen.findByText("Project change applied.")).toBeVisible();
-    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: CONFIGS_KEYS.list(), exact: true });
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: CONFIGS_KEYS.list() });
   });
 });
 

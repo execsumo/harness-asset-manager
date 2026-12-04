@@ -17,6 +17,8 @@ import { getAgentsRouteElements } from "./features/agents/routes";
 import { getSlashCommandsRouteElements } from "./features/slash-commands/routes";
 import { refreshProjectQueries } from "./features/projects/api";
 import { PROJECT_WORKSPACE_ROUTE } from "./features/projects/model";
+import { ProjectRecoveryPanel } from "./features/projects/ProjectRecoveryPanel";
+import { ProjectWorkspaceChrome } from "./features/projects/ProjectWorkspace";
 import { PROJECT_PARAM, ProjectContext } from "./features/projects/workspace";
 import { getProjectRouteElements } from "./features/projects/routes";
 import { useCommonCopy } from "./i18n";
@@ -43,7 +45,9 @@ export function App() {
           <UiTooltipProvider>
             <HomeDirProvider>
               <ProjectContext.Provider value={projectId}>
-                <AppContent projectId={projectId} />
+                <ProjectWorkspaceChrome.Provider value={ProjectRecoveryPanel}>
+                  <AppContent projectId={projectId} />
+                </ProjectWorkspaceChrome.Provider>
               </ProjectContext.Provider>
             </HomeDirProvider>
           </UiTooltipProvider>

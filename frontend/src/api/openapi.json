@@ -6173,6 +6173,7 @@
             "enum": [
               "asset_transfer",
               "copy_preferences",
+              "project_asset_edit",
               "unknown"
             ],
             "title": "Purpose",

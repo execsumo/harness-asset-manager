@@ -50,6 +50,7 @@ function stubSkillWorkspace(routes: Parameters<typeof createRouteFetchMock>[0]) 
   const [projectA, projectB] = projectFixtures.registry.projects;
   fetchMock.mockImplementation(createRouteFetchMock([
     ...routes,
+    { match: /^\/api\/projects\/[^/]+\/recovery$/, response: { transactions: [], guidance: null } },
     { match: /^\/api\/projects$/, response: { ...projectFixtures.registry, transferWritesAvailable: true } },
     { match: `/api/projects/${projectA.id}/inventory/claude/skills`, response: projectFixtures.pinnedInventory },
     { match: `/api/projects/${projectB.id}/inventory/claude/skills`, response: projectFixtures.changedInventory },

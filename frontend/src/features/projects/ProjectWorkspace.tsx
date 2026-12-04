@@ -1,6 +1,6 @@
 import { useQueries } from "@tanstack/react-query";
 import { createContext, useContext, useRef, useState, type ComponentType } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { errorMessage } from "../../api/http";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -8,6 +8,7 @@ import RouteLoadingPanel from "../../components/RouteLoadingPanel";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { actionFitsInventory, type ProjectActions } from "./actions";
 import { isProjectRemote, PROJECT_REMOTE_MESSAGE, readProjectInventory, useProjectRegistry } from "./api";
+import { projectSettingsDetailPath } from "./lifecycle";
 import { ProjectActionPicker } from "./ProjectActions";
 import {
   CreateProjectDocument, ProjectDetailSheet, ProjectDocumentDetail, ProjectPreferencesDetail,
@@ -180,6 +181,7 @@ export function useProjectFamilyView(
         ))}
       </div>
       {project ? <span className="muted-text" title={project.root}>{project.name}</span> : null}
+      {project ? <Link className="project-text-link" to={projectSettingsDetailPath(project.id)}>Manage projects</Link> : null}
       {explicitHarness && showProject ? <button type="button" className="action-pill action-pill--md"
         onClick={() => setParams((previous) => {
           const next = new URLSearchParams(previous);
