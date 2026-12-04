@@ -19,8 +19,9 @@ function actionLabel(option: ProjectActionRequest): string {
   return option.operation === "install" && option.linkExisting ? "Link existing files" : labels[option.operation];
 }
 
-function describeLocator(locator: ProjectActionLocator, projects: ProjectRegistry["projects"], detailed = false): string {
+export function describeLocator(locator: ProjectActionLocator, projects: ProjectRegistry["projects"], detailed = false): string {
   const scope = locator.scope;
+  if (scope.kind === "user" && locator.family !== "configs") return `User canonical store / ${locator.slug}`;
   const project = scope.kind === "project" && projects.find(({ id }) => id === scope.projectId);
   const name = project ? (detailed ? `${project.name} (${project.root})` : project.name)
     : scope.kind === "project" ? scope.projectId : "User";
@@ -72,11 +73,12 @@ type Step = { kind: "choose"; error?: string } | { kind: "previewing" }
   | { kind: "review"; preview: ProjectActionPreview; request: ProjectActionRequest }
   | { kind: "applying"; preview: ProjectActionPreview };
 
-function ProjectActionDialog({ option, inventory, writer, projects, onClose, restoreFocus }: {
+export function ProjectActionDialog({ option, inventory, writer, projects, expectedSourceId, onClose, restoreFocus }: {
   option: ProjectActionRequest;
   inventory: ProjectInventory;
   writer: ProjectWriter;
   projects: ProjectRegistry["projects"];
+  expectedSourceId?: string;
   onClose: () => void;
   restoreFocus: () => void;
 }) {
@@ -116,7 +118,10 @@ function ProjectActionDialog({ option, inventory, writer, projects, onClose, res
     try {
       const next = await writer.preview(projectId, request, controller.signal);
       if (controller.signal.aborted) return;
-      if (!previewMatches(request, next, inventory)) throw new Error("The preview does not match the selected change.");
+      if (!previewMatches(request, next, inventory) || (expectedSourceId
+        && (next.operation === "copy_preferences" || next.pin.sourceId !== expectedSourceId))) {
+        throw new Error("The preview does not match the selected change.");
+      }
       if (!next.token || !(Date.parse(next.expiresAt) > Date.now())) throw new Error("This preview expired. Request a new preview.");
       setStep({ kind: "review", preview: next, request });
     } catch (error) {
@@ -143,8 +148,13 @@ function ProjectActionDialog({ option, inventory, writer, projects, onClose, res
     applyPending.current = true;
     setStep({ kind: "applying", preview });
     try {
-      const result = await writer.apply(projectId, { token: preview.token });
-      if (!result.affected.some(({ locator }) => sameLocator(locator, preview.destination))) {
+      const result = await writer.apply(projectId, {
+        token: preview.token,
+        ...(preview.effect === "replace" && confirmed ? { confirmReplacement: true } : {}),
+      });
+      const affected = result.affected.find(({ locator }) => sameLocator(locator, preview.destination));
+      if (!affected || (expectedSourceId && preview.operation !== "copy_preferences"
+        && affected.resultingDigest !== preview.pin.installedDigest)) {
         throw new Error("The writer did not confirm the previewed destination. Check its current state before trying again.");
       }
       if (!controller.signal.aborted) {
@@ -233,7 +243,28 @@ function PreviewDetails({ preview }: { preview: ProjectActionPreview }) {
             <div key={key}><dt><code>{key}</code></dt><dd>Before {before === null ? "not set" : String(before)} → after {String(after)}</dd></div>
           ))}
         </dl>
-      ) : preview.diff ? <pre className="project-preview-diff ui-scrollbar" aria-label="File diff" tabIndex={0}>{preview.diff}</pre> : null}
+      ) : (
+        <>
+          <dl className="project-facts">
+            <div><dt>Installed digest</dt><dd><code>{preview.pin.installedDigest}</code></dd></div>
+          </dl>
+          {preview.diff ? <pre className="project-preview-diff ui-scrollbar" aria-label="File diff" tabIndex={0}>{preview.diff}</pre> : null}
+          {preview.localChanges == null ? null : (
+            <section className="section-stack" aria-label="Local changes since the pin">
+              <h4>Local changes since the pin</h4>
+              {preview.localChanges.length ? <dl className="project-facts">
+                {preview.localChanges.map(({ path, before, after }) => (
+                  <div key={path}>
+                    <dt><code>{path}</code></dt>
+                    <dd>Before {before ? <><code>{before.digest}</code> ({before.size} bytes{before.executable ? ", executable" : ""})</> : "absent"}</dd>
+                    <dd>Local {after ? <><code>{after.digest}</code> ({after.size} bytes{after.executable ? ", executable" : ""})</> : "absent"}</dd>
+                  </div>
+                ))}
+              </dl> : <p>No local file changes.</p>}
+            </section>
+          )}
+        </>
+      )}
     </section>
   );
 }

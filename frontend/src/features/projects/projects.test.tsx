@@ -8,6 +8,7 @@ import { errorJson, okJson } from "../../test/fetch";
 import { renderWithAppProviders } from "../../test/render";
 import { CONFIGS_KEYS } from "../configs/api/queries";
 import type { ProjectActionPreview, ProjectActionRequest, ProjectActions, ProjectWriter } from "./actions";
+import { readProjectInventory } from "./api";
 import { projectKeys, projectWorkspacePath, type Project, type ProjectInventory, type ProjectInventoryReader, type ProjectRegistry } from "./model";
 import { ProjectScopeSwitcher } from "./navigation";
 import { getProjectRouteElements } from "./routes";
@@ -465,5 +466,224 @@ describe("injected project actions", () => {
     expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: preferencesPreview.token });
     expect(await screen.findByText("Project change applied.")).toBeVisible();
     expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: CONFIGS_KEYS.list(), exact: true });
+  });
+});
+
+const transferRegistry = { ...registry, transferWritesAvailable: true };
+const selectionToken = "00000000-0000-4000-8000-00000000000d";
+const assetPath = `/api/projects/${projectB.id}`;
+const targetInventoryPath = `${assetPath}/inventory/claude/skills`;
+const sourceInventoryPath = `/api/projects/${projectA.id}/inventory/claude/skills`;
+
+function renderTransfers(handle: FetchHandler, options: {
+  available?: boolean; recovery?: boolean; localStatus?: "missing"; resyncAvailable?: boolean;
+} = {}) {
+  return renderProjects(skillsB, readProjectInventory, (path, init) => {
+    if (path === "/api/projects") return Promise.resolve(okJson({ ...transferRegistry, transferWritesAvailable: options.available ?? true }));
+    if (path === targetInventoryPath) return Promise.resolve(okJson({
+      ...fixture.changedInventory,
+      recoveryRequired: options.recovery ?? false,
+      items: [{ ...changedAsset, localStatus: options.localStatus ?? changedAsset.localStatus, resyncAvailable: options.resyncAvailable ?? true }],
+    }));
+    if (path === sourceInventoryPath) return Promise.resolve(okJson(inventoryA));
+    return handle(path, init);
+  });
+}
+
+function selectInstallSource(form: ReturnType<typeof within>, projectSource: boolean) {
+  fireEvent.change(form.getByRole("combobox", { name: "Source location" }), {
+    target: { value: projectSource ? `${projectA.id}:claude` : "user" },
+  });
+  fireEvent.change(form.getByRole("textbox", { name: "Destination slug" }), { target: { value: "demo-copy" } });
+}
+
+describe("live project transfer bindings", () => {
+  it.each([true, false])("captures a verified revision and reviews it before applying (Project source %s)", async (projectSource) => {
+    const capturePath = projectSource ? `/api/projects/${projectA.id}/capture` : `${assetPath}/capture`;
+    const source = projectSource ? fixture.installPreviewRequest.source
+      : { scope: { kind: "user" }, harness: "claude", family: "skills", slug: "demo" };
+    const writes = vi.fn<FetchHandler>(async (path) => {
+      if (path === capturePath) return okJson({
+        sourceId: fixture.installPreview.pin.sourceId, revision: fixture.installPreview.pin.revision, selectionToken,
+      });
+      if (path === `${assetPath}/preview`) return okJson(fixture.installPreview);
+      if (path === `${assetPath}/apply`) return okJson({
+        affected: [{ locator: fixture.installPreview.destination, resultingDigest: fixture.installPreview.pin.installedDigest }],
+      });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    const { fetchMock } = renderTransfers(writes);
+    fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
+    const form = within(screen.getByRole("form", { name: "Install project asset" }));
+    selectInstallSource(form, projectSource);
+    if (projectSource) {
+      fireEvent.change(await form.findByRole("combobox", { name: "Source asset" }), { target: { value: "demo" } });
+    } else {
+      const input = form.getByRole("textbox", { name: "Canonical asset slug" });
+      expect(input).toHaveAttribute("maxlength", "128");
+      fireEvent.change(input, { target: { value: "../demo" } });
+      expect(form.getByRole("button", { name: "Capture revision" })).toBeDisabled();
+      fireEvent.change(input, { target: { value: "demo" } });
+    }
+    expect(writes).not.toHaveBeenCalled();
+    fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
+    fireEvent.click(await form.findByRole("button", { name: "Review install" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Install" }));
+    expect(dialog.getByText(projectSource ? /Project A \(\/example\/project-a\)/ : "User canonical store / demo")).toBeVisible();
+    expect(writes.mock.calls.map(([path]) => path)).toEqual([capturePath]);
+    previewChange(dialog);
+    expect(await dialog.findByText(fixture.installPreview.destinationPath)).toBeVisible();
+    expect(dialog.getByText("Installed digest")).toBeVisible();
+    expect(dialog.getByLabelText("File diff")).toHaveTextContent("SKILL.md");
+    expect(writes.mock.calls.map(([path]) => path)).toEqual([capturePath, `${assetPath}/preview`]);
+    fireEvent.click(dialog.getByRole("button", { name: "Apply change" }));
+    expect(await screen.findByText("Project change applied.")).toBeVisible();
+    expect(writes.mock.calls.map(([path, init]) => [path, init?.method, JSON.parse(String(init?.body))])).toEqual([
+      [capturePath, "POST", { source, saveAsOrigin: false }],
+      [`${assetPath}/preview`, "POST", { ...fixture.installPreviewRequest, source, selectionToken, linkExisting: false }],
+      [`${assetPath}/apply`, "POST", { token: fixture.installPreview.token }],
+    ]);
+    expect(fetchMock.mock.calls.every(([path]) => String(path).startsWith("/api/projects"))).toBe(true);
+    expect(fetchMock.mock.calls.some(([path]) => path === sourceInventoryPath)).toBe(projectSource);
+  });
+
+  it("uses the live update selection and only sends replacement confirmation after reviewing local changes", async () => {
+    const { locator, pin, availableRevision } = changedAsset;
+    const writes = vi.fn<FetchHandler>(async (path) => {
+      if (path === `${assetPath}/check-updates`) return okJson({
+        target: locator, sourceStatus: "update_available", localStatus: "modified", availableRevision, selectionToken,
+      });
+      if (path === `${assetPath}/preview`) return okJson({
+        ...fixture.installPreview, operation: "update", effect: "replace", destination: locator,
+        pin: { ...pin, revision: availableRevision },
+        localChanges: [{ path: ".claude/skills/demo/local.txt", before: null, after: { digest: pin.installedDigest, size: 10, executable: false } }],
+      });
+      if (path === `${assetPath}/apply`) return okJson({ affected: [{ locator, resultingDigest: pin.installedDigest }] });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    renderTransfers(writes);
+    fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Review update" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Update" }));
+    previewChange(dialog);
+    const local = within(await dialog.findByRole("region", { name: "Local changes since the pin" }));
+    expect(local.getByText(".claude/skills/demo/local.txt")).toBeVisible();
+    expect(local.getByText(pin.installedDigest)).toBeVisible();
+    const apply = dialog.getByRole("button", { name: "Apply change" });
+    expect(apply).toBeDisabled();
+    fireEvent.click(apply);
+    expect(writes).toHaveBeenCalledTimes(2);
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Replace the current files at this destination" }));
+    fireEvent.click(apply);
+    expect(await screen.findByText("Project change applied.")).toBeVisible();
+    expect(writes.mock.calls.map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual([
+      [`${assetPath}/check-updates`, { target: locator }],
+      [`${assetPath}/preview`, { operation: "update", destination: locator, source: null, revision: availableRevision, selectionToken, linkExisting: false }],
+      [`${assetPath}/apply`, { token: fixture.installPreview.token, confirmReplacement: true }],
+    ]);
+  });
+
+  it("requires an explicit reconnect decision and sends the pinned revision for server verification", async () => {
+    const writes = vi.fn<FetchHandler>(async (path) => {
+      if (path === `${assetPath}/reconnect-source`) return okJson({ target: changedAsset.locator, pin: changedAsset.pin });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    renderTransfers(writes);
+    fireEvent.click(await screen.findByRole("button", { name: "Reconnect source" }));
+    const form = within(screen.getByRole("form", { name: "Reconnect project source" }));
+    fireEvent.change(form.getByRole("combobox", { name: "Source location" }), { target: { value: "user" } });
+    const slug = form.getByRole("textbox", { name: "Canonical asset slug" });
+    fireEvent.change(slug, { target: { value: "demo" } });
+    const reconnect = form.getByRole("button", { name: "Verify and reconnect" });
+    const confirm = form.getByRole("checkbox");
+    expect(reconnect).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(reconnect).toBeEnabled();
+    fireEvent.change(slug, { target: { value: "new-demo" } });
+    expect(reconnect).toBeDisabled();
+    expect(writes).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    fireEvent.click(reconnect);
+    expect(await screen.findByText("Project source reconnected.")).toBeVisible();
+    expect(writes.mock.calls.map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual([
+      [`${assetPath}/reconnect-source`, {
+        target: changedAsset.locator, source: { scope: { kind: "user" }, harness: "claude", family: "skills", slug: "new-demo" },
+        verifiedRevision: changedAsset.pin.revision, confirmed: true,
+      }],
+    ]);
+  });
+
+  it("uses the cached pin for resync and still requires confirmation when restoring a missing asset", async () => {
+    const writes = vi.fn<FetchHandler>(async (path) => {
+      if (path === `${assetPath}/preview`) return okJson({
+        ...fixture.installPreview, operation: "resync", destination: changedAsset.locator, pin: changedAsset.pin,
+      });
+      if (path === `${assetPath}/apply`) return okJson({
+        affected: [{ locator: changedAsset.locator, resultingDigest: changedAsset.pin.installedDigest }],
+      });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    renderTransfers(writes, { localStatus: "missing" });
+    fireEvent.click(await screen.findByRole("button", { name: "Resync" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Resync" }));
+    previewChange(dialog);
+    const apply = await dialog.findByRole("button", { name: "Apply change" });
+    expect(apply).toBeDisabled();
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Restore the pinned revision at this destination" }));
+    fireEvent.click(apply);
+    expect(await screen.findByText("Project change applied.")).toBeVisible();
+    expect(writes.mock.calls.map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual([
+      [`${assetPath}/preview`, {
+        operation: "resync", destination: changedAsset.locator, source: null, revision: changedAsset.pin.revision,
+        selectionToken: null, linkExisting: false,
+      }],
+      [`${assetPath}/apply`, { token: fixture.installPreview.token }],
+    ]);
+  });
+
+  it.each([{ available: false }, { recovery: true }])("keeps the workspace read-only with %j", async (options) => {
+    const writes = vi.fn<FetchHandler>();
+    renderTransfers(writes, options);
+    expect(await screen.findByText("Locally modified")).toBeVisible();
+    for (const name of ["Install skills", "Resync", "Check for updates", "Reconnect source"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it("keeps resync hidden when the pin snapshot is unavailable and stops on capture denial", async () => {
+    const writes = vi.fn<FetchHandler>(async () => errorJson("Project access requires a local request.", { status: 403 }));
+    renderTransfers(writes, { resyncAvailable: false });
+    fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
+    expect(screen.queryByRole("button", { name: "Resync" })).not.toBeInTheDocument();
+    const form = within(screen.getByRole("form", { name: "Install project asset" }));
+    selectInstallSource(form, false);
+    fireEvent.change(form.getByRole("textbox", { name: "Canonical asset slug" }), { target: { value: "demo" } });
+    fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Project access requires a local request.");
+    expect(form.queryByRole("button", { name: "Review install" })).not.toBeInTheDocument();
+    expect(writes).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts a pending capture when changing workspace and drops its late selection", async () => {
+    const pending = deferred<Response>();
+    const writes = vi.fn<FetchHandler>(() => pending.promise);
+    renderTransfers(writes);
+    fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
+    const form = within(screen.getByRole("form", { name: "Install project asset" }));
+    selectInstallSource(form, false);
+    fireEvent.change(form.getByRole("textbox", { name: "Canonical asset slug" }), { target: { value: "demo" } });
+    fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
+    expect(writes).toHaveBeenCalledTimes(1);
+    selectWorkspace(projectA.id);
+    expect(await screen.findByText("Pinned")).toBeVisible();
+    expect(writes.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    await act(async () => pending.resolve(okJson({
+      sourceId: fixture.installPreview.pin.sourceId, revision: fixture.installPreview.pin.revision, selectionToken,
+    })));
+    selectWorkspace(projectB.id);
+    fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
+    expect(screen.queryByRole("button", { name: "Review install" })).not.toBeInTheDocument();
+    expect(writes).toHaveBeenCalledTimes(1);
   });
 });

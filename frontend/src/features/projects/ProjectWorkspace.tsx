@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { errorMessage } from "../../api/http";
@@ -10,10 +10,12 @@ import { StatusBadge } from "../../components/ui/StatusBadge";
 import { actionFitsInventory, type ProjectActions } from "./actions";
 import { isProjectRemote, PROJECT_REMOTE_MESSAGE, useProjectRegistry } from "./api";
 import { ProjectActionPicker } from "./ProjectActions";
+import { ProjectInstall, ProjectPinnedTransfers } from "./ProjectTransfers";
 import {
   PROJECT_SETTINGS_PATH, projectFamilies, projectFamilyFromSegment, projectFamilyOrder,
   projectHarnessFromSegment, projectHarnessLabels, projectKeys, projectRootLabels, projectWorkspacePath,
-  type ProjectAsset, type ProjectInventory, type ProjectInventoryLocator,
+  readScopedProjectInventory,
+  type ProjectAsset, type ProjectInventoryLocator,
   type ProjectInventoryReader, type ProjectRegistry, type ProjectTarget,
 } from "./model";
 
@@ -131,11 +133,7 @@ function Inventory({ locator, target, readInventory, actions, registry }: {
 }) {
   const query = useQuery({
     queryKey: projectKeys.inventory(locator),
-    queryFn: async ({ signal }) => {
-      const inventory = await readInventory(locator, signal);
-      assertInventoryMatches(locator, inventory);
-      return inventory;
-    },
+    queryFn: ({ signal }) => readScopedProjectInventory(readInventory, locator, signal),
   });
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
 
@@ -147,6 +145,7 @@ function Inventory({ locator, target, readInventory, actions, registry }: {
   }
 
   const inventory = query.data;
+  const transferEnabled = registry.transferWritesAvailable === true && !inventory.recoveryRequired;
   const options = !inventory.recoveryRequired && actions
     ? actions.getOptions({ inventory, target, registry }).filter((option) => actionFitsInventory(option, locator, inventory, target, registry)) : [];
   return (
@@ -154,6 +153,9 @@ function Inventory({ locator, target, readInventory, actions, registry }: {
       {inventory.recoveryRequired ? <ErrorBanner message="This checkout requires recovery before project changes can resume." /> : null}
       {actions && options.length ? <ProjectActionPicker key={JSON.stringify(options)} options={options} inventory={inventory}
         projects={registry.projects} writer={actions.writer} /> : null}
+      {transferEnabled && inventory.family !== "configs" ? (
+        <ProjectInstall inventory={inventory} registry={registry} readInventory={readInventory} />
+      ) : null}
       {inventory.family !== "configs" && inventory.issues?.length ? (
         <ul className="project-list" aria-label="Inventory issues">
           {inventory.issues.map(({ relativePath, reason }) => (
@@ -181,7 +183,11 @@ function Inventory({ locator, target, readInventory, actions, registry }: {
         <ul className="project-list">
           {inventory.items.map((asset) => (
             <AssetRow key={asset.locator.slug} asset={asset} selected={selectedSlug === asset.locator.slug}
-              onToggle={() => setSelectedSlug(selectedSlug === asset.locator.slug ? null : asset.locator.slug)} />
+              onToggle={() => setSelectedSlug(selectedSlug === asset.locator.slug ? null : asset.locator.slug)}>
+              {transferEnabled && asset.pin ? <ProjectPinnedTransfers
+                key={JSON.stringify([asset.pin, asset.resyncAvailable, asset.localStatus])}
+                asset={asset} inventory={inventory} registry={registry} readInventory={readInventory} /> : null}
+            </AssetRow>
           ))}
         </ul>
       )}
@@ -189,18 +195,9 @@ function Inventory({ locator, target, readInventory, actions, registry }: {
   );
 }
 
-function assertInventoryMatches(locator: ProjectInventoryLocator, inventory: ProjectInventory): void {
-  const matches = (candidate: ProjectInventory | ProjectAsset["locator"]) => candidate?.scope?.kind === "project"
-    && candidate.scope.projectId === locator.scope.projectId && candidate.harness === locator.harness
-    && candidate.family === locator.family;
-
-  if (!matches(inventory) || (inventory.family !== "configs"
-    && (!Array.isArray(inventory.items) || inventory.items.some((asset) => !matches(asset?.locator))))) {
-    throw new Error("The inventory response does not match this project target.");
-  }
-}
-
-function AssetRow({ asset, selected, onToggle }: { asset: ProjectAsset; selected: boolean; onToggle: () => void }) {
+function AssetRow({ asset, selected, onToggle, children }: {
+  asset: ProjectAsset; selected: boolean; onToggle: () => void; children?: ReactNode;
+}) {
   const detailsId = useId();
   return (
     <li className="project-row section-stack">
@@ -216,6 +213,7 @@ function AssetRow({ asset, selected, onToggle }: { asset: ProjectAsset; selected
           <StatusBadge label={sourceLabels[asset.sourceStatus]} tone={asset.sourceStatus === "unavailable" || asset.sourceStatus === "update_available" ? "warning" : "muted"} />
         </div>
       </div>
+      {children}
       <div id={detailsId} hidden={!selected}>
         {selected ? (
           <dl className="project-facts">
