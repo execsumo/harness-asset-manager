@@ -1152,6 +1152,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Projects */
+        get: operations["list_projects_api_projects_get"];
+        put?: never;
+        /** Register Project */
+        post: operations["register_project_api_projects_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unregister Project */
+        delete: operations["unregister_project_api_projects__project_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Project */
+        patch: operations["update_project_api_projects__project_id__patch"];
+        trace?: never;
+    };
     "/api/scaffold": {
         parameters: {
             query?: never;
@@ -1807,6 +1843,13 @@ export interface components {
             /** Observed harness */
             observedHarness?: string | null;
         };
+        /** AffectedTarget */
+        AffectedTarget: {
+            /** Locator */
+            locator: components["schemas"]["AssetLocator"] | components["schemas"]["PreferenceLocator"];
+            /** Resultingdigest */
+            resultingDigest: string | null;
+        };
         /** AgentActionsResponse */
         AgentActionsResponse: {
             /** Canadopt */
@@ -2069,6 +2112,79 @@ export interface components {
             /** Tags */
             tags?: string[];
         };
+        /** ApplyRequest */
+        ApplyRequest: {
+            /** Token */
+            token: string;
+        };
+        /** ApplyResult */
+        ApplyResult: {
+            /** Affected */
+            affected: components["schemas"]["AffectedTarget"][];
+        };
+        /** AssetLocator */
+        AssetLocator: {
+            /**
+             * Family
+             * @enum {string}
+             */
+            family: "skills" | "agents" | "slash_commands";
+            /**
+             * Harness
+             * @enum {string}
+             */
+            harness: "claude" | "codex";
+            /** Scope */
+            scope: components["schemas"]["UserScope"] | components["schemas"]["ProjectScope"];
+            /** Slug */
+            slug: string;
+        };
+        /** AssetPreview */
+        AssetPreview: {
+            destination: components["schemas"]["AssetLocator"];
+            /** Destinationpath */
+            destinationPath: string;
+            /** Diff */
+            diff: string;
+            /**
+             * Effect
+             * @enum {string}
+             */
+            effect: "create" | "replace" | "link" | "no_change";
+            /** Expiresat */
+            expiresAt: string;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "install" | "update" | "resync" | "import_to_user";
+            pin: components["schemas"]["RevisionPin"];
+            /** Rendererversion */
+            rendererVersion: string;
+            /** Token */
+            token: string;
+        };
+        /** AssetPreviewRequest */
+        AssetPreviewRequest: {
+            destination: components["schemas"]["AssetLocator"];
+            /**
+             * Linkexisting
+             * @default false
+             */
+            linkExisting: boolean;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "install" | "update" | "resync" | "import_to_user";
+            /**
+             * Revision
+             * @default null
+             */
+            revision: string | null;
+            /** @default null */
+            source: components["schemas"]["AssetLocator"] | null;
+        };
         /** AttachAgentsRequest */
         AttachAgentsRequest: {
             /** Agentrefs */
@@ -2229,6 +2345,21 @@ export interface components {
             ok: boolean;
             /** Skippedcount */
             skippedCount: number;
+        };
+        /** CheckUpdatesRequest */
+        CheckUpdatesRequest: {
+            target: components["schemas"]["AssetLocator"];
+        };
+        /** CheckUpdatesResult */
+        CheckUpdatesResult: {
+            /** Availablerevision */
+            availableRevision: string | null;
+            /**
+             * Sourcestatus
+             * @enum {string}
+             */
+            sourceStatus: "unmapped" | "unavailable" | "current" | "update_available";
+            target: components["schemas"]["AssetLocator"];
         };
         /** CliMarketplaceDetailResponse */
         CliMarketplaceDetailResponse: {
@@ -3401,6 +3532,217 @@ export interface components {
             /** Tags */
             tags?: string[];
         };
+        /** PreferenceChange */
+        PreferenceChange: {
+            /** After */
+            after: boolean;
+            /** Before */
+            before: boolean | null;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "showTurnDuration" | "spinnerTipsEnabled";
+        };
+        /** PreferenceLocator */
+        PreferenceLocator: {
+            /**
+             * Family
+             * @constant
+             */
+            family: "configs";
+            /**
+             * Harness
+             * @constant
+             */
+            harness: "claude";
+            /** Keys */
+            keys: ("showTurnDuration" | "spinnerTipsEnabled")[];
+            /** Scope */
+            scope: components["schemas"]["UserScope"] | components["schemas"]["ProjectScope"];
+        };
+        /** PreferencePreview */
+        PreferencePreview: {
+            /** Changes */
+            changes: components["schemas"]["PreferenceChange"][];
+            destination: components["schemas"]["PreferenceLocator"];
+            /** Destinationpath */
+            destinationPath: string;
+            /**
+             * Effect
+             * @enum {string}
+             */
+            effect: "create" | "patch" | "no_change";
+            /** Expiresat */
+            expiresAt: string;
+            /**
+             * Operation
+             * @constant
+             */
+            operation: "copy_preferences";
+            /** Token */
+            token: string;
+        };
+        /** PreferencePreviewRequest */
+        PreferencePreviewRequest: {
+            destination: components["schemas"]["PreferenceLocator"];
+            /**
+             * Operation
+             * @constant
+             */
+            operation: "copy_preferences";
+            source: components["schemas"]["PreferenceLocator"];
+        };
+        /** PreferenceValues */
+        PreferenceValues: {
+            /** Showturnduration */
+            showTurnDuration?: boolean;
+            /** Spinnertipsenabled */
+            spinnerTipsEnabled?: boolean;
+        };
+        /** ProjectAsset */
+        ProjectAsset: {
+            /**
+             * Availablerevision
+             * @default null
+             */
+            availableRevision: string | null;
+            /**
+             * Localstatus
+             * @enum {string}
+             */
+            localStatus: "unmanaged" | "pinned" | "modified" | "missing" | "invalid" | "collision";
+            locator: components["schemas"]["AssetLocator"];
+            pin: components["schemas"]["RevisionPin"] | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /** Relativepath */
+            relativePath: string;
+            /**
+             * Sourcestatus
+             * @enum {string}
+             */
+            sourceStatus: "unmapped" | "unavailable" | "current" | "update_available";
+        };
+        /** ProjectAssetsInventory */
+        ProjectAssetsInventory: {
+            /**
+             * Family
+             * @enum {string}
+             */
+            family: "skills" | "agents" | "slash_commands";
+            /**
+             * Harness
+             * @enum {string}
+             */
+            harness: "claude" | "codex";
+            /** Items */
+            items: components["schemas"]["ProjectAsset"][];
+            /** Recoveryrequired */
+            recoveryRequired: boolean;
+            scope: components["schemas"]["ProjectScope"];
+        };
+        /** ProjectCreate */
+        ProjectCreate: {
+            /**
+             * Enabledharnesses
+             * @default []
+             */
+            enabledHarnesses: ("claude" | "codex")[];
+            /** Name */
+            name: string;
+            /** Root */
+            root: string;
+        };
+        /** ProjectPreferencesInventory */
+        ProjectPreferencesInventory: {
+            /**
+             * Family
+             * @constant
+             */
+            family: "configs";
+            /**
+             * Harness
+             * @constant
+             */
+            harness: "claude";
+            /** Recoveryrequired */
+            recoveryRequired: boolean;
+            scope: components["schemas"]["ProjectScope"];
+            values: components["schemas"]["PreferenceValues"];
+        };
+        /** ProjectRecord */
+        ProjectRecord: {
+            /** Enabledharnesses */
+            enabledHarnesses: ("claude" | "codex")[];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Root */
+            root: string;
+            /**
+             * Rootstatus
+             * @enum {string}
+             */
+            rootStatus: "available" | "missing" | "replaced" | "unavailable";
+        };
+        /** ProjectRegistryResponse */
+        ProjectRegistryResponse: {
+            /** Projects */
+            projects: components["schemas"]["ProjectRecord"][];
+            /** Targets */
+            targets: components["schemas"]["ProjectTarget"][];
+        };
+        /** ProjectScope */
+        ProjectScope: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "project";
+            /**
+             * Projectid
+             * Format: uuid
+             */
+            projectId: string;
+        };
+        /** ProjectTarget */
+        ProjectTarget: {
+            /**
+             * Family
+             * @enum {string}
+             */
+            family: "skills" | "agents" | "slash_commands" | "configs";
+            /**
+             * Harness
+             * @enum {string}
+             */
+            harness: "claude" | "codex";
+            /** Pathtemplate */
+            pathTemplate: string;
+            /** Preferencekeys */
+            preferenceKeys: ("showTurnDuration" | "spinnerTipsEnabled")[];
+            /**
+             * Verification
+             * @default pending
+             * @constant
+             */
+            verification: "pending";
+        };
+        /** ProjectUpdate */
+        ProjectUpdate: {
+            /** Enabledharnesses */
+            enabledHarnesses?: ("claude" | "codex")[] | null;
+            /** Name */
+            name?: string | null;
+        };
         /** PromoteHookRequest */
         PromoteHookRequest: {
             /** Observed harness */
@@ -3447,6 +3789,23 @@ export interface components {
              */
             sourceKind: "managed" | "harness";
         };
+        /** ReconnectSourceRequest */
+        ReconnectSourceRequest: {
+            /**
+             * Confirmed
+             * @constant
+             */
+            confirmed: true;
+            source: components["schemas"]["AssetLocator"];
+            target: components["schemas"]["AssetLocator"];
+            /** Verifiedrevision */
+            verifiedRevision: string;
+        };
+        /** ReconnectSourceResult */
+        ReconnectSourceResult: {
+            pin: components["schemas"]["RevisionPin"];
+            target: components["schemas"]["AssetLocator"];
+        };
         /** RenameTagRequest */
         RenameTagRequest: {
             /** From */
@@ -3458,6 +3817,18 @@ export interface components {
         RenameTagResponse: {
             /** Assets Changed */
             assets_changed: number;
+        };
+        /** RevisionPin */
+        RevisionPin: {
+            /** Installeddigest */
+            installedDigest: string;
+            /** Revision */
+            revision: string;
+            /**
+             * Sourceid
+             * Format: uuid
+             */
+            sourceId: string;
         };
         /** ScaffoldRequest */
         ScaffoldRequest: {
@@ -4126,6 +4497,14 @@ export interface components {
             metadata?: components["schemas"]["SkillMetadataEntryResponse"][] | {
                 [key: string]: string;
             } | null;
+        };
+        /** UserScope */
+        UserScope: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "user";
         };
     };
     responses: never;
@@ -9987,6 +10366,357 @@ export interface operations {
             };
             /** @description Bad Request */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_projects_api_projects_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRegistryResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project access requires a local request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    register_project_api_projects_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectCreate"];
+            };
+        };
+        responses: {
+            /** @description Checkout already registered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project access requires a local request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    unregister_project_api_projects__project_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project access requires a local request */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_project_api_projects__project_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Project access requires a local request */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

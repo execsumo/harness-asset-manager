@@ -64,6 +64,7 @@ from .permissions import (
     PermissionStore,
 )
 from .permissions.default_policy import default_policy_path
+from .projects.registry import ProjectRegistry, registry_path
 from .scaffold import ScaffoldService
 from .settings import AutoAdoptStore, SettingsMutationService, SettingsQueryService
 from .skills import SkillsMutationService, SkillsQueryService
@@ -95,6 +96,7 @@ from .slash_commands.auto_adopt import SlashCommandsAutoAdoptService
 @dataclass(frozen=True)
 class BackendContainer:
     paths: AppPaths
+    projects: ProjectRegistry
     harness_kernel: HarnessKernelService
     support_store: HarnessSupportStore
     invalidation: InvalidationFanout
@@ -739,6 +741,7 @@ def build_backend_container(
     bootstrap_dismissal = BootstrapDismissalStore(paths.state_dir)
 
     return BackendContainer(
+        projects=ProjectRegistry(registry_path(paths.state_dir, paths.data_dir)),
         paths=paths,
         harness_kernel=harness_kernel,
         support_store=support_store,

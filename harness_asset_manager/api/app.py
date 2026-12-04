@@ -7,12 +7,18 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from pydantic.json_schema import models_json_schema
 
 from harness_asset_manager.api.schemas import ErrorResponse
+from harness_asset_manager.api.schemas.projects import FUTURE_PROJECT_MODELS
 from harness_asset_manager.application import BackendContainer
 
 from .errors import install_error_handlers
-from .guards import ApiTokenMiddleware, LoopbackOnlyMiddleware
+from .guards import (
+    ApiTokenMiddleware,
+    LoopbackOnlyMiddleware,
+    ProjectLocalOnlyMiddleware,
+)
 from .routers import (
     agents,
     asset_tags,
@@ -23,6 +29,7 @@ from .routers import (
     marketplace,
     mcp,
     permissions,
+    projects,
     scaffold,
     settings,
     skills,
@@ -55,6 +62,11 @@ def custom_openapi(app: FastAPI) -> dict[str, object]:
                 resp_422 = operation["responses"].get("422")
                 if isinstance(resp_422, dict) and resp_422.get("description") == "Unprocessable Content":
                     resp_422["description"] = "Unprocessable Entity"
+    _, future_schema = models_json_schema(
+        [(model, "validation") for model in FUTURE_PROJECT_MODELS],
+        ref_template="#/components/schemas/{model}",
+    )
+    openapi_schema["components"]["schemas"].update(future_schema.get("$defs", {}))
     app.openapi_schema = openapi_schema
     return app.openapi_schema
 
@@ -96,10 +108,12 @@ def create_app(
         allow_remote=allow_remote,
         trusted_hosts=trusted_hosts,
     )
+    app.add_middleware(ProjectLocalOnlyMiddleware)
     install_error_handlers(app)
     app.include_router(asset_tags.router)
     app.include_router(health.router)
     app.include_router(configs.router)
+    app.include_router(projects.router)
     app.include_router(settings.router)
     app.include_router(skills.router)
     app.include_router(slash_commands.router)

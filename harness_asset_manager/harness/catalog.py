@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -116,6 +117,31 @@ def supported_harness_definitions() -> tuple[HarnessDefinition, ...]:
 
 def supported_harness_ids() -> tuple[str, ...]:
     return tuple(definition.harness for definition in SUPPORTED_HARNESS_DEFINITIONS)
+
+
+ProjectFamily = Literal["skills", "agents", "slash_commands", "configs"]
+ProjectHarness = Literal["claude", "codex"]
+PreferenceKey = Literal["showTurnDuration", "spinnerTipsEnabled"]
+
+
+@dataclass(frozen=True)
+class ProjectCapability:
+    harness: ProjectHarness
+    family: ProjectFamily
+    path_template: str
+    preference_keys: tuple[PreferenceKey, ...] = ()
+
+
+# Declared checkout targets. Native loading evidence is a separate release gate.
+PROJECT_CAPABILITIES = (
+    ProjectCapability("claude", "skills", ".claude/skills/{slug}"),
+    ProjectCapability("claude", "agents", ".claude/agents/{slug}.md"),
+    ProjectCapability("claude", "slash_commands", ".claude/commands/{slug}.md"),
+    ProjectCapability(
+        "claude", "configs", ".claude/settings.json", ("showTurnDuration", "spinnerTipsEnabled")
+    ),
+    ProjectCapability("codex", "skills", ".agents/skills/{slug}"),
+)
 
 
 def mcp_agent_binding_capability(harness: str) -> Literal["inline", "unsupported"]:
