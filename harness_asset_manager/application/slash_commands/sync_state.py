@@ -49,6 +49,11 @@ class SlashCommandSyncStateStore:
     def lock_path(self) -> Path:
         return self.path.with_suffix(".lock")
 
+    @property
+    def publication_lock_path(self) -> Path:
+        # Lock the command/output transaction before acquiring the store or ledger lock.
+        return self.path.with_suffix(".publish.lock")
+
     def load(self) -> SlashCommandSyncState:
         if not self.path.is_file():
             return {}
@@ -102,6 +107,24 @@ class SlashCommandSyncStateStore:
             else:
                 state.pop(name, None)
             self.write(state)
+
+    def refresh_for(
+        self,
+        name: str,
+        previous: dict[str, SlashCommandSyncRecord],
+        refreshed: dict[SlashTargetId, SlashCommandSyncRecord],
+    ) -> None:
+        """Publish refreshed hashes only for bindings that still match the read ledger."""
+        with file_lock(self.lock_path):
+            state = self.load()
+            current = state.get(name, {})
+            updates = {
+                target: record for target, record in refreshed.items()
+                if target in current and current[target] == previous.get(target) and current[target] != record
+            }
+            if updates:
+                current.update(updates)
+                self.write(state)
 
     def add_target(self, name: str, record: SlashCommandSyncRecord) -> None:
         with file_lock(self.lock_path):

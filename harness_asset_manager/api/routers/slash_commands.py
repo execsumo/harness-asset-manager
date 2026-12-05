@@ -108,6 +108,7 @@ def update_slash_command(
         description=body.description,
         prompt=body.prompt,
         targets=body.targets,
+        preserve_targets=body.preserveTargets,
         metadata=metadata_entries,
     )
 

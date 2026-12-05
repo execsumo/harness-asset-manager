@@ -8500,6 +8500,11 @@
             ],
             "title": "Metadata"
           },
+          "preserveTargets": {
+            "description": "Set to true to refresh enabled registered targets and retain existing bindings. Omit targets or set it to null.",
+            "title": "Preserve Targets",
+            "type": "boolean"
+          },
           "prompt": {
             "minLength": 1,
             "title": "Prompt",

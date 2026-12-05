@@ -116,6 +116,39 @@ class StoreLocationApiTests(unittest.TestCase):
                 self.assertIn('"dark"', config.read_text())
                 harness.post_json("/api/configs/claude/disable", headers=diff_revision)
 
+    def test_guarded_command_save_keeps_binding_added_after_review(self) -> None:
+        with AppTestHarness() as harness:
+            path = "/api/slash-commands/demo"
+            harness.post_json("/api/slash-commands", {
+                "name": "demo", "description": "Command", "prompt": "Old", "targets": ["claude"],
+            })
+            revision = _revision_headers(harness.base_url, path)
+            harness.post_json(f"{path}/sync", {"targets": ["claude", "codex"]})
+            codex = harness.spec.home / ".codex" / "prompts" / "demo.md"
+            claude = harness.spec.home / ".claude" / "commands" / "demo.md"
+            draft = {
+                "description": "Command", "prompt": "New prompt\n\n$ARGUMENTS", "preserveTargets": True,
+                "metadata": [{"key": "allowed-tools", "value": "Bash"}],
+            }
+            result = harness.put_json(path, draft, headers=revision)
+            self.assertTrue(result["ok"])
+            self.assertEqual({item["target"] for item in result["sync"]}, {"claude", "codex"})
+            expected = b'---\ndescription: "Command"\nallowed-tools: Bash\n---\n\nNew prompt\n\n$ARGUMENTS\n'
+            self.assertEqual(codex.read_bytes(), expected)
+            self.assertEqual(claude.read_bytes(), expected)
+
+            save_configured_store_dir(
+                harness.container.paths.store_config_path, harness.spec.root / "second-store", home=harness.spec.home,
+            )
+            store_document = harness.container.slash_command_store.command_path("demo")
+            ledger = harness.container.slash_command_sync_state.path
+            before = [file.read_bytes() for file in (store_document, ledger, codex, claude)]
+            rejected = harness.put_json(
+                path, {**draft, "prompt": "Stale draft"}, headers=revision, expected_status=409,
+            )
+            self.assertEqual(rejected["code"], "stale_preview")
+            self.assertEqual([file.read_bytes() for file in (store_document, ledger, codex, claude)], before)
+
     def test_guarded_save_refuses_replaced_store_root_and_server_restart(self) -> None:
         with AppTestHarness() as harness:
             harness.post_json("/api/skills", {"name": "Demo", "description": "Demo skill", "body": "Original store"})

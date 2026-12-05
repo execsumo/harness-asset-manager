@@ -195,6 +195,67 @@ class SlashCommandApiTests(unittest.TestCase):
             self.assertEqual(response["sync"][0]["status"], "blocked_manual_file")
             self.assertEqual(target.read_text(encoding="utf-8"), "manual")
 
+    def test_preserve_targets_with_no_bindings_does_not_select_defaults_or_reconcile(self) -> None:
+        with AppTestHarness() as harness:
+            path = "/api/slash-commands/code-review"
+            harness.post_json("/api/slash-commands", {
+                "name": "code-review", "description": "Review code", "prompt": "Old prompt", "targets": [],
+            })
+            codex = harness.spec.home / ".codex" / "prompts"
+            codex.mkdir(parents=True, exist_ok=True)
+            unrelated = codex / "unrelated.md"
+            unrelated.write_text("---\ndescription: Unrelated\n---\n\nManual prompt\n", encoding="utf-8")
+            harness.put_json("/api/settings/auto-adopt/slash_commands", {"enabled": True})
+
+            draft = {"description": "Review code", "prompt": "New prompt", "preserveTargets": True}
+            rejected = harness.put_json(path, {**draft, "targets": []}, expected_status=400)
+            self.assertIn("explicit targets", rejected["error"])
+            self.assertEqual(harness.get_json(f"{path}?snapshot=true")["prompt"], "Old prompt")
+            result = harness.put_json(path, draft)
+
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["sync"], [])
+            self.assertEqual(result["command"]["prompt"], "New prompt")
+            self.assertEqual(harness.container.slash_command_sync_state.load(), {})
+            self.assertIsNone(harness.container.slash_command_store.get_command("unrelated"))
+            self.assertFalse((codex / "code-review.md").exists())
+            self.assertFalse((harness.spec.home / ".claude" / "commands" / "code-review.md").exists())
+
+            # Omitted targets still select the legacy defaults without preserveTargets.
+            result = harness.put_json(path, {"description": "Review code", "prompt": "Legacy prompt"})
+            self.assertTrue(result["ok"])
+            self.assertIn("Legacy prompt", (codex / "code-review.md").read_text(encoding="utf-8"))
+
+    def test_preserve_targets_skips_disabled_and_manually_modified_bindings(self) -> None:
+        with AppTestHarness() as harness:
+            harness.post_json("/api/slash-commands", {
+                "name": "code-review", "description": "Review code", "prompt": "Old prompt",
+                "targets": ["claude", "codex", "cursor"],
+            })
+            harness.put_json("/api/settings/harnesses/claude/support", {"enabled": False})
+            ledger = harness.container.slash_command_sync_state
+            before = ledger.load()["code-review"]
+            disabled = before["claude"].path
+            disabled_bytes = disabled.read_bytes()
+            manual = before["cursor"].path
+            manual.write_text("Manual edit", encoding="utf-8")
+
+            result = harness.put_json("/api/slash-commands/code-review", {
+                "description": "Review code", "prompt": "New prompt", "preserveTargets": True,
+            })
+
+            self.assertFalse(result["ok"])
+            self.assertEqual({item["target"]: item["status"] for item in result["sync"]}, {
+                "codex": "synced", "cursor": "blocked_modified_file",
+            })
+            self.assertIn(b"New prompt", before["codex"].path.read_bytes())
+            self.assertEqual(disabled.read_bytes(), disabled_bytes)
+            self.assertEqual(manual.read_text(encoding="utf-8"), "Manual edit")
+            after = ledger.load()["code-review"]
+            self.assertEqual(set(after), set(before))
+            self.assertEqual(after["claude"], before["claude"])
+            self.assertEqual(after["cursor"], before["cursor"])
+
     def test_invalid_name_returns_error_payload(self) -> None:
         with AppTestHarness() as harness:
             payload = harness.post_json(
