@@ -72,7 +72,7 @@ router = APIRouter(prefix="/api/agents", tags=["Agents"])
 
 @router.get("/hermes-options", response_model=HermesOptionsResponse)
 def hermes_options(
-    container: BackendContainer = Depends(get_container),
+    container: BackendContainer = Depends(get_user_read_container),
 ) -> HermesOptionsResponse:
     return HermesOptionsResponse(
         providers=[HermesProviderOptionResponse(**option) for option in hermes_provider_options(container.hermes_root)]

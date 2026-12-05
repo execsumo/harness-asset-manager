@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from harness_asset_manager.api.app import create_app
 from harness_asset_manager.application import build_backend_container
+from harness_asset_manager.application.mcp.store import McpServerSpec, McpSource
 from harness_asset_manager.application.projects import filesystem
 from harness_asset_manager.application.projects.filesystem import (
     JournaledPublisher,
@@ -94,6 +95,46 @@ class _ProjectRoutesFixture(unittest.IsolatedAsyncioTestCase):
 
 
 class ProjectReadBoundaryTests(_ProjectRoutesFixture):
+    async def test_agent_options_snapshots_do_not_adopt_mcp_or_rebuild_a_stale_store(self) -> None:
+        mcp_path = "/api/mcp/servers"
+        hermes_path = "/api/agents/hermes-options"
+        _, project, _ = await self.checkout("project")
+        config = b'{"mcpServers":{"fixture-unmanaged":{"command":"uvx","args":["fixture-mcp"]}}}'
+        _put(self.spec.home / ".claude.json", config)
+        _put(self.spec.home / ".cursor/mcp.json", config)
+        _put(self.spec.hermes_config_path, b"model:\n  provider: fixture-provider\n  default: fixture/model\n")
+        await self.request("/api/settings/auto-adopt/mcp", {"enabled": True}, method="PUT")
+        self.container.mcp_store.upsert_managed(McpServerSpec(
+            name="fixture-managed", display_name="Managed fixture", source=McpSource.marketplace("fixture/managed"),
+            transport="stdio", command="uvx", args=("fixture-managed",),
+        ))
+        self.container.asset_tags.set_tags("mcp", "fixture-managed", ["fixture-tag"])
+        before = _tree(self.spec.root)
+
+        await self.request(f"/api/projects/{project}/inventory/claude/agents")
+        with patch.object(self.container.mcp_queries, "_marketplace_install_detail") as registry_lookup:
+            mcp = await self.request(f"{mcp_path}?snapshot=true")
+            self.assertIn("fixture-tag", (await self.request("/api/asset-tags/?snapshot=true"))["tags"])
+            registry_lookup.assert_not_called()
+        self.assertEqual({entry["name"]: entry["kind"] for entry in mcp["entries"]}, {
+            "fixture-managed": "managed", "fixture-unmanaged": "unmanaged",
+        })
+        self.assertEqual(await self.request(f"{hermes_path}?snapshot=true"), {
+            "providers": [{"id": "fixture-provider", "models": ["fixture/model"]}],
+        })
+        self.assertEqual(_tree(self.spec.root), before)
+
+        self.assertNotIn(self.container.paths.store_source, {"state_dir", "env"})
+        new_store = self.spec.root / "relocated"
+        _put(new_store / "sentinel", b"existing destination file")
+        save_configured_store_dir(self.container.paths.store_config_path, new_store, home=self.spec.home)
+        after_pointer_change = _tree(self.spec.root)
+        for path in (mcp_path, hermes_path):
+            with self.subTest(path=path):
+                self.assertEqual((await self.request(f"{path}?snapshot=true", status=409))["code"], "stale_preview")
+                self.assertIs(self.app.state.container, self.container)
+                self.assertEqual(_tree(self.spec.root), after_pointer_change)
+
     async def test_combined_reads_preserve_store_harness_checkout_and_journal_bytes(self) -> None:
         self.app = self.make_app(transfers=True, preferences=True)
         root, project, _ = await self.checkout("project")
