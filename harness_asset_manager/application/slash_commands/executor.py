@@ -23,7 +23,7 @@ class SlashCommandSyncExecutor:
     def sync_command(
         self,
         command: SlashCommand,
-        selected: tuple[SlashTarget, ...],
+        selected: tuple[SlashTarget, ...] | None,
         all_targets: tuple[SlashTarget, ...],
     ) -> dict[str, object]:
         previous = self.sync_state.load().get(command.name, {})
@@ -80,7 +80,10 @@ class SlashCommandSyncExecutor:
                     )
                 )
 
-        self.sync_state.replace_for(command.name, next_records)
+        if selected is not None:
+            self.sync_state.replace_for(command.name, next_records)
+        elif next_records != previous:
+            self.sync_state.refresh_for(command.name, previous, next_records)
         return {
             "ok": all(entry.status in {"synced", "removed", "not_selected"} for entry in results),
             "sync": [entry.to_dict() for entry in results],

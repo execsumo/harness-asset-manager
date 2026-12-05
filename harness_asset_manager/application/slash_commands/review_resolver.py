@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from harness_asset_manager.atomic_files import atomic_write_text
+from harness_asset_manager.atomic_files import atomic_write_text, file_lock
 from harness_asset_manager.errors import MutationError
 
 from .codecs import parse_slash_command_document, render_slash_command
@@ -70,15 +70,18 @@ class SlashCommandReviewResolver:
         action: SlashReviewAction,
     ) -> dict[str, object]:
         validate_command_name(name)
-        if action == "restore_managed":
-            return self._restore_managed(target, name)
-        if action == "adopt_target":
-            return self._adopt_target(target, name)
-        if action == "remove_binding":
-            return self._remove_binding(target, name)
-        raise MutationError(f"unknown slash command review action: {action}", status=400)
+        with file_lock(self.sync_state.publication_lock_path):
+            if action == "restore_managed":
+                entry = self._restore_managed(target, name)
+            elif action == "adopt_target":
+                entry = self._adopt_target(target, name)
+            elif action == "remove_binding":
+                entry = self._remove_binding(target, name)
+            else:
+                raise MutationError(f"unknown slash command review action: {action}", status=400)
+        return self._mutation_payload(name, entry)
 
-    def _restore_managed(self, target: SlashTarget, name: str) -> dict[str, object]:
+    def _restore_managed(self, target: SlashTarget, name: str) -> SlashCommandSyncEntry:
         command = self.store.require_command(name)
         previous = self.sync_state.load().get(name, {}).get(target.id)
         if previous is None:
@@ -94,9 +97,9 @@ class SlashCommandReviewResolver:
             render_format=target.render_format,
         )
         self.sync_state.add_target(name, record)
-        return self._mutation_payload(name, SlashCommandSyncEntry(target=target.id, path=path, status="synced"))
+        return SlashCommandSyncEntry(target=target.id, path=path, status="synced")
 
-    def _adopt_target(self, target: SlashTarget, name: str) -> dict[str, object]:
+    def _adopt_target(self, target: SlashTarget, name: str) -> SlashCommandSyncEntry:
         path = self._review_file_path(target, name)
         if not path.is_file():
             raise MutationError(f"slash command file not found: {path}", status=404)
@@ -113,17 +116,14 @@ class SlashCommandReviewResolver:
             render_format=target.render_format,
         )
         self.sync_state.add_target(name, record)
-        return self._mutation_payload(name, SlashCommandSyncEntry(target=target.id, path=path, status="synced"))
+        return SlashCommandSyncEntry(target=target.id, path=path, status="synced")
 
-    def _remove_binding(self, target: SlashTarget, name: str) -> dict[str, object]:
+    def _remove_binding(self, target: SlashTarget, name: str) -> SlashCommandSyncEntry:
         previous = self.sync_state.load().get(name, {}).get(target.id)
         if previous is None:
             raise MutationError(f"slash command target is not managed: {target.id}:{name}", status=409)
         self.sync_state.remove_target(name, target.id)
-        return self._mutation_payload(
-            name,
-            SlashCommandSyncEntry(target=target.id, path=previous.path, status="removed"),
-        )
+        return SlashCommandSyncEntry(target=target.id, path=previous.path, status="removed")
 
     def _review_file_path(self, target: SlashTarget, name: str) -> Path:
         previous = self.sync_state.load().get(name, {}).get(target.id)

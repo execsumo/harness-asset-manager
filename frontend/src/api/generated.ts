@@ -4978,6 +4978,11 @@ export interface components {
             description: string;
             /** Metadata */
             metadata?: components["schemas"]["SlashMetadataEntryRequest"][] | null;
+            /**
+             * Preserve Targets
+             * @description Set to true to refresh enabled registered targets and retain existing bindings. Omit targets or set it to null.
+             */
+            preserveTargets?: boolean;
             /** Prompt */
             prompt: string;
             /** Targets */

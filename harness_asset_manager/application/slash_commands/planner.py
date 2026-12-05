@@ -36,10 +36,15 @@ class SlashCommandPlanner:
     def plan_sync(
         self,
         command: SlashCommand,
-        selected: tuple[SlashTarget, ...],
+        selected: tuple[SlashTarget, ...] | None,
         previous: dict[str, SlashCommandSyncRecord],
         all_targets: tuple[SlashTarget, ...],
     ) -> SlashSyncPlan:
+        # At this layer None means refresh the ledger's bindings. An empty tuple
+        # is an explicit sync selection that removes enabled bindings.
+        preserve_targets = selected is None
+        if selected is None:
+            selected = tuple(target for target in all_targets if target.id in previous)
         selected_ids = {target.id for target in selected}
         writes: list[PlannedWrite] = []
         removes: list[PlannedRemove] = []
@@ -66,7 +71,7 @@ class SlashCommandPlanner:
                 if record:
                     keep[target.id] = record
                 continue
-            block = self._write_block(target, path, record)
+            block = self._write_block(target, path, record, require_baseline=preserve_targets)
             if block:
                 blocked.append(block)
                 if record:
@@ -76,6 +81,9 @@ class SlashCommandPlanner:
 
         for target_id, record in previous.items():
             if target_id in selected_ids:
+                continue
+            if preserve_targets:
+                keep[record.target] = record
                 continue
             target = next((candidate for candidate in all_targets if candidate.id == target_id), None)
             if target is None:
@@ -116,6 +124,8 @@ class SlashCommandPlanner:
         target: SlashTarget,
         path: Path,
         record: SlashCommandSyncRecord | None,
+        *,
+        require_baseline: bool,
     ) -> SlashCommandSyncEntry | None:
         if record is None:
             if path.exists():
@@ -134,6 +144,13 @@ class SlashCommandPlanner:
                 path=record.path,
                 status="failed",
                 error=str(error),
+            )
+        if record_path.exists() and require_baseline and not record.content_hash:
+            return SlashCommandSyncEntry(
+                target=target.id,
+                path=record_path,
+                status="blocked_modified_file",
+                error=f"refusing to overwrite managed file without a baseline: {record_path}",
             )
         if record_path.exists() and record.content_hash and hash_file(record_path) != record.content_hash:
             return SlashCommandSyncEntry(

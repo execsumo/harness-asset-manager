@@ -3,8 +3,12 @@ from __future__ import annotations
 import json
 import tomllib
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
+from unittest.mock import patch
 
 from harness_asset_manager.application.mutation_audit import MutationAuditJournal
 from harness_asset_manager.application.slash_commands import (
@@ -31,6 +35,7 @@ from harness_asset_manager.application.slash_commands.sync_state import (
     SlashCommandSyncRecord,
     hash_file,
 )
+from harness_asset_manager.atomic_files import file_lock
 from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness import HarnessKernelService, HarnessSupportStore
 from harness_asset_manager.harness.resolution import resolve_context
@@ -417,6 +422,64 @@ class SlashCommandStoreTests(unittest.TestCase):
                 state_payload["commands"]["code-review"]["codex"]["contentHash"],
                 hash_file(target),
             )
+
+
+class SlashCommandPublicationTests(unittest.TestCase):
+    def test_document_save_and_explicit_sync_publish_in_lock_order(self) -> None:
+        for sync_first in (True, False):
+            with self.subTest(sync_first=sync_first), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _, _, _, ledger, _, mutations = _services(root / "home", root)
+                mutations.create_command(name="demo", description="Demo", prompt="Old", targets=["claude"])
+                claude = ledger.load()["demo"]["claude"].path
+                first_planned = Event()
+                second_waiting = Event()
+                release = Event()
+                plan_sync = mutations.planner.plan_sync
+
+                def pause_first_plan(*args, **kwargs):
+                    if not first_planned.is_set():
+                        first_planned.set()
+                        self.assertTrue(release.wait(5))
+                    return plan_sync(*args, **kwargs)
+
+                @contextmanager
+                def observe_lock(path):
+                    if first_planned.is_set():
+                        second_waiting.set()
+                    with file_lock(path):
+                        yield
+
+                def save():
+                    return mutations.update_command("demo", description="Demo", prompt="New", preserve_targets=True)
+
+                def sync():
+                    return mutations.sync_command("demo", targets=["codex"])
+
+                first, second = (sync, save) if sync_first else (save, sync)
+                with (
+                    patch.object(mutations.planner, "plan_sync", side_effect=pause_first_plan),
+                    patch("harness_asset_manager.application.slash_commands.mutations.file_lock", observe_lock),
+                    ThreadPoolExecutor(max_workers=2) as pool,
+                ):
+                    running_first = pool.submit(first)
+                    try:
+                        self.assertTrue(first_planned.wait(5))
+                        running_second = pool.submit(second)
+                        self.assertTrue(second_waiting.wait(5))
+                    finally:
+                        release.set()
+                    first_result = running_first.result(timeout=5)
+                    second_result = running_second.result(timeout=5)
+                self.assertTrue(first_result["ok"])
+                self.assertTrue(second_result["ok"])
+                save_result = second_result if sync_first else first_result
+                self.assertEqual([row["target"] for row in save_result["sync"]], ["codex" if sync_first else "claude"])
+                records = ledger.load()["demo"]
+                self.assertEqual(set(records), {"codex"})
+                self.assertIn(b"New", records["codex"].path.read_bytes())
+                self.assertEqual(records["codex"].content_hash, hash_file(records["codex"].path))
+                self.assertFalse(claude.exists())
 
 
 class SlashCommandDriftAutoRepairTests(unittest.TestCase):

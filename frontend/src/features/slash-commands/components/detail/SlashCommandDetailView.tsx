@@ -32,7 +32,6 @@ import {
 import type {
   SlashCommandDto,
   SlashTargetDto,
-  SlashTargetId,
 } from "../../api/types";
 import { useSlashCommandsCopy, type SlashCommandsCopy } from "../../i18n";
 import { syncedTargetIds } from "../../model/selectors";
@@ -241,8 +240,6 @@ export function SlashCommandDetailView({
       .filter((e) => e.key.trim().length > 0)
       .map((e) => ({ key: e.key.trim(), value: e.value }));
 
-    const selectedTargets = Array.from(snapshot ? syncedTargetIds(editBaseline) : enabledTargetIds) as SlashTargetId[];
-
     try {
       await updateMutation.mutateAsync({
         name: command.name,
@@ -250,7 +247,7 @@ export function SlashCommandDetailView({
         body: {
           description: finalDesc.trim(),
           prompt: prompt,
-          targets: selectedTargets,
+          preserveTargets: true,
           metadata: metadataPayload,
         },
       });

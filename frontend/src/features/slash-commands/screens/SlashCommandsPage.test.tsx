@@ -20,7 +20,7 @@ describe("SlashCommandsPage", () => {
     vi.unstubAllGlobals();
   });
 
-  it("preserves a Slash Command draft and its reviewed targets when the User store changes", async () => {
+  it("saves a dirty User command after a harness toggle and retains the reviewed store revision", async () => {
     const command = {
       name: "code-review", description: "Review code", prompt: "$ARGUMENTS",
       syncTargets: [{ target: "claude", path: "/user/claude/code-review.md", status: "synced" }],
@@ -28,7 +28,19 @@ describe("SlashCommandsPage", () => {
     let liveCommand = command;
     let revision = "original-command-store";
     const writes = vi.fn();
+    const toggle = vi.fn();
     fetchMock.mockImplementation(createRouteFetchMock([
+      { match: (url, _input, init) => url === "/api/slash-commands/code-review/sync" && init?.method === "POST",
+        response: (_url: string, _input: RequestInfo | URL, init?: RequestInit) => {
+          toggle(JSON.parse(String(init?.body)));
+          liveCommand = {
+            ...liveCommand,
+            syncTargets: [...command.syncTargets, {
+              target: "codex", path: "/user/codex/code-review.md", status: "synced",
+            }],
+          };
+          return okJson({ ok: true, command: liveCommand, sync: [] });
+        } },
       { match: (url, _input, init) => url === "/api/slash-commands/code-review" && init?.method === "PUT",
         response: (_url: string, _input: RequestInfo | URL, init?: RequestInit) => {
           const reviewed = new Headers(init?.headers).get("X-HAM-User-Store-Revision");
@@ -50,10 +62,14 @@ describe("SlashCommandsPage", () => {
     const prompt = screen.getByRole("textbox", { name: "Prompt Body" });
     expect(screen.getByText("Destination: User")).toBeVisible();
     fireEvent.change(prompt, { target: { value: "Reviewed prompt edit" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enable Codex for code-review" }));
+    expect(await screen.findByRole("button", { name: "Disable Codex for code-review" })).toBeVisible();
+    expect(toggle).toHaveBeenCalledWith({ targets: ["claude", "codex"] });
+    expect(prompt).toHaveValue("Reviewed prompt edit");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(writes).toHaveBeenNthCalledWith(1, "original-command-store", expect.objectContaining({
-      prompt: "Reviewed prompt edit", targets: ["claude"],
-    })));
+    await waitFor(() => expect(writes).toHaveBeenNthCalledWith(1, "original-command-store", {
+      description: "Review code", prompt: "Reviewed prompt edit", preserveTargets: true, metadata: [],
+    }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument());
 
     fireEvent.change(prompt, { target: { value: "Old-store draft" } });
@@ -62,9 +78,9 @@ describe("SlashCommandsPage", () => {
     await act(async () => { await queryClient.invalidateQueries({ queryKey: slashCommandKeys.all }); });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/The User store changed.*reopen this User detail/)).toBeVisible();
-    expect(writes).toHaveBeenNthCalledWith(2, "original-command-store", expect.objectContaining({
-      prompt: "Old-store draft", targets: ["claude"],
-    }));
+    expect(writes).toHaveBeenNthCalledWith(2, "original-command-store", {
+      description: "Review code", prompt: "Old-store draft", preserveTargets: true, metadata: [],
+    });
     expect(prompt).toHaveValue("Old-store draft");
     expect(liveCommand.prompt).toBe("Replacement prompt");
 
@@ -72,9 +88,9 @@ describe("SlashCommandsPage", () => {
     expect(prompt).toHaveValue("Replacement prompt");
     fireEvent.change(prompt, { target: { value: "Reviewed replacement prompt" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(writes).toHaveBeenNthCalledWith(3, "replacement-command-store", expect.objectContaining({
-      prompt: "Reviewed replacement prompt", targets: [],
-    })));
+    await waitFor(() => expect(writes).toHaveBeenNthCalledWith(3, "replacement-command-store", {
+      description: "Review code", prompt: "Reviewed replacement prompt", preserveTargets: true, metadata: [],
+    }));
   });
 
   it("creates a command with selected targets", async () => {
@@ -249,7 +265,7 @@ describe("SlashCommandsPage", () => {
     expect(requests[0].body).toEqual({
       description: "Review code carefully",
       prompt: "Review this diff carefully.",
-      targets: ["claude"],
+      preserveTargets: true,
       metadata: [],
     });
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
