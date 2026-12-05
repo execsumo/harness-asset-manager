@@ -85,8 +85,8 @@ export function SlashCommandMatrix({
     [entries, sort],
   );
   const arranged = projectColumns
-    ? arrangeMatrixRows(sortedEntries, entryName, projectOnly, sort, projectColumns)
-    : sortedEntries.map((entry) => ({ kind: "user" as const, entry, name: entryName(entry) }));
+    ? arrangeMatrixRows(sortedEntries, entryName, entryName, projectOnly, sort, projectColumns)
+    : sortedEntries.map((entry) => ({ kind: "user" as const, entry, name: entryName(entry), slug: entryName(entry) }));
   // Review rows are selectable too; bulk actions partition them by the
   // capability they support instead of excluding them from select-all.
   const selectableEntries = sortedEntries.filter((entry) => {

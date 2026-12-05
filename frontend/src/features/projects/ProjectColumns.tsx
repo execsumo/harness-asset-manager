@@ -1,13 +1,14 @@
 import { useQueries } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, Folder } from "lucide-react";
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronUp, Folder, Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { MatrixHarnessIcon } from "../../components/matrix";
+import { OverflowTooltipText } from "../../components/ui/OverflowTooltipText";
 import { UiTooltip } from "../../components/ui/UiTooltip";
 import { isProjectRemote, readProjectInventory, useProjectRegistry } from "./api";
 import { useProjectsCopy } from "./i18n";
-import { ProjectDetailSheet, ProjectDocumentDetail } from "./ProjectEditors";
+import { CreateProjectDocument, ProjectDetailSheet, ProjectDocumentDetail } from "./ProjectEditors";
 import { ProjectUserImport } from "./ProjectEffects";
 import { ProjectInstallForm, ProjectPinnedTransfers } from "./ProjectTransfers";
 import {
@@ -38,9 +39,21 @@ export interface ProjectColumn {
 export interface ProjectOnlyEntry {
   slug: string;
   projects: Project[];
+  /** Frontmatter description of the first copy that has one. */
+  description?: string;
 }
 
 export type ProjectSortKey = { project: string };
+
+/** The slug a Skill row is known by in projects: its package folder, not its display name. */
+export function skillProjectSlug(row: { slug?: string | null; name: string }): string {
+  return row.slug || row.name;
+}
+
+/** Agents: a managed ref is the slug; an unmanaged ref is `<harness>/<slug>`. */
+export function agentProjectSlug(entry: { ref: string }): string {
+  return entry.ref.slice(entry.ref.lastIndexOf("/") + 1);
+}
 
 export function isProjectSortKey(key: unknown): key is ProjectSortKey {
   return typeof key === "object" && key !== null && "project" in key;
@@ -62,7 +75,8 @@ function copyStatus(asset: ProjectAsset): { tone: "warning" | "danger"; label: s
 
 type Overlay =
   | { kind: "copy"; copy: ProjectCopy }
-  | { kind: "install"; slug: string; project: Project };
+  | { kind: "install"; slug: string; project: Project }
+  | { kind: "create"; project: Project };
 
 export interface ProjectColumnsModel {
   family: ProjectAssetFamily;
@@ -74,6 +88,11 @@ export interface ProjectColumnsModel {
   presence: (slug: string, projectId: string) => number;
   openCopy: (copy: ProjectCopy, trigger: HTMLElement) => void;
   openInstall: (slug: string, project: Project, trigger: HTMLElement) => void;
+  /** Whether a new asset can be created in this project right now. */
+  canCreate: (projectId: string) => boolean;
+  /** Whether an empty cell in this project's column can open an install. */
+  canInstall: (projectId: string) => boolean;
+  openCreate: (project: Project, trigger: HTMLElement) => void;
   /** Notices about unreadable or recovering projects; render above the matrix. */
   notices: ReactNode;
   /** The open project detail or install sheet. */
@@ -192,6 +211,10 @@ export function useProjectColumns(
     trigger.current = from;
     setOverlay({ kind: "install", slug, project });
   }, []);
+  const openCreate = useCallback((project: Project, from: HTMLElement) => {
+    trigger.current = from;
+    setOverlay({ kind: "create", project });
+  }, []);
   const close = () => setOverlay(null);
   const restoreFocus = () => {
     if (trigger.current?.isConnected) trigger.current.focus();
@@ -200,6 +223,22 @@ export function useProjectColumns(
 
   const copies = (slug: string, projectId: string) => index.get(projectId)?.get(slug) ?? [];
   const transfersEnabled = registry?.transferWritesAvailable === true;
+
+  // Loaded, writable inventories of one project for this family, one per enabled harness.
+  const writableViews = (projectId: string) => (plan.find(({ project }) => project.id === projectId)?.targets ?? [])
+    .flatMap((target) => {
+      const position = locators.findIndex((entry) => entry.project.id === projectId && entry.target.harness === target.harness);
+      const data = position >= 0 ? queries[position]?.data : undefined;
+      return data && data.family !== "configs" && !data.recoveryRequired ? [{ target, inventory: data }] : [];
+    });
+
+  const overlayViews = overlay && overlay.kind !== "copy" ? writableViews(overlay.project.id) : null;
+  const staleOverlay = overlayViews !== null && (!registry || overlayViews.length === 0);
+  // An install or create sheet whose project lost every usable inventory closes instead of
+  // waiting invisibly and reappearing on a later refetch.
+  useEffect(() => {
+    if (staleOverlay) setOverlay(null);
+  }, [staleOverlay]);
 
   let overlayNode: ReactNode = null;
   if (overlay?.kind === "copy" && registry) {
@@ -211,16 +250,19 @@ export function useProjectColumns(
         copy={current} registry={registry} reader={reader} onClose={close} restoreFocus={restoreFocus} />
     );
   } else if (overlay?.kind === "install" && registry) {
-    const column = plan.find(({ project }) => project.id === overlay.project.id);
-    const views = (column?.targets ?? []).flatMap((target) => {
-      const position = locators.findIndex((entry) => entry.project.id === overlay.project.id && entry.target.harness === target.harness);
-      const data = position >= 0 ? queries[position]?.data : undefined;
-      return data && data.family !== "configs" && !data.recoveryRequired ? [{ target, inventory: data }] : [];
-    });
+    const views = writableViews(overlay.project.id);
     if (views.length) {
       overlayNode = (
         <ProjectInstallSheet key={`${overlay.project.id}:${overlay.slug}`} slug={overlay.slug} project={overlay.project}
           views={views} registry={registry} reader={reader} onClose={close} restoreFocus={restoreFocus} />
+      );
+    }
+  } else if (overlay?.kind === "create" && registry) {
+    const views = writableViews(overlay.project.id);
+    if (views.length) {
+      overlayNode = (
+        <ProjectCreateSheet key={overlay.project.id} project={overlay.project} family={family}
+          views={views} onClose={close} restoreFocus={restoreFocus} />
       );
     }
   }
@@ -235,19 +277,27 @@ export function useProjectColumns(
     projectOnly: (userNames, search, filtersActive) => {
       if (filtersActive) return [];
       const term = search.trim().toLowerCase();
-      const found = new Map<string, Project[]>();
+      const found = new Map<string, ProjectOnlyEntry>();
       for (const { project } of plan) {
         for (const [slug, list] of index.get(project.id) ?? []) {
           if (userNames.has(slug)) continue;
+          const description = list.find(({ asset }) => asset.description)?.asset.description ?? undefined;
           if (term && !slug.toLowerCase().includes(term)
-            && !list.some(({ asset }) => asset.relativePath.toLowerCase().includes(term))) continue;
-          found.set(slug, [...(found.get(slug) ?? []), project]);
+            && !list.some(({ asset }) => asset.relativePath.toLowerCase().includes(term))
+            && !description?.toLowerCase().includes(term)) continue;
+          const entry = found.get(slug) ?? { slug, projects: [] };
+          entry.projects.push(project);
+          entry.description ??= description;
+          found.set(slug, entry);
         }
       }
-      return [...found].map(([slug, inProjects]) => ({ slug, projects: inProjects }));
+      return [...found.values()];
     },
     openCopy,
     openInstall,
+    canCreate: (projectId) => transfersEnabled && writableViews(projectId).length > 0,
+    canInstall: (projectId) => transfersEnabled && writableViews(projectId).length > 0,
+    openCreate,
     notices: notices.length ? <ul className="project-notices" aria-label={copy.notices.label}>{notices}</ul> : null,
     overlay: overlayNode,
   };
@@ -313,6 +363,32 @@ function ProjectInstallSheet({ slug, project, views, registry, reader, onClose, 
   );
 }
 
+function ProjectCreateSheet({ project, family, views, onClose, restoreFocus }: {
+  project: Project;
+  family: ProjectAssetFamily;
+  views: { target: ProjectTarget; inventory: ProjectAssetsInventory }[];
+  onClose: () => void;
+  restoreFocus: () => void;
+}) {
+  const copy = useProjectsCopy();
+  const [harness, setHarness] = useState<ProjectHarness>(views[0].target.harness);
+  const view = views.find(({ target }) => target.harness === harness) ?? views[0];
+  return (
+    <ProjectDetailSheet title={copy.create.title(family)} project={project} target={view.target} onClose={onClose} restoreFocus={restoreFocus}>
+      {views.length > 1 ? (
+        <label className="project-editor__field">{copy.install.harness}
+          <select className="text-input" value={harness} onChange={(event) => setHarness(event.currentTarget.value as ProjectHarness)}>
+            {views.map(({ target }) => <option key={target.harness} value={target.harness}>{projectHarnessLabels[target.harness]}</option>)}
+          </select>
+        </label>
+      ) : null}
+      <CreateProjectDocument key={view.target.harness} project={project} target={view.target}
+        locator={{ scope: view.inventory.scope, harness: view.target.harness, family }}
+        existingSlugs={new Set(view.inventory.items.map(({ locator }) => locator.slug))} onClose={onClose} />
+    </ProjectDetailSheet>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* Matrix pieces                                                               */
 /* -------------------------------------------------------------------------- */
@@ -338,6 +414,14 @@ export function ProjectColumnHeaders({ model, sortKey, direction, onSort }: {
             {active ? direction === "asc" ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" /> : null}
           </button>
         </UiTooltip>
+        {model.canCreate(project.id) ? (
+          <UiTooltip content={copy.create.title(model.family)}>
+            <button type="button" className="matrix-project-header__add" aria-label={copy.create.label(model.family, project.name)}
+              onClick={(event) => model.openCreate(project, event.currentTarget)}>
+              <Plus size={12} aria-hidden="true" />
+            </button>
+          </UiTooltip>
+        ) : null}
       </th>
     );
   });
@@ -392,15 +476,10 @@ function ProjectCell({ model, column, slug, installable }: {
     return <span className="matrix-harness-target" data-state="empty" role="img" aria-label={copy.columns.loading(project.name)}>…</span>;
   }
 
-  const canInstall = installable && column.status === "ready" && column.targets.length > 0;
-  const tooltip = column.status === "unavailable" ? copy.columns.unavailable(project.name, column.reason ?? "")
-    : !column.targets.length ? copy.columns.noHarness(project.name)
-      : !installable ? copy.columns.notInProject(slug, project.name)
-        : model.transfersEnabled ? copy.columns.installTooltip(project.name) : copy.columns.writesOff;
-
-  if (canInstall && model.transfersEnabled) {
+  // Only a project with a loaded, recovery-free inventory for this family can take an install.
+  if (installable && model.canInstall(project.id)) {
     return (
-      <UiTooltip content={tooltip}>
+      <UiTooltip content={copy.columns.installTooltip(project.name)}>
         <button type="button" className="matrix-harness-target matrix-harness-target--interactive" data-state="empty"
           aria-label={copy.columns.install(slug, project.name)}
           onClick={(event) => model.openInstall(slug, project, event.currentTarget)}>—</button>
@@ -408,12 +487,17 @@ function ProjectCell({ model, column, slug, installable }: {
     );
   }
 
-  // Inert, but still focusable so keyboard users reach the explanation.
+  const reason = column.status === "unavailable" ? copy.columns.unavailable(project.name, column.reason ?? "")
+    : !column.targets.length ? copy.columns.noHarness(project.name)
+      : !installable ? null
+        : !model.transfersEnabled ? copy.columns.writesOff
+          : copy.columns.unreadable(project.name);
+  const label = reason ? `${copy.columns.notInProject(slug, project.name)}. ${reason}` : copy.columns.notInProject(slug, project.name);
+  // Not actionable: plain text with one accessible label. The hover tooltip only repeats
+  // the reason visually, so assistive tech is not told twice.
   return (
-    <UiTooltip content={tooltip}>
-      <button type="button" className="matrix-harness-target matrix-project-cell__inert" data-state="empty" aria-disabled="true"
-        aria-label={`${copy.columns.notInProject(slug, project.name)}. ${tooltip}`}
-        onClick={(event) => event.preventDefault()}>—</button>
+    <UiTooltip content={reason ?? copy.columns.notInProject(slug, project.name)}>
+      <span className="matrix-harness-target" data-state="empty" role="img" aria-label={label}>—</span>
     </UiTooltip>
   );
 }
@@ -439,7 +523,9 @@ export function ProjectOnlyMatrixRow({ model, entry, harnessCount }: {
               onClick={(event) => model.openCopy(first, event.currentTarget)}>{entry.slug}</button>
           ) : <span className="matrix-table__name-text">{entry.slug}</span>}
         </div>
-        <p className="matrix-table__description">{copy.columns.projectOnlyDescription(entry.projects.map(({ name }) => name))}</p>
+        <OverflowTooltipText as="p" className="matrix-table__description">
+          {entry.description ?? copy.columns.projectOnlyDescription(entry.projects.map(({ name }) => name))}
+        </OverflowTooltipText>
       </td>
       <td className="matrix-table__cell matrix-table__cell--star" />
       {Array.from({ length: harnessCount }, (_, position) => (
@@ -471,7 +557,9 @@ export function projectMatrixMinWidth(
   return `${MATRIX_FIXED_WIDTH_PX + harnessCount * 52 + model.columns.length * PROJECT_COLUMN_WIDTH_PX + trailingWidthPx}px`;
 }
 
-export type ArrangedRow<T> = { kind: "user"; entry: T; name: string } | { kind: "project"; entry: ProjectOnlyEntry; name: string };
+export type ArrangedRow<T> =
+  | { kind: "user"; entry: T; name: string; slug: string }
+  | { kind: "project"; entry: ProjectOnlyEntry; name: string; slug: string };
 
 const compareNames = (left: string, right: string) => left.localeCompare(right, undefined, { sensitivity: "base" });
 
@@ -481,12 +569,12 @@ const compareNames = (left: string, right: string) => left.localeCompare(right, 
  * coverage) keep project-only rows after the User rows.
  */
 export function arrangeMatrixRows<T>(
-  entries: readonly T[], nameOf: (entry: T) => string, projectOnly: readonly ProjectOnlyEntry[],
-  sort: { key: unknown; direction: "asc" | "desc" }, model: ProjectColumnsModel,
+  entries: readonly T[], nameOf: (entry: T) => string, slugOf: (entry: T) => string,
+  projectOnly: readonly ProjectOnlyEntry[], sort: { key: unknown; direction: "asc" | "desc" }, model: ProjectColumnsModel,
 ): ArrangedRow<T>[] {
-  const users: ArrangedRow<T>[] = entries.map((entry) => ({ kind: "user", entry, name: nameOf(entry) }));
+  const users: ArrangedRow<T>[] = entries.map((entry) => ({ kind: "user", entry, name: nameOf(entry), slug: slugOf(entry) }));
   const projects: ArrangedRow<T>[] = [...projectOnly].sort((left, right) => compareNames(left.slug, right.slug))
-    .map((entry) => ({ kind: "project", entry, name: entry.slug }));
+    .map((entry) => ({ kind: "project", entry, name: entry.slug, slug: entry.slug }));
   const multiplier = sort.direction === "asc" ? 1 : -1;
   if (sort.key === "name") {
     return [...users, ...projects].sort((left, right) => compareNames(left.name, right.name) * multiplier);
@@ -494,7 +582,7 @@ export function arrangeMatrixRows<T>(
   if (isProjectSortKey(sort.key)) {
     const projectId = sort.key.project;
     return [...users, ...projects].sort((left, right) =>
-      (model.presence(right.name, projectId) - model.presence(left.name, projectId)) * multiplier
+      (model.presence(right.slug, projectId) - model.presence(left.slug, projectId)) * multiplier
       || compareNames(left.name, right.name));
   }
   return [...users, ...projects];

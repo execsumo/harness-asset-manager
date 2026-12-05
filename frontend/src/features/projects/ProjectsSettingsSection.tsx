@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { Copy, Folder, FolderInput, FolderOutput, SlidersHorizontal } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 
 import { errorMessage } from "../../api/http";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
@@ -29,7 +29,10 @@ export function ProjectsSettingsSection() {
   const section = useRef<HTMLElement>(null);
   const { hash } = useLocation();
   const { toast } = useToast();
-  const [adding, setAdding] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [addingState, setAdding] = useState(false);
+  // `?add=1` (from the old /settings/projects?add=1 link) opens the Add dialog.
+  const adding = addingState || params.get("add") === "1";
   const [editingId, setEditingId] = useState<string | null>(null);
   const [relinkingId, setRelinkingId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
@@ -63,6 +66,13 @@ export function ProjectsSettingsSection() {
 
   function closeEditor() {
     setAdding(false);
+    if (params.has("add")) {
+      setParams((previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete("add");
+        return next;
+      }, { replace: true });
+    }
     setEditingId(null);
     change.reset();
   }

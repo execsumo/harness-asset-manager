@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import fixture from "../../../../tests/fixtures/projects/mock-responses.json";
@@ -8,7 +8,7 @@ import { MatrixView } from "../skills/components/matrix/MatrixView";
 import type { HarnessColumn, SkillListRow } from "../skills/model/types";
 import type { ProjectActionPreview } from "./actions";
 import type { ProjectInventory, ProjectRegistry } from "./model";
-import { ProjectConfigRows, useProjectConfigs, useProjectColumns } from "./public";
+import { ProjectConfigRows, skillProjectSlug, useProjectConfigs, useProjectColumns } from "./public";
 
 const registry = fixture.registry as ProjectRegistry;
 const [projectA, projectB] = registry.projects;
@@ -52,7 +52,7 @@ function SkillsWithProjects({ rows, search = "", filtersActive = false, onToggle
   onToggleChecked: (ref: string) => void;
 }) {
   const model = useProjectColumns("skills");
-  const projectOnly = model.projectOnly(new Set(rows.map(({ name }) => name)), search, filtersActive);
+  const projectOnly = model.projectOnly(new Set(rows.map(skillProjectSlug)), search, filtersActive);
   return (
     <>
       {model.notices}
@@ -145,6 +145,14 @@ describe("project columns in a family matrix", () => {
     expect(screen.queryByText("Project only")).not.toBeInTheDocument();
   });
 
+  it("matches a Skill by its folder slug, not its display name", async () => {
+    renderSkills({ rows: [{ ...userRow("Demo Skill"), slug: "demo" }] });
+    const copyA = await screen.findByRole("button", { name: "Open demo in Project A (Claude Code)" });
+    expect(copyA.closest("tr")).toHaveTextContent("Demo Skill");
+    expect(bodyRows()).toHaveLength(1);
+    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
+  });
+
   it("shows one logo per harness root that holds the same slug", async () => {
     renderSkills({
       handle: async (input) => String(input) === inventoryPath(projectA.id, "codex") ? okJson({
@@ -178,15 +186,27 @@ describe("project columns in a family matrix", () => {
     expect(await screen.findByRole("dialog", { name: "demo · Project" })).toBeVisible();
   });
 
+  it("subtitles a project-only row with its frontmatter description when one exists", async () => {
+    renderSkills({
+      rows: [userRow("alpha")],
+      handle: async (input) => String(input) === inventoryPath(projectB.id) ? okJson({
+        ...inventoryB, items: [{ ...changedAsset, description: "Reviews diffs before merge" }],
+      }) : undefined,
+    });
+    const row = (await screen.findByText("Project only")).closest("tr") as HTMLElement;
+    expect(await within(row).findByText("Reviews diffs before merge")).toBeVisible();
+    expect(within(row).queryByText(/^In Project/)).not.toBeInTheDocument();
+  });
+
   it("filters project-only rows by search and hides them under User-only filters", async () => {
     const { unmount } = renderSkills({ rows: [userRow("alpha")], search: "zzz" });
     expect(await screen.findByRole("button", { name: "Sort by Project A" })).toBeVisible();
-    await waitFor(() => expect(screen.getAllByRole("button", { name: /^alpha is not in Project/ })).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole("img", { name: /^alpha is not in Project/ })).toHaveLength(2));
     expect(screen.queryByText("Project only")).not.toBeInTheDocument();
     unmount();
 
     const filtered = renderSkills({ rows: [userRow("alpha")], filtersActive: true });
-    await waitFor(() => expect(screen.getAllByRole("button", { name: /^alpha is not in Project/ })).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole("img", { name: /^alpha is not in Project/ })).toHaveLength(2));
     expect(screen.queryByText("Project only")).not.toBeInTheDocument();
     filtered.unmount();
 
@@ -194,15 +214,18 @@ describe("project columns in a family matrix", () => {
     expect(await screen.findByText("Project only")).toBeVisible();
   });
 
-  it("keeps empty cells focusable but inert while project writes are off", async () => {
+  it("renders non-actionable empty cells as plain text with one label while project writes are off", async () => {
     const { fetchMock } = renderSkills({ rows: [userRow("alpha")] });
-    const cell = await screen.findByRole("button", {
+    const cell = await screen.findByRole("img", {
       name: "alpha is not in Project A. Project writes are off — enable in Settings → Projects",
     });
-    expect(cell).toHaveAttribute("aria-disabled", "true");
-    expect(cell).not.toBeDisabled();
+    expect(cell.tagName).toBe("SPAN");
+    expect(cell).not.toHaveAttribute("tabindex");
     expect(cell).toHaveTextContent("—");
     expect(cell).toHaveAttribute("data-state", "empty");
+    // The same em-dash element and class as an empty User harness cell.
+    expect(cell).toHaveClass("matrix-harness-target");
+    expect(screen.queryByRole("button", { name: /^alpha is not in/ })).not.toBeInTheDocument();
     fireEvent.click(cell);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
@@ -233,7 +256,7 @@ describe("project columns in a family matrix", () => {
       handle: async (input) => String(input) === inventoryPath(projectA.id) ? okJson(emptyInventory(projectA.id, "claude")) : undefined,
     });
     expect(await screen.findByRole("button", { name: "Sort by Empty checkout" })).toBeVisible();
-    expect(await screen.findByRole("button", { name: /^demo is not in Empty checkout/ })).toBeVisible();
+    expect(await screen.findByRole("img", { name: /^demo is not in Empty checkout/ })).toBeVisible();
     expect(screen.queryByText("Project only")).not.toBeInTheDocument();
   });
 
@@ -258,7 +281,7 @@ describe("project columns in a family matrix", () => {
     expect(await notices.findByText("Project B · Claude Code: could not load project assets.")).toBeVisible();
     expect(notices.getByText("Project A: Checkout missing.")).toBeVisible();
     expect(notices.getByRole("link", { name: "Open Settings → Projects" })).toHaveAttribute("href", "/settings#projects");
-    expect(screen.getByRole("button", { name: /^demo is not in Project A\. Project A: Checkout missing/ })).toBeVisible();
+    expect(screen.getByRole("img", { name: /^demo is not in Project A\. Project A: Checkout missing/ })).toBeVisible();
     expect(fetchMock.mock.calls.some(([path]) => path === inventoryPath(projectA.id))).toBe(false);
     fireEvent.click(notices.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([path]) => path === inventoryPath(projectB.id))).toHaveLength(2));
@@ -267,6 +290,90 @@ describe("project columns in a family matrix", () => {
 
 describe("project column writes", () => {
   const transferRegistry = { transferWritesAvailable: true };
+
+  it("does not offer an install when no inventory of the project is usable", async () => {
+    renderSkills({
+      rows: [userRow("alpha")],
+      projects: { ...transferRegistry, projects: [projectA, projectB] },
+      handle: async (input) => {
+        const path = String(input);
+        if (path === inventoryPath(projectA.id)) return okJson({ ...inventoryA, recoveryRequired: true });
+        if (path === inventoryPath(projectA.id, "codex")) return okJson({ ...emptyInventory(projectA.id, "codex"), recoveryRequired: true });
+        if (path === inventoryPath(projectB.id) || path === inventoryPath(projectB.id, "codex")) return errorJson("boom");
+        return undefined;
+      },
+    });
+    const cellA = await screen.findByRole("img", { name: /^alpha is not in Project A\. Project A can't take installs/ });
+    expect(await screen.findByRole("img", { name: /^alpha is not in Project B\. Project B can't take installs/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Install alpha/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^New skill in/ })).not.toBeInTheDocument();
+    fireEvent.click(cellA);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("closes an open install sheet when the project's inventory stops being usable", async () => {
+    let recovery = false;
+    const { queryClient } = renderSkills({
+      rows: [userRow("alpha")],
+      projects: { ...transferRegistry, projects: [projectB] },
+      handle: async (input) => {
+        const path = String(input);
+        if (path === inventoryPath(projectB.id)) return okJson({ ...inventoryB, recoveryRequired: recovery });
+        if (path === inventoryPath(projectB.id, "codex")) return okJson({ ...emptyInventory(projectB.id, "codex"), recoveryRequired: recovery });
+        if (path === `${resourceB}/user-sources/claude/skills`) return okJson([]);
+        return undefined;
+      },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Install alpha into Project B" }));
+    expect(await screen.findByRole("dialog", { name: "Install alpha · Project" })).toBeVisible();
+    recovery = true;
+    await act(async () => { await queryClient.invalidateQueries(); });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    recovery = false;
+    await act(async () => { await queryClient.invalidateQueries(); });
+    expect(await screen.findByRole("button", { name: "Install alpha into Project B" })).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("offers a + in each project header only while transfers are on", async () => {
+    const { unmount } = renderSkills();
+    expect(await screen.findByRole("button", { name: "Open demo in Project A (Claude Code)" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^New skill in/ })).not.toBeInTheDocument();
+    unmount();
+
+    renderSkills({ projects: transferRegistry });
+    expect(await screen.findByRole("button", { name: "New skill in Project A" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "New skill in Project B" }).closest("th")).toHaveClass("matrix-table__th--project");
+  });
+
+  it("creates a new asset directly in a project from its column header", async () => {
+    const createPath = `/api/projects/${projectA.id}/edit/claude/skills/new-demo`;
+    const write = vi.fn();
+    renderSkills({
+      projects: { ...transferRegistry, projects: [{ ...projectA, locationRevision: 8 }, projectB] },
+      handle: async (input, init) => {
+        if (String(input) !== createPath) return undefined;
+        write(init?.method, JSON.parse(String(init?.body)));
+        return errorJson("The checkout moved.", { status: 409 });
+      },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "New skill in Project A" }));
+    const sheet = within(await screen.findByRole("dialog", { name: "New Project skill · Project" }));
+    expect(sheet.getByRole("combobox", { name: "Destination harness" })).toHaveValue("claude");
+    fireEvent.change(sheet.getByRole("textbox", { name: "Slug" }), { target: { value: "demo" } });
+    expect(sheet.getByText("This slug already has a Project row for the selected harness.")).toBeVisible();
+    fireEvent.change(sheet.getByRole("textbox", { name: "Slug" }), { target: { value: "new-demo" } });
+    fireEvent.click(sheet.getByRole("button", { name: "Edit skills source" }));
+    const content = "Required skill content";
+    fireEvent.change(sheet.getByRole("textbox", { name: "Source" }), { target: { value: content } });
+    fireEvent.click(sheet.getByRole("button", { name: "Review Project creation" }));
+    const confirm = within(screen.getByRole("dialog", { name: "Create Project file?" }));
+    expect(confirm.getByText("/example/project-a/.claude/skills/new-demo/SKILL.md")).toBeVisible();
+    expect(write).not.toHaveBeenCalled();
+    fireEvent.click(confirm.getByRole("button", { name: "Create in Project" }));
+    expect(await confirm.findByRole("alert")).toHaveTextContent("Open a fresh review for this destination.");
+    expect(write).toHaveBeenCalledExactlyOnceWith("PUT", { content, expectedDigest: null, expectedLocationRevision: 8 });
+  });
 
   it("installs a User asset into a project from its empty cell, after capture and review", async () => {
     const source = { scope: { kind: "user" }, harness: "claude", family: "skills", slug: "demo-copy" };
@@ -319,7 +426,7 @@ describe("project column writes", () => {
       handle: async (input) => String(input) === inventoryPath(projectB.id) ? okJson(emptyInventory(projectB.id, "claude")) : undefined });
     expect(await screen.findByText("Project only")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Install/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^demo is not in Project B/ })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("img", { name: "demo is not in Project B" })).toBeVisible();
   });
 
   it("checks for updates on a pinned copy and applies only after reviewing local changes", async () => {

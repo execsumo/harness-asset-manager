@@ -41,13 +41,20 @@ export default function SettingsPage() {
       ) : null}
 
       {controller.isPending ? (
-        <div className="panel-state">
-          <LoadingSpinner label={copy.loading} />
-        </div>
+        <>
+          <div className="panel-state">
+            <LoadingSpinner label={copy.loading} />
+          </div>
+          {/* Projects read their own registry, so they never wait on /settings. */}
+          <ProjectsSettingsSection />
+        </>
       ) : !controller.data ? (
-        <div className="panel-state">
-          <p className="muted-text">{copy.errors.unableToLoad}</p>
-        </div>
+        <>
+          <div className="panel-state">
+            <p className="muted-text">{copy.errors.unableToLoad}</p>
+          </div>
+          <ProjectsSettingsSection />
+        </>
       ) : (
         <>
           <section className="settings-section">

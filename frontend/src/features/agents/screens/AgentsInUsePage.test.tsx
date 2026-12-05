@@ -105,6 +105,41 @@ describe("AgentsInUsePage", () => {
     fetchMock.mockReset();
   });
 
+  it("matches project copies by agent slug, not by display name", async () => {
+    const projectId = "00000000-0000-4000-8000-00000000000a";
+    const agent = (slug: string) => ({
+      locator: { scope: { kind: "project", projectId }, harness: "claude", family: "agents", slug },
+      relativePath: `.claude/agents/${slug}.md`, pin: null, localStatus: "unmanaged", sourceStatus: "unmapped",
+    });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/agents?include_archived=true") return okJson({
+        ...agentsInUseFixture(),
+        entries: [
+          { ...agentsInUseFixture().entries[0], ref: "code-reviewer", name: "Code Reviewer" },
+          { ...unmanagedAgentsFixture().entries[0], ref: "claude/stray", name: "Stray Agent" },
+        ],
+      });
+      if (url === "/api/projects") return okJson({
+        projects: [{ id: projectId, root: "/example/a", name: "Project A", enabledHarnesses: ["claude"], rootStatus: "available" }],
+        targets: [{ harness: "claude", family: "agents", pathTemplate: ".claude/agents/{slug}.md", preferenceKeys: [], verification: "pending" }],
+        transferWritesAvailable: false,
+      });
+      if (url === `/api/projects/${projectId}/inventory/claude/agents`) return okJson({
+        scope: { kind: "project", projectId }, harness: "claude", family: "agents",
+        items: [agent("code-reviewer"), agent("stray")], recoveryRequired: false, issues: [],
+      });
+      return okJson({});
+    });
+    renderPage();
+    const managed = await screen.findByRole("button", { name: "Open code-reviewer in Project A (Claude Code)" });
+    expect(managed.closest("tr")).toHaveTextContent("Code Reviewer");
+    const unmanaged = screen.getByRole("button", { name: "Open stray in Project A (Claude Code)" });
+    expect(unmanaged.closest("tr")).toHaveTextContent("Stray Agent");
+    // Neither copy is mistaken for a project-only agent.
+    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
+  });
+
   it("shows shared tags with zero counts for an empty inventory", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();

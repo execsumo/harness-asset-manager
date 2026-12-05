@@ -174,6 +174,30 @@ describe("Settings → Projects section", () => {
     expect(await screen.findByText("at /settings#projects")).toBeVisible();
   });
 
+  it("redirects /settings/projects?add=1 to Settings and opens the Add project dialog", async () => {
+    function SettingsProbe() {
+      const location = useLocation();
+      return <><p>{`at ${location.pathname}${location.search}${location.hash}`}</p><ProjectsSettingsSection /></>;
+    }
+    vi.stubGlobal("fetch", vi.fn<FetchHandler>(async (path) => {
+      if (path === "/api/projects/write-settings") return okJson(writeSettings);
+      if (String(path).endsWith("/recovery")) return recoveryResponse();
+      return okJson(registry);
+    }));
+    renderWithAppProviders(
+      <Routes>
+        {getProjectRouteElements()}
+        <Route path="/settings" element={<SettingsProbe />} />
+      </Routes>,
+      { route: `${LEGACY_PROJECT_SETTINGS_PATH}?add=1` },
+    );
+    expect(await screen.findByText("at /settings?add=1#projects")).toBeVisible();
+    const dialog = within(await screen.findByRole("dialog", { name: "Add project" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByText(/^at \/settings(?!\?add)/)).toBeVisible();
+  });
+
   it("sends old project workspace links to the family page", async () => {
     renderWithAppProviders(
       <Routes>

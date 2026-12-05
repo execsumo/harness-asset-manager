@@ -9,7 +9,7 @@ import {
 } from "../../../../components/matrix";
 import { UiTooltip } from "../../../../components/ui/UiTooltip";
 import {
-  arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, ProjectColumnHeaders, ProjectOnlyMatrixRow,
+  arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, skillProjectSlug, ProjectColumnHeaders, ProjectOnlyMatrixRow,
   type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey,
 } from "../../../projects/public";
 import { MatrixRow } from "./MatrixRow";
@@ -77,8 +77,8 @@ export function MatrixView({
     [rows, sort],
   );
   const arranged = projectColumns
-    ? arrangeMatrixRows(sortedRows, (row) => row.name, projectOnly, sort, projectColumns)
-    : sortedRows.map((row) => ({ kind: "user" as const, entry: row, name: row.name }));
+    ? arrangeMatrixRows(sortedRows, (row) => row.name, skillProjectSlug, projectOnly, sort, projectColumns)
+    : sortedRows.map((row) => ({ kind: "user" as const, entry: row, name: row.name, slug: skillProjectSlug(row) }));
   // Every visible row participates in selection. Bulk actions decide which
   // selected rows they can act on rather than hiding rows from select-all.
   const selectableRows = sortedRows.filter(

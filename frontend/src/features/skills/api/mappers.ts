@@ -43,6 +43,7 @@ function mapSkillRow(dto: SkillTableRowDto): SkillListRow {
   return {
     skillRef: dto.skillRef,
     name: dto.name,
+    slug: dto.slug ?? null,
     description: dto.description,
     archived: dto.archived ?? false,
     displayStatus: dto.displayStatus,

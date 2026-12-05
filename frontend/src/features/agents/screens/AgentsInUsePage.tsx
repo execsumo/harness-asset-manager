@@ -1,7 +1,7 @@
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import "../agents.css";
-import { useProjectColumns } from "../../projects/public";
+import { agentProjectSlug, useProjectColumns } from "../../projects/public";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -196,7 +196,7 @@ export default function AgentsInUsePage() {
   const filtersActive = search !== "" || statusFilter !== "all" || harnessParam != null || selectedTags.length > 0;
   const isReviewView = statusFilter === "untracked";
   const projectColumns = useProjectColumns("agents");
-  const userAgentNames = useMemo(() => new Set((inventory?.entries ?? []).map((entry) => entry.name)), [inventory]);
+  const userAgentNames = useMemo(() => new Set((inventory?.entries ?? []).map(agentProjectSlug)), [inventory]);
   const projectOnly = projectColumns.projectOnly(
     userAgentNames, search, statusFilter !== "all" || harnessParam != null || selectedTags.length > 0,
   );

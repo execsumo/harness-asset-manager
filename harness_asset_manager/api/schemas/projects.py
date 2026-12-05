@@ -165,6 +165,7 @@ class ProjectAsset(ProjectModel):
     availableRevision: Digest | None = None
     reason: str | None = None
     resyncAvailable: StrictBool = Field(default_factory=bool)
+    description: str | None = None
 
 
 class ProjectInventoryIssue(ProjectModel):

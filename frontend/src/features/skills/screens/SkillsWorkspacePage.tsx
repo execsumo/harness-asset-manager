@@ -37,7 +37,7 @@ import { pendingToggleHarnessesForSkill } from "../model/pending";
 import { useSkillsWorkspaceController } from "../model/use-skills-workspace-controller";
 import { skillStatusConcept } from "../../../lib/product-language";
 import { useDisplayPreferences } from "../../settings/public";
-import { useProjectColumns } from "../../projects/public";
+import { skillProjectSlug, useProjectColumns } from "../../projects/public";
 
 const STATUS_VALUES: SkillsStatusFilter[] = ["all", "enabled", "all-harnesses", "off", "untracked", "archived"];
 
@@ -393,7 +393,7 @@ export default function SkillsWorkspacePage() {
     : EMPTY_PENDING_TOGGLE_HARNESSES;
 
   const projectColumns = useProjectColumns("skills");
-  const userSkillNames = useMemo(() => new Set((data?.rows ?? []).map((row) => row.name)), [data]);
+  const userSkillNames = useMemo(() => new Set((data?.rows ?? []).map(skillProjectSlug)), [data]);
   const projectOnly = projectColumns.projectOnly(
     userSkillNames,
     filters.search,

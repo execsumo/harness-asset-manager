@@ -255,7 +255,7 @@ ham skills list --json | jq -r '.rows[] | select(.displayStatus=="Unmanaged") | 
 
 ### Project and User assets
 
-On the machine running HAM, open **Settings → Projects** and choose **Add project**. Enter the absolute path to an existing local Git checkout and select its harnesses. Every registered project then appears as an extra column, after the harness columns, on the **Skills**, **Agents**, and **Slash Commands** pages. A project cell shows the logo of each harness whose project folder holds an asset with that name, with a status dot when the copy is modified, has an update, collides, or is invalid. Assets that exist only in projects get their own row, marked **Project only**, and are not included in User bulk actions. On **Configs**, each project's supported preference file appears as a row below the harness configs. Select a filled cell or a project config row to open that project copy; check the **Destination** line before saving.
+On the machine running HAM, open **Settings → Projects** and choose **Add project**. Enter the absolute path to an existing local Git checkout and select its harnesses. Every registered project then appears as an extra column, after the harness columns, on the **Skills**, **Agents**, and **Slash Commands** pages. A project cell shows the logo of each harness whose project folder holds an asset with that name, with a status dot when the copy is modified, has an update, collides, or is invalid. Assets that exist only in projects get their own row, marked **Project only** and subtitled with their frontmatter description, and are not included in User bulk actions. While asset transfers are on, the **+** in a project column header creates a new asset directly in that project. On **Configs**, each project's supported preference file appears as a row below the harness configs. Select a filled cell or a project config row to open that project copy; check the **Destination** line before saving.
 
 | Harness | Supported Project assets |
 | --- | --- |
@@ -266,7 +266,7 @@ Project write capabilities are local and off by default. Run `ham project-writes
 
 | Capability | Enable | Disable |
 | --- | --- | --- |
-| Edit, install, update, and resync Project asset files | `--enable-project-transfers` | `--disable-project-transfers` |
+| Create, edit, install, update, and resync Project asset files | `--enable-project-transfers` | `--disable-project-transfers` |
 | Import a Project asset into the User library | `--enable-project-user-imports` | `--disable-project-user-imports` |
 | Edit the supported Project preferences or copy them between supported scopes | `--enable-project-preference-copies` | `--disable-project-preference-copies` |
 

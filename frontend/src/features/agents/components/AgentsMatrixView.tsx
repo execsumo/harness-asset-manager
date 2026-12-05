@@ -21,7 +21,7 @@ import {
   type AgentSortState,
 } from "../model/selectors";
 import {
-  arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, ProjectColumnCells, ProjectColumnHeaders, ProjectOnlyMatrixRow,
+  agentProjectSlug, arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, ProjectColumnCells, ProjectColumnHeaders, ProjectOnlyMatrixRow,
   type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey,
 } from "../../projects/public";
 import { AgentsHarnessLogoStack } from "./AgentsHarnessLogoStack";
@@ -80,8 +80,8 @@ export function AgentsMatrixView({
     [entries, columns, sort],
   );
   const arranged = projectColumns
-    ? arrangeMatrixRows(sortedEntries, (entry) => entry.name, projectOnly, sort, projectColumns)
-    : sortedEntries.map((entry) => ({ kind: "user" as const, entry, name: entry.name }));
+    ? arrangeMatrixRows(sortedEntries, (entry) => entry.name, agentProjectSlug, projectOnly, sort, projectColumns)
+    : sortedEntries.map((entry) => ({ kind: "user" as const, entry, name: entry.name, slug: agentProjectSlug(entry) }));
   const selectableEntries = sortedEntries.filter(
     (entry) => !pendingAgentKeys.has(entry.ref),
   );
@@ -308,7 +308,7 @@ function AgentsMatrixRow({
           </td>
         );
       })}
-      {projectColumns ? <ProjectColumnCells model={projectColumns} slug={entry.name} installable={!entry.archived && !isUntracked} /> : null}
+      {projectColumns ? <ProjectColumnCells model={projectColumns} slug={agentProjectSlug(entry)} installable={!entry.archived && !isUntracked} /> : null}
       <td className="matrix-table__cell matrix-table__cell--compact">
         <AgentsHarnessLogoStack bindings={entry.bindings} columns={columns} />
       </td>

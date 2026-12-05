@@ -144,9 +144,10 @@ export default function SlashCommandsPage() {
     () => new Set(controller.entries.map((entry) => (entry.kind === "managed" ? entry.command.name : entry.review.name))),
     [controller.entries],
   );
-  const projectOnly = projectColumns.projectOnly(
+  // Without the User list, every project command would look project-only.
+  const projectOnly = controller.query.isSuccess ? projectColumns.projectOnly(
     userCommandNames, search, statusFilter !== "all" || harnessParam != null || selectedTags.length > 0,
-  );
+  ) : [];
 
   useEffect(() => {
     setSelectedRefs((current) => {
@@ -316,7 +317,7 @@ export default function SlashCommandsPage() {
           starredFilterActive={starredFilterActive}
           onToggleStarredFilter={onToggleStarredFilter}
         />
-      ) : hasData ? (
+      ) : controller.query.isError ? null : hasData ? (
         <div className="empty-panel">
           <h3 className="empty-panel__title">{statusFilter === "untracked" ? copy.review.emptyTitle : common.status.noMatches}</h3>
           <p className="empty-panel__body">{statusFilter === "untracked" ? copy.review.emptyBody : copy.inUse.unableToLoad}</p>

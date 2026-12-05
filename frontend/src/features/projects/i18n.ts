@@ -1,3 +1,5 @@
+const familyNoun = { skills: "skill", agents: "agent", slash_commands: "slash command" } as const;
+
 const englishProjectsCopy = {
   columns: {
     sortBy: (name: string) => `Sort by ${name}`,
@@ -7,6 +9,7 @@ const englishProjectsCopy = {
     installTooltip: (project: string) => `Install into ${project}`,
     notInProject: (slug: string, project: string) => `${slug} is not in ${project}`,
     writesOff: "Project writes are off — enable in Settings → Projects",
+    unreadable: (project: string) => `${project} can't take installs until its assets load and any recovery is done`,
     loading: (project: string) => `Loading ${project}`,
     unavailable: (project: string, reason: string) => `${project}: ${reason}`,
     noHarness: (project: string) => `No enabled harness in ${project} supports this asset type`,
@@ -29,6 +32,10 @@ const englishProjectsCopy = {
     status: "Project",
     open: "Open",
     openLabel: (project: string, harness: string) => `Open ${project} ${harness} preferences`,
+  },
+  create: {
+    title: (family: "skills" | "agents" | "slash_commands") => `New Project ${familyNoun[family]}`,
+    label: (family: "skills" | "agents" | "slash_commands", project: string) => `New ${familyNoun[family]} in ${project}`,
   },
   install: {
     title: (slug: string) => `Install ${slug}`,
@@ -72,7 +79,7 @@ const englishProjectsCopy = {
     capabilities: {
       transfers: {
         title: "Asset transfers",
-        description: "Edit, install, update, and resync asset files in project checkouts.",
+        description: "Create, edit, install, update, and resync asset files in project checkouts.",
       },
       userImports: {
         title: "Imports to User",

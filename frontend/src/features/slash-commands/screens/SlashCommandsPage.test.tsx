@@ -18,6 +18,31 @@ describe("SlashCommandsPage", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows neither the empty state nor project-only rows when the User list fails to load", async () => {
+    const projectId = "00000000-0000-4000-8000-00000000000a";
+    fetchMock.mockImplementation(createRouteFetchMock([
+      { match: /^\/api\/slash-commands/, response: errorJson("Slash commands are unavailable.") },
+      { match: "/api/projects", response: {
+        projects: [{ id: projectId, root: "/example/a", name: "Project A", enabledHarnesses: ["claude"], rootStatus: "available" }],
+        targets: [{ harness: "claude", family: "slash_commands", pathTemplate: ".claude/commands/{slug}.md", preferenceKeys: [], verification: "pending" }],
+        transferWritesAvailable: false,
+      } },
+      { match: `/api/projects/${projectId}/inventory/claude/slash_commands`, response: {
+        scope: { kind: "project", projectId }, harness: "claude", family: "slash_commands", recoveryRequired: false, issues: [],
+        items: [{
+          locator: { scope: { kind: "project", projectId }, harness: "claude", family: "slash_commands", slug: "cleanup" },
+          relativePath: ".claude/commands/cleanup.md", pin: null, localStatus: "unmanaged", sourceStatus: "unmapped",
+        }],
+      } },
+    ], () => okJson({})));
+    renderWithAppProviders(<SlashCommandsPage />);
+    expect(await screen.findByText("Slash commands are unavailable.")).toBeVisible();
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/inventory/claude/slash_commands"))).toBe(true));
+    expect(screen.queryByText("No slash commands yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
   it("creates a command with selected targets", async () => {
     const requests: Array<{ url: string; body: unknown }> = [];
     fetchMock.mockImplementation(

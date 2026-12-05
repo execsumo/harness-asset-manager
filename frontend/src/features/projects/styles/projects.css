@@ -135,6 +135,37 @@
     min-width: 0;
   }
 
+  .matrix-table__th--project:has(.matrix-project-header__add) .matrix-project-header {
+    max-width: calc(100% - 24px);
+  }
+
+  .matrix-project-header__add {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    margin-left: 2px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-text-muted);
+    vertical-align: middle;
+    cursor: pointer;
+  }
+
+  .matrix-project-header__add:hover,
+  .matrix-project-header__add:focus-visible {
+    color: var(--color-accent);
+    background: var(--color-surface-raised);
+    outline: none;
+  }
+
+  .matrix-project-header__add:focus-visible {
+    box-shadow: var(--focus-ring);
+  }
+
   .matrix-project-header__icon {
     flex-shrink: 0;
   }
@@ -184,11 +215,6 @@
     background: var(--color-danger);
   }
 
-  .matrix-project-cell__inert {
-    cursor: default;
-  }
-
-  .matrix-project-cell__inert:focus-visible,
   .matrix-harness-target--interactive[data-state="empty"]:focus-visible {
     box-shadow: var(--focus-ring);
   }

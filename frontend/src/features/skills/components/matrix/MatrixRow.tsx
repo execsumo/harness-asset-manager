@@ -13,7 +13,7 @@ import type {
   SkillListRow,
 } from "../../model/types";
 import { SkillMatrixHarnessCell } from "./SkillMatrixHarnessCell";
-import { ProjectColumnCells, type ProjectColumnsModel } from "../../../projects/public";
+import { ProjectColumnCells, skillProjectSlug, type ProjectColumnsModel } from "../../../projects/public";
 import { skillStatusConcept } from "../../../../lib/product-language";
 import { agentLabel } from "../../../../lib/agent-label";
 import { hermesBotLabel, hermesBotScopes } from "../../model/hermesTargets";
@@ -186,7 +186,7 @@ export function MatrixRow({
         );
       })}
 
-      {projectColumns ? <ProjectColumnCells model={projectColumns} slug={row.name} installable={!row.archived && !isUntracked} /> : null}
+      {projectColumns ? <ProjectColumnCells model={projectColumns} slug={skillProjectSlug(row)} installable={!row.archived && !isUntracked} /> : null}
 
       <td className="matrix-table__cell matrix-table__cell--compact">
         <HarnessChipStack cells={row.cells} />
