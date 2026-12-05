@@ -1,8 +1,7 @@
-import { useProjectFamilyView } from "../../projects/ProjectWorkspace";
-import { useAssetWorkspace, useFamilySearch } from "../../projects/workspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import "../agents.css";
+import { agentProjectSlug, useProjectColumns } from "../../projects/public";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -61,12 +60,6 @@ function statusLabel(status: AgentsStatusFilter): string {
 
 /** Unified Agents inventory. The status filter is URL-backed for deep links. */
 export default function AgentsInUsePage() {
-  const { projectId } = useAssetWorkspace();
-  return <AgentsInUsePageContent key={projectId ?? "user"} />;
-}
-
-function AgentsInUsePageContent() {
-  const { scope } = useAssetWorkspace();
   const {
     status,
     inventory,
@@ -81,7 +74,7 @@ function AgentsInUsePageContent() {
     deleteMutation,
   } = useAgentsController();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [search, setSearch] = useFamilySearch();
+  const [search, setSearch] = useState("");
   const archiveMutation = useSetAgentArchivedMutation();
   const [selectedRefs, setSelectedRefs] = useState<ReadonlySet<string>>(() => new Set());
   const [adoptingSelected, setAdoptingSelected] = useState(false);
@@ -94,10 +87,6 @@ function AgentsInUsePageContent() {
   const [adoptionSkips, setAdoptionSkips] = useState<AdoptAllResponse["skipped"]>([]);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [detailRef, setDetailRef] = useState<string | null>(null);
-  useEffect(() => {
-    setDetailRef(null);
-    setDetailNotice(null);
-  }, [scope]);
   const common = useCommonCopy();
   const { toast } = useToast();
   const setTagsMutation = useSetAgentTagsMutation();
@@ -206,6 +195,11 @@ function AgentsInUsePageContent() {
   const isReady = status === "success" && Boolean(inventory);
   const filtersActive = search !== "" || statusFilter !== "all" || harnessParam != null || selectedTags.length > 0;
   const isReviewView = statusFilter === "untracked";
+  const projectColumns = useProjectColumns("agents");
+  const userAgentNames = useMemo(() => new Set((inventory?.entries ?? []).map(agentProjectSlug)), [inventory]);
+  const projectOnly = projectColumns.projectOnly(
+    userAgentNames, search, statusFilter !== "all" || harnessParam != null || selectedTags.length > 0,
+  );
 
   useEffect(() => {
     setSelectedRefs((current) => {
@@ -331,8 +325,8 @@ function AgentsInUsePageContent() {
   }, [adoptMutation, conflict]);
 
   const clearFilters = useCallback(() => {
+    setSearch("");
     const params = new URLSearchParams(searchParams);
-    params.delete("q");
     params.delete("status");
     params.delete("harness");
     params.delete("tag");
@@ -400,19 +394,17 @@ function AgentsInUsePageContent() {
     [entries, handleToggleHarness, inventory?.columns, selectedRefs],
   );
 
-  const projectView = useProjectFamilyView("agents", { search, status: statusFilter, harness: harnessParam, hasUserMetadataFilter: selectedTags.length > 0, onClearFilters: clearFilters });
-
   return (
     <>
       <div className="page-chrome">
         <PageHeader
           title="Agents"
-          subtitle={!projectView.showUser ? undefined : isReviewView
+          subtitle={isReviewView
             ? "Agents found in your harness configs that harness-asset-manager does not yet track."
             : totalManaged > 0
               ? `Managing ${totalManaged} agent${totalManaged === 1 ? "" : "s"}`
               : "Browse, enable, and adopt agents across your harnesses."}
-          actions={projectView.showUser ? (
+          actions={
             <>
               {isReviewView ? (
                 <button
@@ -435,10 +427,9 @@ function AgentsInUsePageContent() {
                 </button>
               )}
             </>
-          ) : undefined}
+          }
         />
-        {projectView.controls}
-        {hasData || projectView.projectId ? (
+        {hasData || projectColumns.columns.length > 0 ? (
           <>
             <FilterBar
               searchPlaceholder="Search agents by name or description..."
@@ -476,11 +467,11 @@ function AgentsInUsePageContent() {
         />
       </div>
 
-      {projectView.showUser && actionErrorMessage ? <ErrorBanner message={actionErrorMessage} onDismiss={clearActionError} /> : null}
-      {projectView.showUser && errorMessage ? <ErrorBanner message={errorMessage} onDismiss={() => setErrorMessage("")} /> : null}
-      {projectView.showUser && !isReviewView && inventoryIssueMessage ? <ErrorBanner message={inventoryIssueMessage} /> : null}
+      {actionErrorMessage ? <ErrorBanner message={actionErrorMessage} onDismiss={clearActionError} /> : null}
+      {errorMessage ? <ErrorBanner message={errorMessage} onDismiss={() => setErrorMessage("")} /> : null}
+      {!isReviewView && inventoryIssueMessage ? <ErrorBanner message={inventoryIssueMessage} /> : null}
 
-      {projectView.showUser && adoptionSkips.length > 0 ? (
+      {adoptionSkips.length > 0 ? (
         <div className="agent-issues agent-adoption-skips">
           <details open>
             <summary className="agent-issues__title">
@@ -498,7 +489,7 @@ function AgentsInUsePageContent() {
         </div>
       ) : null}
 
-      {projectView.showUser && isReviewView && inventory?.issues?.length ? (
+      {isReviewView && inventory?.issues?.length ? (
         <div className="agent-issues">
           <h3 className="agent-issues__title">Bindings that need attention</h3>
           <ul className="agent-issues__list">
@@ -512,7 +503,7 @@ function AgentsInUsePageContent() {
         </div>
       ) : null}
 
-      {projectView.showUser && isReviewView && inventory?.recentRepairs?.length ? (
+      {isReviewView && inventory?.recentRepairs?.length ? (
         <div className="agent-issues agent-repairs">
           <h3 className="agent-issues__title">Recent automatic repairs</h3>
           <ul className="agent-issues__list">
@@ -531,31 +522,31 @@ function AgentsInUsePageContent() {
         </div>
       ) : null}
 
-      {projectView.projectChrome}
-      {projectView.showUser && isInitialLoading ? (
+      {projectColumns.notices}
+      {isInitialLoading ? (
         <div className="panel-state"><LoadingSpinner size="md" label="Loading agents" /></div>
-      ) : projectView.showUser && status === "error" ? (
+      ) : status === "error" ? (
         <div className="panel-state">{queryErrorMessage || "Unable to load agents"}</div>
-      ) : null}
-      {projectView.rows.length > 0 || (projectView.showUser && isReady && entries.length > 0) ? (
-        <AgentsMatrixView
-          entries={projectView.showUser ? entries : []}
-          projectRows={projectView.rows}
-          columns={inventory?.columns ?? []}
-          pendingAgentKeys={new Set(pendingRef ? [pendingRef] : [])}
-          pendingPerHarnessKeys={pendingPerHarnessKeys}
-          checkedRefs={selectedRefs}
-          onOpenDetail={setDetailRef}
-          onToggleChecked={toggleSelected}
-          onEnableHarness={(ref, harness) => void handleToggleHarness(ref, harness, false)}
-          onDisableHarness={(ref, harness) => void handleToggleHarness(ref, harness, true)}
-          onAdopt={(ref) => void handleAdopt(ref)}
-          onToggleStar={handleToggleStar}
-          starredFilterActive={starredFilterActive}
-          onToggleStarredFilter={onToggleStarredFilter}
-        />
-      ) : projectView.showUser && isReady ? (
-        hasData ? (
+      ) : isReady && inventory ? (
+        entries.length > 0 || projectOnly.length > 0 ? (
+          <AgentsMatrixView
+            projectColumns={projectColumns}
+            projectOnly={projectOnly}
+            entries={entries}
+            columns={inventory.columns}
+            pendingAgentKeys={new Set(pendingRef ? [pendingRef] : [])}
+            pendingPerHarnessKeys={pendingPerHarnessKeys}
+            checkedRefs={selectedRefs}
+            onOpenDetail={setDetailRef}
+            onToggleChecked={toggleSelected}
+            onEnableHarness={(ref, harness) => void handleToggleHarness(ref, harness, false)}
+            onDisableHarness={(ref, harness) => void handleToggleHarness(ref, harness, true)}
+            onAdopt={(ref) => void handleAdopt(ref)}
+            onToggleStar={handleToggleStar}
+            starredFilterActive={starredFilterActive}
+            onToggleStarredFilter={onToggleStarredFilter}
+          />
+        ) : hasData ? (
           <div className="empty-panel">
             <h3 className="empty-panel__title">{isReviewView ? "No agents need review" : common.status.noMatches}</h3>
             <p className="empty-panel__body">
@@ -582,11 +573,10 @@ function AgentsInUsePageContent() {
         )
       ) : null}
 
-      {projectView.empty}
-      {projectView.projectDetail}
-      <CreateAgentDialog open={projectView.showUser && createDialogOpen} onOpenChange={setCreateDialogOpen} />
+      {projectColumns.overlay}
+      <CreateAgentDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen} />
       <AgentDetailModal
-        open={projectView.showUser && !projectView.projectDetail && Boolean(detailRef)}
+        open={Boolean(detailRef)}
         agentRef={detailRef}
         notice={detailNotice}
         onDismissNotice={() => setDetailNotice(null)}
@@ -601,7 +591,7 @@ function AgentsInUsePageContent() {
         }}
       />
 
-      {projectView.showUser && selectedCount > 0 ? (
+      {selectedCount > 0 ? (
         <BulkActionBar
           selectedCount={selectedCount}
           pending={pendingSelectedAction}

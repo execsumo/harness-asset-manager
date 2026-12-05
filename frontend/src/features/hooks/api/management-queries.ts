@@ -25,10 +25,9 @@ import { HOOKS_GC_TIME_MS, HOOKS_INVENTORY_REFETCH_INTERVAL_MS, HOOKS_STALE_TIME
 export { invalidateHooksQueries } from "./invalidation";
 export { hooksManagementKeys } from "./keys";
 
-export function useHooksInventoryQuery(enabled = true) {
+export function useHooksInventoryQuery() {
   return useQuery({
     queryKey: hooksManagementKeys.inventory(),
-    enabled,
     queryFn: fetchHooksInventory,
     refetchInterval: HOOKS_INVENTORY_REFETCH_INTERVAL_MS,
     ...queryPolicy(HOOKS_STALE_TIME_MS, HOOKS_GC_TIME_MS),

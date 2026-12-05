@@ -14,7 +14,7 @@ export interface SkillTagOption {
 
 export interface SkillTagSourceItem {
   skillRef?: string;
-  slug?: string;
+  slug?: string | null;
   displayStatus?: string;
   tags?: string[];
 }

@@ -6,10 +6,10 @@ import { Loader2, X } from "lucide-react";
 import {
   useCreateAgentMutation,
   useAgentsInventoryQuery,
-  useAgentMcpOptionsQuery,
   useHermesOptionsQuery,
 } from "../api/queries";
 import { useSettingsQuery } from "../../settings/public";
+import { useMcpInventoryQuery } from "../../mcp/public";
 import { useSkillsListQuery } from "../../skills/public";
 import { useToast } from "../../../components/Toast";
 import { ErrorBanner } from "../../../components/ErrorBanner";
@@ -68,7 +68,7 @@ function CreateAgentForm({ onOpenChange }: Pick<CreateAgentDialogProps, "onOpenC
   const { toast } = useToast();
   const createMutation = useCreateAgentMutation();
   const settingsQuery = useSettingsQuery();
-  const mcpInventoryQuery = useAgentMcpOptionsQuery();
+  const mcpInventoryQuery = useMcpInventoryQuery();
   const inventoryQuery = useAgentsInventoryQuery();
   const hermesOptionsQuery = useHermesOptionsQuery();
   const skillsListQuery = useSkillsListQuery();

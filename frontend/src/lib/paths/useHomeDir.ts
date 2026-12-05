@@ -2,7 +2,6 @@ import { createContext, useContext } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchJson } from "../../api/http";
-import { userReadKey, userReadPath } from "../../api/snapshot";
 import { queryPolicy } from "../query";
 import { formatHomePath } from "./formatHomePath";
 
@@ -27,11 +26,11 @@ export const homeDirKeys = {
 export const HomeDirContext = createContext<string | null>(null);
 
 /** Fetches the home dir once and supplies it to {@link useHomeDir}. */
-export function useHomeDirQuery(snapshot = false): string | null {
+export function useHomeDirQuery(): string | null {
   const query = useQuery({
-    queryKey: userReadKey(homeDirKeys.all, snapshot),
+    queryKey: homeDirKeys.all,
     queryFn: async () => {
-      const health = await fetchJson<HealthPayload>(userReadPath("/health", snapshot));
+      const health = await fetchJson<HealthPayload>("/health");
       return health.homeDir ?? null;
     },
     ...queryPolicy(HOME_DIR_STALE_TIME_MS, HOME_DIR_GC_TIME_MS),

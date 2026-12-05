@@ -5748,6 +5748,17 @@
             ],
             "title": "Availablerevision"
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "localStatus": {
             "enum": [
               "unmanaged",
@@ -7975,6 +7986,17 @@
           "skillRef": {
             "title": "Skillref",
             "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
           },
           "tags": {
             "items": {

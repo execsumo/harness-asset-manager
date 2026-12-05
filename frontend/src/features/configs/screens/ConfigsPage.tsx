@@ -1,5 +1,3 @@
-import { useProjectFamilyView } from "../../projects/ProjectWorkspace";
-import { useAssetWorkspace, useFamilySearch } from "../../projects/workspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -18,6 +16,7 @@ import { ConfigsSummaryStrip } from "../components/ConfigsSummaryStrip";
 import { ConfigsTable } from "../components/ConfigsTable";
 import { ConfigsDrawer } from "../components/ConfigsDrawer";
 import { useConfigsCopy } from "../i18n";
+import { useProjectConfigs } from "../../projects/public";
 import { reportFailure, useSingleFlight, type ConfigActionError } from "../model/action-errors";
 import {
   filterConfigsRows,
@@ -38,14 +37,9 @@ const STATUSES: ReadonlySet<string> = new Set<ConfigStatus>([
 ]);
 
 export default function ConfigsPage() {
-  const { projectId } = useAssetWorkspace();
-  return <ConfigsPageContent key={projectId ?? "user"} />;
-}
-
-function ConfigsPageContent() {
   const copy = useConfigsCopy();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [search, setSearch] = useFamilySearch();
+  const [search, setSearch] = useState("");
 
   const configsQuery = useConfigsListQuery();
   // Harness labels and logos live on the settings payload; the configs endpoint
@@ -119,8 +113,8 @@ function ConfigsPageContent() {
   );
 
   const clearFilters = useCallback(() => {
+    setSearch("");
     patchParams((params) => {
-      params.delete("q");
       params.delete(STATUS_PARAM);
       params.delete("tag");
     });
@@ -140,8 +134,7 @@ function ConfigsPageContent() {
 
   const selectedRow = rows.find((row) => row.harness === selectedHarness) ?? null;
   const filtersActive = search !== "" || status !== "all" || selectedTags.length > 0;
-
-  const projectView = useProjectFamilyView("configs", { search, status, hasUserMetadataFilter: selectedTags.length > 0, onClearFilters: clearFilters });
+  const projectConfigs = useProjectConfigs({ search, filtersActive: status !== "all" || selectedTags.length > 0 });
 
   return (
     <>
@@ -150,7 +143,7 @@ function ConfigsPageContent() {
           title={copy.title}
           subtitle={copy.subtitle}
           actions={
-            projectView.showUser && summary.managed > 0 ? (
+            summary.managed > 0 ? (
               <button
                 type="button"
                 className="action-pill action-pill--md action-pill--accent"
@@ -169,10 +162,9 @@ function ConfigsPageContent() {
             ) : null
           }
         />
-        {projectView.controls}
-        {configsQuery.data || projectView.projectId ? (
+        {configsQuery.data ? (
           <>
-            {projectView.showUser ? <ConfigsSummaryStrip summary={summary} activeStatus={status} onSelect={setStatus} /> : null}
+            <ConfigsSummaryStrip summary={summary} activeStatus={status} onSelect={setStatus} />
             <FilterBar
               searchValue={search}
               onSearchChange={setSearch}
@@ -191,44 +183,44 @@ function ConfigsPageContent() {
         ) : null}
       </div>
 
-      {projectView.showUser && actionError && !selectedRow ? (
+      {actionError && !selectedRow ? (
         <ErrorBanner key={actionError.id} message={actionError.message} onDismiss={dismissActionError} />
       ) : null}
 
-      {projectView.projectChrome}
-      {projectView.showUser && configsQuery.isLoading ? (
+      {configsQuery.isLoading ? (
         <div className="panel-state">
           <LoadingSpinner label={copy.loading} />
         </div>
-      ) : projectView.showUser && configsQuery.isError ? (
+      ) : configsQuery.isError ? (
         <ErrorBanner message={copy.unableToLoad} />
-      ) : null}
-      {projectView.rows.length > 0 || (projectView.showUser && visibleRows.length > 0) ? (
+      ) : rows.length === 0 && projectConfigs.rows.length === 0 ? (
+        <EmptyConfigs title={copy.emptyTitle} body={copy.emptyBody} />
+      ) : visibleRows.length === 0 && projectConfigs.rows.length === 0 ? (
+        <EmptyConfigs
+          title={copy.noMatchesTitle}
+          body={copy.noMatchesBody}
+          action={
+            filtersActive ? (
+              <button type="button" className="action-pill action-pill--md" onClick={clearFilters}>
+                {copy.clearFilters}
+              </button>
+            ) : null
+          }
+        />
+      ) : (
         <ConfigsTable
-          rows={projectView.showUser ? visibleRows : []}
-          projectRows={projectView.rows}
+          projectConfigs={projectConfigs}
+          rows={visibleRows}
           selectedHarness={selectedHarness}
           onSelect={setSelectedHarness}
           onActionError={reportActionError}
         />
-      ) : projectView.showUser && !configsQuery.isLoading && !configsQuery.isError ? (
-        rows.length === 0 ? <EmptyConfigs title={copy.emptyTitle} body={copy.emptyBody} /> : (
-          <EmptyConfigs
-            title={copy.noMatchesTitle}
-            body={copy.noMatchesBody}
-            action={filtersActive ? (
-              <button type="button" className="action-pill action-pill--md" onClick={clearFilters}>
-                {copy.clearFilters}
-              </button>
-            ) : null}
-          />
-        )
-      ) : null}
-      {projectView.empty}
-      {projectView.projectDetail}
+      )}
+
+      {projectConfigs.overlay}
 
       <ConfigsDrawer
-        row={projectView.showUser && !projectView.projectDetail ? selectedRow : null}
+        row={selectedRow}
         knownTags={tagCounts.map((item) => item.tag)}
         onClose={() => setSelectedHarness(null)}
         actionError={actionError}

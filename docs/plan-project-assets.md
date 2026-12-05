@@ -1,6 +1,6 @@
 # Project assets and preferences
 
-**Historical design and implementation plan.** The combined Project and User asset workspace merged in [PR #168](https://github.com/execsumo/harness-asset-manager/pull/168). The plan below records the original design and acceptance criteria. See [Project and User assets](../README.md#project-and-user-assets) for the current workflow and supported capabilities.
+**Historical design and implementation plan.** The combined Project and User asset workspace merged in [PR #168](https://github.com/execsumo/harness-asset-manager/pull/168). The plan below records the original design and acceptance criteria. The workspace switcher it describes was later replaced by one column per project in each family matrix. See [Project and User assets](../README.md#project-and-user-assets) for the current workflow and supported capabilities.
 
 ## 1. User workflow and coverage
 

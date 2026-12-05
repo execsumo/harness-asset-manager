@@ -2,7 +2,7 @@ import { useQuery, type QueryClient } from "@tanstack/react-query";
 
 import { ApiError, errorMessage, fetchJson, postJson } from "../../api/http";
 import { isProjectRemote, PROJECT_REMOTE_MESSAGE } from "./api";
-import { PROJECT_SETTINGS_PATH, projectKeys, type Project, type ProjectRegistry } from "./model";
+import { projectKeys, type Project, type ProjectRegistry } from "./model";
 
 export type ProjectLocation = Project & { locationRevision?: number };
 
@@ -30,10 +30,6 @@ interface ProjectWriteSettings {
   transfers: WriteCapability;
   userImports: WriteCapability;
   preferenceCopies: WriteCapability;
-}
-
-export function projectSettingsDetailPath(projectId: string): string {
-  return `${PROJECT_SETTINGS_PATH}?${new URLSearchParams({ project: projectId })}`;
 }
 
 function projectResource(projectId: string) {

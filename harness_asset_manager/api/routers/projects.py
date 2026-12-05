@@ -329,6 +329,7 @@ def project_inventory(
                 localStatus=item.local_status, sourceStatus=item.source.status,
                 sourceMapped=source_mappings.get(item.pin.source_id) if item.pin else None,
                 availableRevision=item.source.available_revision, reason=item.reason,
+                description=item.description,
                 resyncAvailable=(
                     transfers is not None and not recovery_required and item.pin is not None
                     and item.local_status in {"missing", "modified"} and transfers.cached_revision(item.pin.installed_digest)

@@ -117,6 +117,23 @@ class ProjectDiscoveryTests(unittest.TestCase):
         self.assertEqual(len(identities), 5)
         self.assertEqual(_tree_bytes(self.base), before)
 
+    def test_reports_frontmatter_descriptions_read_only(self) -> None:
+        self._write(".claude/skills/demo/SKILL.md", _SKILL)
+        self._write(".claude/agents/demo.md", _AGENT)
+        self._write(".claude/commands/wrapped.md", b"---\ndescription: >\n  Folded\n  command text\n---\nbody\n")
+        self._write(".claude/commands/plain.md", b"No frontmatter at all.\n")
+        self._write(".claude/skills/long/SKILL.md", b"---\nname: long\ndescription: " + b"x" * 2000 + b"\n---\nbody\n")
+        before = _tree_bytes(self.base)
+
+        skills = {item.locator.slug: item for item in self._scan("skills").items}
+        self.assertEqual(skills["demo"].description, "Fixture skill")
+        self.assertEqual(len(skills["long"].description or ""), 1024)
+        self.assertEqual(self._scan("agents").items[0].description, "Fixture agent")
+        commands = {item.locator.slug: item for item in self._scan("slash_commands").items}
+        self.assertEqual(commands["wrapped"].description, "Folded command text")
+        self.assertIsNone(commands["plain"].description)
+        self.assertEqual(_tree_bytes(self.base), before)
+
     def test_revision_digest_includes_all_package_files_and_git_executable_bit(self) -> None:
         self._write(".claude/skills/demo/SKILL.md", _SKILL)
         blob = self._write(".claude/skills/demo/assets/blob.bin", b"\0\xff\r\n")

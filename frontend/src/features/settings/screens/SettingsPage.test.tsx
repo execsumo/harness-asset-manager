@@ -56,6 +56,28 @@ describe("SettingsPage", () => {
     expect(screen.getByRole("button", { name: "Enable all auto-maintenance" })).toBeInTheDocument();
   });
 
+  it("still renders the Projects section when /settings fails to load", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/settings") return errorJson("Settings are unavailable.");
+      if (url === "/api/projects") return okJson({
+        projects: [{ id: "00000000-0000-4000-8000-00000000000a", root: "/example/a", name: "Project A",
+          enabledHarnesses: ["claude"], rootStatus: "available" }],
+        targets: [],
+      });
+      if (url === "/api/projects/write-settings") return errorJson("Not found", { status: 404 });
+      if (url.endsWith("/recovery")) return okJson({ transactions: [], guidance: null });
+      throw new Error(`Unhandled URL ${url}`);
+    });
+
+    renderWithAppProviders(<SettingsPage />);
+
+    expect(await screen.findByText("Unable to load settings.")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Projects" })).toBeInTheDocument();
+    expect(await screen.findByText("/example/a")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add project" })).toBeEnabled();
+  });
+
   it("groups harnesses by detection status and locks undetected harnesses off", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();

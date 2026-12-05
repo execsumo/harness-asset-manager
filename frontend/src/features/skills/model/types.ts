@@ -36,6 +36,8 @@ export type AgentAttachment = AgentAttachmentDto;
 export interface SkillListRow {
   skillRef: string;
   name: string;
+  /** Package folder name; projects key the same skill by it. The display name can differ. */
+  slug?: string | null;
   description: string;
   archived?: boolean;
   displayStatus: SkillStatus;

@@ -4009,6 +4009,8 @@ export interface components {
         ProjectAsset: {
             /** Availablerevision */
             availableRevision?: string | null;
+            /** Description */
+            description?: string | null;
             /**
              * Localstatus
              * @enum {string}
@@ -4811,6 +4813,8 @@ export interface components {
             name: string;
             /** Skillref */
             skillRef: string;
+            /** Slug */
+            slug?: string | null;
             /** Tags */
             tags?: string[];
         };

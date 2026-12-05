@@ -94,7 +94,6 @@ export interface RequestOptions {
   timeoutMs?: number;
   /** Caller-owned cancellation (for example TanStack Query's `signal`). Surfaces as an abort, not a timeout. */
   signal?: AbortSignal;
-  headers?: Record<string, string>;
 }
 
 interface RequestSpec {
@@ -109,7 +108,7 @@ function abortError(reason?: unknown): unknown {
   return reason ?? new DOMException("The request was aborted.", "AbortError");
 }
 
-async function request<T>({ method, path, body, defaultTimeoutMs, options }: RequestSpec): Promise<{ data: T; headers: Headers }> {
+async function request<T>({ method, path, body, defaultTimeoutMs, options }: RequestSpec): Promise<T> {
   const timeoutMs = options?.timeoutMs ?? defaultTimeoutMs;
   const callerSignal = options?.signal;
   const controller = new AbortController();
@@ -140,8 +139,8 @@ async function request<T>({ method, path, body, defaultTimeoutMs, options }: Req
     const hasBody = body !== undefined && body !== null;
     const headers =
       method === "POST" || method === "PUT" || method === "PATCH"
-        ? authHeaders({ "Content-Type": "application/json", ...options?.headers })
-        : authHeaders(options?.headers);
+        ? authHeaders({ "Content-Type": "application/json" })
+        : authHeaders();
     const init: RequestInit = { method, signal: controller.signal };
     if (Object.keys(headers).length > 0) init.headers = headers;
     if (hasBody) init.body = JSON.stringify(body);
@@ -151,7 +150,7 @@ async function request<T>({ method, path, body, defaultTimeoutMs, options }: Req
       const error = extractApiError(payload, response);
       throw new ApiError(error.message, error.code, response.status);
     }
-    return { data: payload as T, headers: response.headers };
+    return payload as T;
   } catch (error) {
     if (error instanceof ApiError) throw error;
     if (timedOut) throw new ApiError(TIMEOUT_MESSAGE, "timeout", 0);
@@ -165,25 +164,21 @@ async function request<T>({ method, path, body, defaultTimeoutMs, options }: Req
 }
 
 export async function fetchJson<T>(path: string, options?: RequestOptions): Promise<T> {
-  return (await fetchJsonWithHeaders<T>(path, options)).data;
-}
-
-export function fetchJsonWithHeaders<T>(path: string, options?: RequestOptions) {
   return request<T>({ method: "GET", path, defaultTimeoutMs: READ_TIMEOUT_MS, options });
 }
 
 export async function postJson<T>(path: string, body?: object, options?: RequestOptions): Promise<T> {
-  return (await request<T>({ method: "POST", path, body, defaultTimeoutMs: WRITE_TIMEOUT_MS, options })).data;
+  return request<T>({ method: "POST", path, body, defaultTimeoutMs: WRITE_TIMEOUT_MS, options });
 }
 
 export async function putJson<T>(path: string, body?: object, options?: RequestOptions): Promise<T> {
-  return (await request<T>({ method: "PUT", path, body, defaultTimeoutMs: WRITE_TIMEOUT_MS, options })).data;
+  return request<T>({ method: "PUT", path, body, defaultTimeoutMs: WRITE_TIMEOUT_MS, options });
 }
 
 export async function patchJson<T>(path: string, body: object, options?: RequestOptions): Promise<T> {
-  return (await request<T>({ method: "PATCH", path, body, defaultTimeoutMs: WRITE_TIMEOUT_MS, options })).data;
+  return request<T>({ method: "PATCH", path, body, defaultTimeoutMs: WRITE_TIMEOUT_MS, options });
 }
 
 export async function deleteJson<T>(path: string, options?: RequestOptions): Promise<T> {
-  return (await request<T>({ method: "DELETE", path, defaultTimeoutMs: WRITE_TIMEOUT_MS, options })).data;
+  return request<T>({ method: "DELETE", path, defaultTimeoutMs: WRITE_TIMEOUT_MS, options });
 }

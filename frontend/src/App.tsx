@@ -1,6 +1,6 @@
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Navigate, Route, Routes, useMatch, useSearchParams } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 
 import RouteLoadingPanel from "./components/RouteLoadingPanel";
 import { Shell } from "./components/Shell";
@@ -15,11 +15,7 @@ import { getHooksRouteElements } from "./features/hooks/routes";
 import { getMcpRouteElements } from "./features/mcp/routes";
 import { getAgentsRouteElements } from "./features/agents/routes";
 import { getSlashCommandsRouteElements } from "./features/slash-commands/routes";
-import { refreshProjectQueries } from "./features/projects/api";
-import { PROJECT_WORKSPACE_ROUTE } from "./features/projects/model";
-import { ProjectRecoveryPanel } from "./features/projects/ProjectRecoveryPanel";
-import { ProjectWorkspaceChrome } from "./features/projects/ProjectWorkspace";
-import { PROJECT_PARAM, ProjectContext } from "./features/projects/workspace";
+import { projectKeys } from "./features/projects/model";
 import { getProjectRouteElements } from "./features/projects/routes";
 import { useCommonCopy } from "./i18n";
 
@@ -34,21 +30,14 @@ const ConfigsPage = lazy(() => import("./features/configs/screens/ConfigsPage"))
 
 export function App() {
   const [queryClient] = useState(createAppQueryClient);
-  const [params] = useSearchParams();
-  const legacyProject = useMatch(PROJECT_WORKSPACE_ROUTE);
-  const projectId = params.get(PROJECT_PARAM) || legacyProject?.params.projectId || null;
 
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <ToastProvider>
           <UiTooltipProvider>
-            <HomeDirProvider snapshot={projectId !== null}>
-              <ProjectContext.Provider value={projectId}>
-                <ProjectWorkspaceChrome.Provider value={ProjectRecoveryPanel}>
-                  <AppContent projectId={projectId} />
-                </ProjectWorkspaceChrome.Provider>
-              </ProjectContext.Provider>
+            <HomeDirProvider>
+              <AppContent />
             </HomeDirProvider>
           </UiTooltipProvider>
         </ToastProvider>
@@ -57,24 +46,23 @@ export function App() {
   );
 }
 
-function AppContent({ projectId }: { projectId: string | null }) {
+function AppContent() {
   const queryClient = useQueryClient();
-  const snapshot = projectId !== null;
   const [refreshPending, setRefreshPending] = useState(false);
   const common = useCommonCopy();
 
   // Start the shared tag vocabulary with the app rather than after a page's
   // lazy chunk loads, so the first tag bar can render it from cache.
   useEffect(() => {
-    void prefetchAssetTagVocabulary(queryClient, snapshot);
-  }, [queryClient, snapshot]);
+    void prefetchAssetTagVocabulary(queryClient);
+  }, [queryClient]);
 
   async function handleRefreshData() {
     setRefreshPending(true);
     try {
       await Promise.all([
         invalidateCapabilityQueries(queryClient),
-        refreshProjectQueries(queryClient, projectId ?? undefined),
+        queryClient.invalidateQueries({ queryKey: projectKeys.all }),
       ]);
     } finally {
       setRefreshPending(false);

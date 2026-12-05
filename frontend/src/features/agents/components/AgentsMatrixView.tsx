@@ -1,6 +1,3 @@
-import { UserAssetName } from "../../projects/UserAssetName";
-import { UserScopeBadge } from "../../projects/UserScopeBadge";
-import { ProjectTableRows, type ProjectTableEntry } from "../../projects/ProjectWorkspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useMemo, useState } from "react";
 import { AlertTriangle, Loader2, Star } from "lucide-react";
@@ -23,10 +20,15 @@ import {
   type AgentSortKey,
   type AgentSortState,
 } from "../model/selectors";
+import {
+  agentProjectSlug, arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, ProjectColumnCells, ProjectColumnHeaders, ProjectOnlyMatrixRow,
+  type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey,
+} from "../../projects/public";
 import { AgentsHarnessLogoStack } from "./AgentsHarnessLogoStack";
 
 interface AgentsMatrixViewProps {
-  projectRows?: ProjectTableEntry[];
+  projectColumns?: ProjectColumnsModel;
+  projectOnly?: readonly ProjectOnlyEntry[];
   entries: AgentInventoryEntryDto[];
   columns: AgentInventoryDto["columns"];
   pendingAgentKeys: ReadonlySet<string>;
@@ -42,10 +44,22 @@ interface AgentsMatrixViewProps {
   onToggleStarredFilter?: () => void;
 }
 
-const INITIAL_SORT: AgentSortState = { key: "name", direction: "asc" };
+type MatrixSortState = { key: AgentSortState["key"] | ProjectSortKey; direction: AgentSortState["direction"] };
+
+const INITIAL_SORT: MatrixSortState = { key: "name", direction: "asc" };
+
+const NO_PROJECT_ROWS: readonly ProjectOnlyEntry[] = [];
+
+function matrixKeysEqual(left: MatrixSortState["key"], right: MatrixSortState["key"]): boolean {
+  if (isProjectSortKey(left) || isProjectSortKey(right)) {
+    return isProjectSortKey(left) && isProjectSortKey(right) && left.project === right.project;
+  }
+  return agentSortKeysEqual(left, right);
+}
 
 export function AgentsMatrixView({
-  projectRows = [],
+  projectColumns,
+  projectOnly = NO_PROJECT_ROWS,
   entries,
   columns,
   pendingAgentKeys,
@@ -60,8 +74,14 @@ export function AgentsMatrixView({
   starredFilterActive = false,
   onToggleStarredFilter,
 }: AgentsMatrixViewProps) {
-  const [sort, setSort] = useState<AgentSortState>(INITIAL_SORT);
-  const sortedEntries = useMemo(() => sortAgentsRows(entries, columns, sort), [entries, columns, sort]);
+  const [sort, setSort] = useState<MatrixSortState>(INITIAL_SORT);
+  const sortedEntries = useMemo(
+    () => (isProjectSortKey(sort.key) ? entries : sortAgentsRows(entries, columns, { key: sort.key, direction: sort.direction })),
+    [entries, columns, sort],
+  );
+  const arranged = projectColumns
+    ? arrangeMatrixRows(sortedEntries, (entry) => entry.name, agentProjectSlug, projectOnly, sort, projectColumns)
+    : sortedEntries.map((entry) => ({ kind: "user" as const, entry, name: entry.name, slug: agentProjectSlug(entry) }));
   const selectableEntries = sortedEntries.filter(
     (entry) => !pendingAgentKeys.has(entry.ref),
   );
@@ -74,9 +94,9 @@ export function AgentsMatrixView({
     }
   };
 
-  const requestSort = (key: AgentSortKey) => {
+  const requestSort = (key: AgentSortKey | ProjectSortKey) => {
     setSort((current) => {
-      if (agentSortKeysEqual(current.key, key)) {
+      if (matrixKeysEqual(current.key, key)) {
         return { key, direction: current.direction === "asc" ? "desc" : "asc" };
       }
       return { key, direction: "asc" };
@@ -86,6 +106,7 @@ export function AgentsMatrixView({
   return (
     <MatrixTable
       ariaLabel="Agents harness matrix"
+      minWidth={projectMatrixMinWidth(projectColumns, columns.length, 96)}
       harnessColumnWidth="52px"
       compactColumnWidth="140px"
       coverageColumnWidth="96px"
@@ -103,7 +124,7 @@ export function AgentsMatrixView({
           <MatrixSortableHeader
             label="Agent"
             align="identity"
-            active={agentSortKeysEqual(sort.key, "name")}
+            active={matrixKeysEqual(sort.key, "name")}
             direction={sort.direction}
             onClick={() => requestSort("name")}
           />
@@ -128,7 +149,7 @@ export function AgentsMatrixView({
                 key={column.harness}
                 label={column.label}
                 align="harness"
-                active={agentSortKeysEqual(sort.key, key)}
+                active={matrixKeysEqual(sort.key, key)}
                 direction={sort.direction}
                 logoOnly
                 leading={
@@ -143,27 +164,34 @@ export function AgentsMatrixView({
               />
             );
           })}
+          {projectColumns ? (
+            <ProjectColumnHeaders model={projectColumns} sortKey={sort.key} direction={sort.direction} onSort={requestSort} />
+          ) : null}
           <th className="matrix-table__th matrix-table__th--compact" aria-label="Harnesses">
             Harnesses
           </th>
           <MatrixSortableHeader
             label="Active"
             align="end"
-            active={agentSortKeysEqual(sort.key, "coverage")}
+            active={matrixKeysEqual(sort.key, "coverage")}
             direction={sort.direction}
             onClick={() => requestSort("coverage")}
           />
         </tr>
       </thead>
       <tbody>
-        {sortedEntries.map((entry) => (
+        {arranged.map((item) => item.kind === "project" && projectColumns ? (
+          <ProjectOnlyMatrixRow key={`project:${item.entry.slug}`} model={projectColumns} entry={item.entry}
+            harnessCount={columns.length} />
+        ) : item.kind === "user" ? (
           <AgentsMatrixRow
-            key={entry.ref}
-            entry={entry}
+            key={item.entry.ref}
+            entry={item.entry}
             columns={columns}
-            pendingAgent={pendingAgentKeys.has(entry.ref)}
+            projectColumns={projectColumns}
+            pendingAgent={pendingAgentKeys.has(item.entry.ref)}
             pendingPerHarnessKeys={pendingPerHarnessKeys}
-            checked={checkedRefs.has(entry.ref)}
+            checked={checkedRefs.has(item.entry.ref)}
             onOpenDetail={onOpenDetail}
             onToggleChecked={onToggleChecked}
             onEnableHarness={onEnableHarness}
@@ -171,8 +199,7 @@ export function AgentsMatrixView({
             onAdopt={onAdopt}
             onToggleStar={onToggleStar}
           />
-        ))}
-        <ProjectTableRows rows={projectRows} columns={columns.length + 4} />
+        ) : null)}
       </tbody>
     </MatrixTable>
   );
@@ -181,6 +208,7 @@ export function AgentsMatrixView({
 function AgentsMatrixRow({
   entry,
   columns,
+  projectColumns,
   pendingAgent,
   pendingPerHarnessKeys,
   checked,
@@ -193,6 +221,7 @@ function AgentsMatrixRow({
 }: {
   entry: AgentInventoryEntryDto;
   columns: AgentInventoryDto["columns"];
+  projectColumns?: ProjectColumnsModel;
   pendingAgent: boolean;
   pendingPerHarnessKeys: ReadonlySet<string>;
   checked: boolean;
@@ -223,8 +252,9 @@ function AgentsMatrixRow({
         onClick={() => onOpenDetail(entry.ref)}
       >
         <div className="matrix-table__name-row">
-          <UserAssetName name={entry.name} onOpen={() => onOpenDetail(entry.ref)} />
-              <UserScopeBadge />
+          <OverflowTooltipText as="span" className="matrix-table__name-text">
+            {entry.name}
+          </OverflowTooltipText>
           {displayTags.length > 0 ? (
             <div className="matrix-table__tag-pills">
               {displayTags.slice(0, 2).map((tag) => (
@@ -278,6 +308,7 @@ function AgentsMatrixRow({
           </td>
         );
       })}
+      {projectColumns ? <ProjectColumnCells model={projectColumns} slug={agentProjectSlug(entry)} installable={!entry.archived && !isUntracked} /> : null}
       <td className="matrix-table__cell matrix-table__cell--compact">
         <AgentsHarnessLogoStack bindings={entry.bindings} columns={columns} />
       </td>
