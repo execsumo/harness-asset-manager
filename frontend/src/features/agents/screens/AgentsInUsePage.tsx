@@ -66,6 +66,7 @@ export default function AgentsInUsePage() {
 }
 
 function AgentsInUsePageContent() {
+  const { scope } = useAssetWorkspace();
   const {
     status,
     inventory,
@@ -93,6 +94,10 @@ function AgentsInUsePageContent() {
   const [adoptionSkips, setAdoptionSkips] = useState<AdoptAllResponse["skipped"]>([]);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [detailRef, setDetailRef] = useState<string | null>(null);
+  useEffect(() => {
+    setDetailRef(null);
+    setDetailNotice(null);
+  }, [scope]);
   const common = useCommonCopy();
   const { toast } = useToast();
   const setTagsMutation = useSetAgentTagsMutation();

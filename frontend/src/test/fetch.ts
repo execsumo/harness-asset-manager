@@ -10,6 +10,14 @@ export function okJson(payload: unknown, init: Partial<Response> = {}): Response
   } as Response;
 }
 
+export function userStoreSnapshot(payload: unknown, revision: string): Response {
+  return okJson(payload, { headers: new Headers({ "X-HAM-User-Store-Revision": revision }) });
+}
+
+export function staleUserStore(): Response {
+  return okJson({ code: "stale_preview", error: "Revision mismatch." }, { ok: false, status: 409 });
+}
+
 export function errorJson(
   message: string,
   {

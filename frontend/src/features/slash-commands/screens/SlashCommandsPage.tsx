@@ -347,6 +347,7 @@ function SlashCommandsPageContent() {
       {projectView.showUser && !projectView.projectDetail && controller.data ? (
         <SlashCommandDetailSheet
           command={controller.selectedCommand}
+          userStoreRevision={controller.userStoreRevision}
           knownTags={knownTagNames}
           targets={controller.data.targets}
           pendingName={controller.pendingName}
@@ -378,9 +379,10 @@ function SlashCommandsPageContent() {
           targets={controller.data.targets}
           defaultTargets={controller.data.defaultTargets}
           pending={controller.formPending}
+          actionError={controller.formMode === "edit" ? controller.actionError : undefined}
           onOpenChange={(open) => {
             setAddDialogOpen(open);
-            if (!open) controller.setFormMode(null);
+            if (!open) controller.closeForm();
           }}
           onSubmit={controller.handleSubmit}
         />

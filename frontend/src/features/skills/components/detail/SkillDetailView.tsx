@@ -98,6 +98,7 @@ export function SkillDetailView({
   return (
     <>
       <SkillDetailContent
+        key={detail.skillRef}
         detail={detail}
         knownTags={knownTags}
         actionErrorMessage={actionErrorMessage}

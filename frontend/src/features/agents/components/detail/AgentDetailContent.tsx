@@ -1,3 +1,5 @@
+import { userStoreWriteError, type UserStoreRead } from "../../../../api/snapshot";
+import { useUserSnapshot } from "../../../projects/workspace";
 import { UserScopeBadge } from "../../../projects/UserScopeBadge";
 import { tagIdentity } from "../../../../components/tags/tag-identity";
 import "../../agents.css";
@@ -14,6 +16,7 @@ import { DocumentSection } from "../../../../components/detail/editing/DocumentS
 import {
   FrontmatterEditor,
   parseFrontmatterFromYaml,
+  serializeFrontmatterToYaml,
   type KnownFieldConfig,
   type OtherFrontmatterEntry,
 } from "../../../../components/detail/editing/FrontmatterEditor";
@@ -68,7 +71,7 @@ function serializeMcpServerRefs(value: string): string | null {
 }
 
 export interface AgentDetailContentProps {
-  detail: AgentDetailDto;
+  detail: AgentDetailDto & UserStoreRead;
   knownTags?: string[];
   knownSkills?: AdoptedSkillOption[];
   tagOptions?: SkillTagOption[];
@@ -91,6 +94,7 @@ export function AgentDetailContent({
   onDismissActionError,
 }: AgentDetailContentProps) {
   const headingId = useId();
+  const snapshot = useUserSnapshot();
   const { toast } = useToast();
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
@@ -186,7 +190,8 @@ export function AgentDetailContent({
   };
 
   // Frontmatter & Document editing state
-  const [editBaseline, setEditBaseline] = useState(detail);
+  const [reviewed, setReviewed] = useState<typeof detail | null>(detail);
+  const editBaseline = reviewed ?? detail;
 
   const initialOtherEntries = useMemo<OtherFrontmatterEntry[]>(() => {
     return (editBaseline.configuration || [])
@@ -225,6 +230,7 @@ export function AgentDetailContent({
   );
   const [otherEntries, setOtherEntries] = useState<OtherFrontmatterEntry[]>(initialOtherEntries);
   const [rawYaml, setRawYaml] = useState("");
+  const [initialRawYaml, setInitialRawYaml] = useState("");
   const [prompt, setPrompt] = useState(detail.prompt);
   const [saveError, setSaveError] = useState<string | null>(null);
   const hermesProviders = hermesOptionsQuery.data?.providers ?? [];
@@ -415,6 +421,7 @@ export function AgentDetailContent({
   );
 
   const isDirty = useMemo(() => {
+    if (frontmatterMode === "raw" && rawYaml !== initialRawYaml) return true;
     if (name !== editBaseline.name) return true;
     if (description !== editBaseline.description) return true;
     if (roleStr !== (editBaseline.role ?? "")) return true;
@@ -445,13 +452,15 @@ export function AgentDetailContent({
       }
     }
     return false;
-  }, [name, description, roleStr, harnessStr, toolsStr, prompt, skills, initialSkills, otherEntries, editBaseline, initialOtherEntries, modelStr, hermesProviderStr, effortStr, maxTurnsStr, memoryStr, disallowedToolsStr, mcpServersStr]);
+  }, [frontmatterMode, rawYaml, initialRawYaml, name, description, roleStr, harnessStr, toolsStr, prompt, skills, initialSkills, otherEntries, editBaseline, initialOtherEntries, modelStr, hermesProviderStr, effortStr, maxTurnsStr, memoryStr, disallowedToolsStr, mcpServersStr]);
 
   useEffect(() => {
-    if (editBaseline === detail) return;
-    const changedAsset = editBaseline.ref !== detail.ref;
-    setEditBaseline(detail);
-    if (!changedAsset && isDirty) return;
+    if (reviewed === detail) return;
+    const sameAsset = reviewed?.ref === detail.ref;
+    // A refetch can update the view while a draft still belongs to its original User store.
+    if (snapshot && sameAsset && (isDirty || frontmatterMode === "raw")) return;
+    setReviewed(detail);
+    if (sameAsset && isDirty) return;
     setName(detail.name);
     setDescription(detail.description);
     setRoleStr(detail.role ?? "");
@@ -483,24 +492,15 @@ export function AgentDetailContent({
     );
     setPrompt(detail.prompt);
     setSaveError(null);
-  }, [detail, editBaseline, isDirty]);
+  }, [detail, reviewed, isDirty, frontmatterMode, snapshot]);
+
+  const handleFrontmatterModeChange = (mode: "structured" | "raw") => {
+    if (mode === "raw") setInitialRawYaml(serializeFrontmatterToYaml(knownFields, otherEntries));
+    setFrontmatterMode(mode);
+  };
 
   const handleCancelEdit = () => {
-    setName(detail.name);
-    setDescription(detail.description);
-    setRoleStr(detail.role ?? "");
-    setHarnessStr(detail.harness ?? "");
-    setToolsStr(detail.tools.join(", "));
-    setSkills(initialSkills);
-    setModelStr(detail.model ?? "");
-    setHermesProviderStr(detail.hermesProvider ?? "");
-    setEffortStr(detail.effort ?? "");
-    setMaxTurnsStr(detail.maxTurns ?? "");
-    setMemoryStr(detail.memory ?? "");
-    setDisallowedToolsStr((detail.disallowedTools ?? []).join(", "));
-    setMcpServersStr((detail.mcpServers ?? []).map((binding) => binding.name).join(", "));
-    setOtherEntries(initialOtherEntries);
-    setPrompt(detail.prompt);
+    setReviewed(null);
     setSaveError(null);
     setFrontmatterMode("structured");
   };
@@ -579,6 +579,7 @@ export function AgentDetailContent({
     try {
       const result = await updateMutation.mutateAsync({
         ref: detail.ref,
+        userStoreRevision: editBaseline.userStoreRevision,
         request: {
           name: finalName.trim(),
           description: finalDesc.trim(),
@@ -620,8 +621,9 @@ export function AgentDetailContent({
       }
 
       setFrontmatterMode("structured");
+      if (snapshot) setReviewed(null);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Failed to save agent.");
+      setSaveError(userStoreWriteError(err, "Failed to save agent."));
     }
   };
 
@@ -778,7 +780,7 @@ export function AgentDetailContent({
                     rawYaml={rawYaml}
                     onChangeRawYaml={setRawYaml}
                     mode={frontmatterMode}
-                    onModeChange={setFrontmatterMode}
+                    onModeChange={handleFrontmatterModeChange}
                     validationError={null}
                     disabled={updateMutation.isPending}
                   />

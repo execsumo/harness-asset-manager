@@ -1,4 +1,4 @@
-import { userReadKey, userReadPath } from "../../../api/snapshot";
+import { fetchUserStoreRead, userReadKey, userReadPath, userStoreWriteOptions } from "../../../api/snapshot";
 import { useUserSnapshot } from "../../projects/workspace";
 import { optimisticTags } from "../../../components/tags/optimistic-tags";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -29,7 +29,8 @@ export async function invalidateConfigsQueries(queryClient: QueryClient): Promis
 export function useConfigDiffMutation() {
   const snapshot = useUserSnapshot();
   return useMutation({
-    mutationFn: async (harness: string) => fetchJson<ConfigDiff>(userReadPath(`/configs/${encodeURIComponent(harness)}/diff`, snapshot)),
+    mutationFn: (harness: string) =>
+      fetchUserStoreRead<ConfigDiff>(`/configs/${encodeURIComponent(harness)}/diff`, { snapshot }),
   });
 }
 
@@ -50,9 +51,15 @@ export function useDisableConfigMutation() {
 }
 
 export function useRestoreConfigMutation() {
+  const snapshot = useUserSnapshot();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (harness: string) => postJson(`/configs/${encodeURIComponent(harness)}/restore`),
+    mutationFn: ({ harness, userStoreRevision }: { harness: string; userStoreRevision?: string | null }) =>
+      postJson(
+        `/configs/${encodeURIComponent(harness)}/restore`,
+        undefined,
+        userStoreWriteOptions(snapshot ? userStoreRevision ?? null : undefined),
+      ),
     onSettled: settleInvalidate(queryClient, invalidateConfigsQueries),
   });
 }

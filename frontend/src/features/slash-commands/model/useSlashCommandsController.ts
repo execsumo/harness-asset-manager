@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { userStoreWriteError } from "../../../api/snapshot";
 import type { MultiSelectAction } from "../../../components/BulkActionBar";
 import { useToast } from "../../../components/Toast";
+import { useAssetWorkspace } from "../../projects/workspace";
 import {
   useCreateSlashCommandMutation,
   useDeleteSlashCommandMutation,
@@ -21,6 +23,7 @@ import type {
 import { filterSlashCommands, filterSlashReviewRows, primaryReviewAction, reviewKey, slashCommandInventoryEntries, syncedTargetIds } from "./selectors";
 
 export function useSlashCommandsController() {
+  const { scope } = useAssetWorkspace();
   const query = useSlashCommandsQuery(true);
   const createMutation = useCreateSlashCommandMutation();
   const updateMutation = useUpdateSlashCommandMutation();
@@ -32,7 +35,8 @@ export function useSlashCommandsController() {
 
   const [search, setSearch] = useState("");
   const [formMode, setFormMode] = useState<"create" | "edit" | null>(null);
-  const [editingCommand, setEditingCommand] = useState<SlashCommandDto | null>(null);
+  const [editReview, setEditReview] = useState<{ command: SlashCommandDto; userStoreRevision?: string | null } | null>(null);
+  const editingCommand = editReview?.command ?? null;
   const [actionError, setActionError] = useState("");
   const [pendingTargetKey, setPendingTargetKey] = useState<string | null>(null);
   const [checkedNames, setCheckedNames] = useState<Set<string>>(() => new Set());
@@ -41,6 +45,13 @@ export function useSlashCommandsController() {
   const [selectedCommandName, setSelectedCommandName] = useState<string | null>(null);
   const [savedCommandSnapshot, setSavedCommandSnapshot] = useState<SlashCommandDto | null>(null);
   const [selectedReviewRef, setSelectedReviewRef] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedCommandName(null);
+    setSavedCommandSnapshot(null);
+    setEditReview(null);
+    setFormMode(null);
+  }, [scope]);
 
   const data = query.data;
   const listSelectedCommand = useMemo(
@@ -103,8 +114,13 @@ export function useSlashCommandsController() {
   function openCreate(): void {
     setSelectedCommandName(null);
     setSavedCommandSnapshot(null);
-    setEditingCommand(null);
+    setEditReview(null);
     setFormMode("create");
+  }
+
+  function closeForm(): void {
+    setEditReview(null);
+    setFormMode(null);
   }
 
   function openDetail(command: SlashCommandDto): void {
@@ -112,7 +128,7 @@ export function useSlashCommandsController() {
     setSelectedCommandName(command.name);
     setSelectedReviewRef(null);
     setSavedCommandSnapshot(null);
-    setEditingCommand(null);
+    setEditReview(null);
     setFormMode(null);
   }
 
@@ -167,8 +183,9 @@ export function useSlashCommandsController() {
   }
 
   function openEdit(command: SlashCommandDto): void {
+    setActionError("");
     setSelectedCommandName(null);
-    setEditingCommand(command);
+    setEditReview({ command, userStoreRevision: command === listSelectedCommand ? data?.userStoreRevision : null });
     setFormMode("edit");
   }
 
@@ -179,11 +196,16 @@ export function useSlashCommandsController() {
     targets: SlashTargetId[];
   }): Promise<void> {
     setActionError("");
+    if (formMode === "edit" && !editReview) {
+      setActionError("Reopen the User command before saving.");
+      return;
+    }
     try {
       const result =
-        formMode === "edit" && editingCommand
+        formMode === "edit" && editReview
           ? await updateMutation.mutateAsync({
-              name: editingCommand.name,
+              name: editReview.command.name,
+              userStoreRevision: editReview.userStoreRevision,
               body: {
                 description: value.description,
                 prompt: value.prompt,
@@ -199,10 +221,10 @@ export function useSlashCommandsController() {
       setSavedCommandSnapshot(savedCommand);
       setSelectedCommandName(savedCommand.name);
       setFormMode(null);
-      setEditingCommand(null);
+      setEditReview(null);
       toast(result.ok ? "Slash command saved" : "Saved with sync warnings");
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Unable to save slash command.");
+      setActionError(userStoreWriteError(error, "Unable to save slash command."));
     }
   }
 
@@ -394,6 +416,7 @@ export function useSlashCommandsController() {
     reviewRows,
     search,
     selectedCommand,
+    userStoreRevision: selectedCommand === listSelectedCommand ? data?.userStoreRevision : null,
     selectedCanonicalCommand,
     selectedReviewRef,
     selectedReviewRow,
@@ -403,7 +426,7 @@ export function useSlashCommandsController() {
     setActionError,
     setCheckedNames,
     setDeleteCommand,
-    setFormMode,
+    closeForm,
     setSearch,
     executeDeleteCommand,
     handleBulkDelete,

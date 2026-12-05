@@ -105,9 +105,11 @@ export function useDeleteAgentMutation() {
 }
 
 export function useUpdateAgentMutation() {
+  const snapshot = useUserSnapshot();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ ref, request }: Parameters<typeof updateAgent>[0] & { ref: string }) => updateAgent({ ref, request }),
+    mutationFn: ({ ref, request, userStoreRevision }: Parameters<typeof updateAgent>[0]) =>
+      updateAgent({ ref, request, userStoreRevision: snapshot ? userStoreRevision ?? null : undefined }),
     onSettled: settleAgentsAndSkills(queryClient),
   });
 }
