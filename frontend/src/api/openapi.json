@@ -10597,6 +10597,18 @@
     "/api/asset-tags/": {
       "get": {
         "operationId": "list_asset_tags_api_asset_tags__get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "snapshot",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Snapshot",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -11790,6 +11802,18 @@
     "/api/health": {
       "get": {
         "operationId": "health_api_health_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "snapshot",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Snapshot",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -19150,6 +19174,18 @@
     "/api/settings": {
       "get": {
         "operationId": "settings_api_settings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "snapshot",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Snapshot",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
