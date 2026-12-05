@@ -12,7 +12,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic.json_schema import models_json_schema
 
-from harness_asset_manager.api.deps import store_config_stamp
+from harness_asset_manager.api.deps import ContainerGeneration, store_config_stamp
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import FUTURE_PROJECT_MODELS
 from harness_asset_manager.application import BackendContainer
@@ -182,7 +182,7 @@ def create_app(
     app.openapi = lambda: custom_openapi(app)
     app.state.container = container
     app.state.container_reload_lock = threading.RLock()
-    app.state.container_holder = (store_config_stamp(container), container)
+    app.state.container_holder = ContainerGeneration.capture(store_config_stamp(container), container)
     app.state.frontend_dist = frontend_dist if frontend_dist is not None and frontend_dist.exists() else None
     app.state.api_token = resolved_token
     app.state.project_write_options = ProjectWriteOptions(

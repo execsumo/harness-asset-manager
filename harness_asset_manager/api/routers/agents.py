@@ -5,7 +5,11 @@ from typing import Union
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
-from harness_asset_manager.api.deps import get_container, get_user_read_container
+from harness_asset_manager.api.deps import (
+    GuardedUserWrite,
+    get_container,
+    get_user_read_container,
+)
 from harness_asset_manager.api.schemas.agents import (
     AdoptAgentConflictResponse,
     AdoptAgentRequest,
@@ -233,7 +237,7 @@ def get_agent(
 def update_agent(
     agent_ref: str,
     body: UpdateAgentRequest,
-    container: BackendContainer = Depends(get_container),
+    container: GuardedUserWrite,
 ) -> AgentDetailResponse:
     extra_metadata = None
     if body.metadata is not None:

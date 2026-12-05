@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from harness_asset_manager.api.deps import get_container, get_user_read_container
+from harness_asset_manager.api.deps import (
+    GuardedUserWrite,
+    get_container,
+    get_user_read_container,
+)
 from harness_asset_manager.api.schemas import (
     OkResponse,
     SetSlashCommandTagsRequest,
@@ -94,7 +98,7 @@ def resolve_slash_command_review(
 def update_slash_command(
     name: str,
     body: SlashCommandUpdateRequest,
-    container: BackendContainer = Depends(get_container),
+    container: GuardedUserWrite,
 ) -> dict[str, object]:
     metadata_entries = None
     if body.metadata is not None:
