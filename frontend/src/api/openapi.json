@@ -9423,6 +9423,18 @@
     "/api/agents/hermes-options": {
       "get": {
         "operationId": "hermes_options_api_agents_hermes_options_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "snapshot",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Snapshot",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -9702,6 +9714,22 @@
             "schema": {
               "title": "Agent Ref",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-HAM-User-Store-Revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ham-User-Store-Revision"
             }
           }
         ],
@@ -11425,6 +11453,22 @@
               "title": "Harness",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-HAM-User-Store-Revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ham-User-Store-Revision"
+            }
           }
         ],
         "responses": {
@@ -11519,6 +11563,22 @@
               "title": "Harness",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-HAM-User-Store-Revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ham-User-Store-Revision"
+            }
           }
         ],
         "responses": {
@@ -11612,6 +11672,22 @@
             "schema": {
               "title": "Harness",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-HAM-User-Store-Revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ham-User-Store-Revision"
             }
           }
         ],
@@ -14078,6 +14154,16 @@
             "schema": {
               "default": false,
               "title": "Include Archived",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "snapshot",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Snapshot",
               "type": "boolean"
             }
           }
@@ -20493,6 +20579,22 @@
               "title": "Skill Ref",
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-HAM-User-Store-Revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ham-User-Store-Revision"
+            }
           }
         ],
         "requestBody": {
@@ -21889,6 +21991,22 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-HAM-User-Store-Revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ham-User-Store-Revision"
             }
           }
         ],
