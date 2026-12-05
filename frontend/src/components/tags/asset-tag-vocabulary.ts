@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useSyncExternalStore } from "react";
 import { fetchJson } from "../../api/http";
+import { userReadKey, userReadPath } from "../../api/snapshot";
+import { useUserSnapshot } from "../../features/projects/workspace";
 
 export const assetTagKeys = {
   all: ["asset-tags"] as const,
@@ -19,15 +21,15 @@ function vocabularyFrom(result: { tags?: unknown } | null | undefined): string[]
   return Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === "string") : [];
 }
 
-export async function fetchAssetTagVocabulary(): Promise<string[]> {
-  return vocabularyFrom(await fetchJson<{ tags?: unknown }>("/asset-tags/"));
+export async function fetchAssetTagVocabulary(snapshot = false): Promise<string[]> {
+  return vocabularyFrom(await fetchJson<{ tags?: unknown }>(userReadPath("/asset-tags/", snapshot)));
 }
 
-const vocabularyQuery = {
-  queryKey: assetTagKeys.vocabulary(),
-  queryFn: fetchAssetTagVocabulary,
+const vocabularyQuery = (snapshot: boolean) => ({
+  queryKey: userReadKey(assetTagKeys.vocabulary(), snapshot),
+  queryFn: () => fetchAssetTagVocabulary(snapshot),
   staleTime: ASSET_TAG_VOCABULARY_STALE_TIME_MS,
-};
+});
 
 const EMPTY_VOCABULARY: string[] = [];
 
@@ -40,32 +42,29 @@ const EMPTY_VOCABULARY: string[] = [];
  */
 export function useAssetTagVocabulary(): { vocabulary: string[]; refresh: () => void } {
   const queryClient = useQueryClient();
-  const { refetch } = useAssetTagVocabularyQuery();
-  const subscribe = useCallback(
-    (onChange: () => void) => queryClient.getQueryCache().subscribe(onChange),
-    [queryClient],
-  );
-  const vocabulary = useSyncExternalStore(
-    subscribe,
-    () => queryClient.getQueryData<string[]>(assetTagKeys.vocabulary()) ?? EMPTY_VOCABULARY,
-  );
-  const refresh = useCallback(() => { void refetch({ cancelRefetch: false }); }, [refetch]);
-  return { vocabulary, refresh };
-}
-
-function useAssetTagVocabularyQuery() {
-  return useQuery({
-    ...vocabularyQuery,
+  const query = vocabularyQuery(useUserSnapshot());
+  const { refetch } = useQuery({
+    ...query,
     // Focus is handled by an explicit window listener in useSharedTagCounts.
     refetchOnWindowFocus: false,
     // Keep retrying while a page shows the bar; a page unmount cancels the retries.
     retry: true,
     retryDelay: VOCABULARY_RETRY_DELAY_MS,
   });
+  const subscribe = useCallback(
+    (onChange: () => void) => queryClient.getQueryCache().subscribe(onChange),
+    [queryClient],
+  );
+  const vocabulary = useSyncExternalStore(
+    subscribe,
+    () => queryClient.getQueryData<string[]>(query.queryKey) ?? EMPTY_VOCABULARY,
+  );
+  const refresh = useCallback(() => { void refetch({ cancelRefetch: false }); }, [refetch]);
+  return { vocabulary, refresh };
 }
 
-export function prefetchAssetTagVocabulary(queryClient: QueryClient): Promise<void> {
-  return queryClient.prefetchQuery(vocabularyQuery);
+export function prefetchAssetTagVocabulary(queryClient: QueryClient, snapshot = false): Promise<void> {
+  return queryClient.prefetchQuery(vocabularyQuery(snapshot));
 }
 
 export function invalidateAssetTagVocabulary(queryClient: QueryClient): Promise<void> {

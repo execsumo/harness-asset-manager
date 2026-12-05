@@ -43,7 +43,7 @@ export function App() {
       <ThemeProvider>
         <ToastProvider>
           <UiTooltipProvider>
-            <HomeDirProvider>
+            <HomeDirProvider snapshot={projectId !== null}>
               <ProjectContext.Provider value={projectId}>
                 <ProjectWorkspaceChrome.Provider value={ProjectRecoveryPanel}>
                   <AppContent projectId={projectId} />
@@ -59,14 +59,15 @@ export function App() {
 
 function AppContent({ projectId }: { projectId: string | null }) {
   const queryClient = useQueryClient();
+  const snapshot = projectId !== null;
   const [refreshPending, setRefreshPending] = useState(false);
   const common = useCommonCopy();
 
   // Start the shared tag vocabulary with the app rather than after a page's
   // lazy chunk loads, so the first tag bar can render it from cache.
   useEffect(() => {
-    void prefetchAssetTagVocabulary(queryClient);
-  }, [queryClient]);
+    void prefetchAssetTagVocabulary(queryClient, snapshot);
+  }, [queryClient, snapshot]);
 
   async function handleRefreshData() {
     setRefreshPending(true);

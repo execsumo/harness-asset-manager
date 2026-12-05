@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Link } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
@@ -61,7 +62,9 @@ function stubSkillWorkspace(routes: Parameters<typeof createRouteFetchMock>[0]) 
         cells: [], actions: { canManage: false, canStopManaging: true, canDelete: true },
       }],
     }) },
-    { match: "/api/settings", response: settingsPayload() },
+    { match: /^\/api\/settings(?:\?|$)/, response: settingsPayload() },
+    { match: /^\/api\/asset-tags\/(?:\?|$)/, response: { tags: [] } },
+    { match: /^\/api\/health(?:\?|$)/, response: { homeDir: "/tmp/home" } },
     { match: /^\/api\/agents(?:\?|$)/, response: { entries: [], columns: [] } },
     { match: /^\/api\/slash-commands(?:\?|$)/, response: slashCommandsPayload() },
   ], () => okJson({})));
@@ -112,13 +115,55 @@ describe("App shell", () => {
     expect(within(screen.getByRole("group", { name: "Asset scope" })).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Open User demo" })).toBeVisible();
     const requestsBeforeRefresh = fetchMock.mock.calls.filter(([url]) => url === "/api/projects").length;
+    const refreshedSnapshots = ["/api/settings?snapshot=true", "/api/asset-tags/?snapshot=true"].map(
+      (path) => ({ path, before: fetchMock.mock.calls.filter(([url]) => url === path).length }),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => {
       expect(fetchMock.mock.calls.filter(([url]) => url === "/api/projects")).toHaveLength(requestsBeforeRefresh + 1);
+      for (const { path, before } of refreshedSnapshots) {
+        expect(fetchMock.mock.calls.filter(([url]) => url === path).length).toBeGreaterThan(before);
+      }
     });
     expect(fetchMock.mock.calls.filter(([url]) => /^\/api\/(skills|agents|slash-commands|configs)(\/|\?|$)/.test(url))
       .every(([url]) => url.includes("snapshot=true"))).toBe(true);
+    for (const path of ["/api/settings", "/api/asset-tags/", "/api/health"]) {
+      const requests = fetchMock.mock.calls.filter(([url]) => url === path || url === `${path}?snapshot=true`);
+      expect(requests.length).toBeGreaterThan(0);
+      expect(requests.every(([url]) => url === `${path}?snapshot=true`)).toBe(true);
+    }
     expect(fetchMock.mock.calls.some(([url]) => /^\/api\/(hooks|permissions|mcp\/servers)(\/|\?|$)/.test(url))).toBe(false);
+  });
+
+  it("starts auxiliary snapshots when entering a project with User reads in flight", async () => {
+    const project = projectFixtures.registry.projects[0];
+    const paths = ["/api/settings", "/api/asset-tags/", "/api/health"];
+    let finishUserReads!: (response: Response) => void;
+    const userReads = new Promise<Response>((resolve) => { finishUserReads = resolve; });
+    stubSkillWorkspace([{ match: (url) => paths.includes(url), response: () => userReads }]);
+    renderWithRouter(
+      <>
+        <Link to={`/skills?project=${project.id}&projectHarness=claude`}>Enter project</Link>
+        <App />
+      </>,
+      { route: "/skills" },
+    );
+    try {
+      await waitFor(() => {
+        for (const path of paths) {
+          expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(true);
+          expect(fetchMock.mock.calls.some(([url]) => url === `${path}?snapshot=true`)).toBe(false);
+        }
+      });
+      fireEvent.click(screen.getByRole("link", { name: "Enter project" }));
+      await waitFor(() => {
+        for (const path of paths) {
+          expect(fetchMock.mock.calls.some(([url]) => url === `${path}?snapshot=true`)).toBe(true);
+        }
+      });
+    } finally {
+      await act(async () => finishUserReads(okJson(settingsPayload())));
+    }
   });
 
   it("edits same-slug User and Project skills with their own destinations and payloads", async () => {

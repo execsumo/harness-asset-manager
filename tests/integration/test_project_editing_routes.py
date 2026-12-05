@@ -27,6 +27,7 @@ from harness_asset_manager.application.projects.lockfile import (
 )
 from harness_asset_manager.application.projects.registry import registry_path
 from harness_asset_manager.application.skills.marketplace import MarketplaceCatalog
+from harness_asset_manager.store_config import save_configured_store_dir
 from tests.integration.test_api_token import asgi_request
 from tests.support.fake_home import create_fake_home_spec, seed_skill_package
 from tests.unit.test_project_registry import file_snapshot, git
@@ -138,6 +139,10 @@ class ProjectReadBoundaryTests(_ProjectRoutesFixture):
         configs = await self.request("/api/configs/?snapshot=true")
         self.assertEqual(configs["claude"]["preferences"], {"spinnerTipsEnabled": True})
         await self.request("/api/configs/claude/diff?snapshot=true")
+        settings = await self.request("/api/settings?snapshot=true")
+        self.assertEqual(settings["storage"]["storeDir"], str(self.container.paths.data_dir))
+        self.assertIn("tags", await self.request("/api/asset-tags/?snapshot=true"))
+        self.assertEqual((await self.request("/api/health?snapshot=true"))["homeDir"], str(self.spec.home))
 
         route = f"/api/projects/{project}"
         await self.request("/api/projects")
@@ -163,11 +168,19 @@ class ProjectReadBoundaryTests(_ProjectRoutesFixture):
 
     async def test_user_snapshot_refuses_to_rebuild_on_out_of_band_store_change(self) -> None:
         self.assertNotIn(self.container.paths.store_source, {"state_dir", "env"})
-        _put(self.container.paths.store_config_path, b'{"path":"fixture-new-location"}\n')
+        new_store = self.spec.home / "fixture-new-location"
+        new_store.mkdir()
+        save_configured_store_dir(self.container.paths.store_config_path, new_store, home=self.spec.home)
         before = _tree(self.spec.root)
-        info = await self.request("/api/skills?snapshot=true", status=409)
-        self.assertEqual(info["code"], "stale_preview")
-        self.assertEqual(_tree(self.spec.root), before)
+        for route in ("/api/skills", "/api/settings", "/api/asset-tags/", "/api/health"):
+            with self.subTest(route=route):
+                info = await self.request(f"{route}?snapshot=true", status=409)
+                self.assertEqual(info["code"], "stale_preview")
+                self.assertIs(self.app.state.container, self.container)
+                self.assertEqual(_tree(self.spec.root), before)
+        settings = await self.request("/api/settings")
+        self.assertEqual(settings["storage"]["storeDir"], str(new_store))
+        self.assertIsNot(self.app.state.container, self.container)
 
     async def test_project_browsing_refuses_a_stale_user_store_without_rebuilding(self) -> None:
         self.app = self.make_app(transfers=True, preferences=True)
