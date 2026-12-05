@@ -5395,7 +5395,9 @@ export interface operations {
     };
     hermes_options_api_agents_hermes_options_get: {
         parameters: {
-            query?: never;
+            query?: {
+                snapshot?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5548,7 +5550,9 @@ export interface operations {
     update_agent_api_agents__agent_ref__put: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-HAM-User-Store-Revision"?: string | null;
+            };
             path: {
                 agent_ref: string;
             };
@@ -7024,7 +7028,9 @@ export interface operations {
     disable_config_api_configs__harness__disable_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-HAM-User-Store-Revision"?: string | null;
+            };
             path: {
                 harness: string;
             };
@@ -7102,7 +7108,9 @@ export interface operations {
     enable_config_api_configs__harness__enable_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-HAM-User-Store-Revision"?: string | null;
+            };
             path: {
                 harness: string;
             };
@@ -7180,7 +7188,9 @@ export interface operations {
     restore_config_api_configs__harness__restore_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-HAM-User-Store-Revision"?: string | null;
+            };
             path: {
                 harness: string;
             };
@@ -9138,6 +9148,7 @@ export interface operations {
         parameters: {
             query?: {
                 include_archived?: boolean;
+                snapshot?: boolean;
             };
             header?: never;
             path?: never;
@@ -14357,7 +14368,9 @@ export interface operations {
     update_skill_document_api_skills__skill_ref__document_put: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-HAM-User-Store-Revision"?: string | null;
+            };
             path: {
                 skill_ref: string;
             };
@@ -15448,7 +15461,9 @@ export interface operations {
     update_slash_command_api_slash_commands__name__put: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-HAM-User-Store-Revision"?: string | null;
+            };
             path: {
                 name: string;
             };
