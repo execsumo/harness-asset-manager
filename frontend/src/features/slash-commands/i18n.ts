@@ -78,6 +78,10 @@ const englishSlashCommandsCopy = {
     cancel: "Cancel",
     unsavedChanges: "Unsaved changes",
     savedSuccess: (name: string) => `Successfully updated ${name}`,
+    savedWithSyncWarnings: (name: string, warnings: string[]) =>
+      `Saved ${name} to Harness Asset Manager. ${warnings.join(" ") || "Some harness outputs could not be synced."}`,
+    syncSkipped: (label: string) => `${label} was left unchanged.`,
+    syncFailed: (label: string) => `${label} failed to sync.`,
     discardTitle: "Discard changes?",
     discardDescription: "You have unsaved changes that will be lost. Are you sure you want to discard them?",
     discardConfirm: "Discard changes",

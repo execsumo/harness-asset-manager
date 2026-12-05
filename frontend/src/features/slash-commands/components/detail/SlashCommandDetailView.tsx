@@ -241,7 +241,7 @@ export function SlashCommandDetailView({
       .map((e) => ({ key: e.key.trim(), value: e.value }));
 
     try {
-      await updateMutation.mutateAsync({
+      const result = await updateMutation.mutateAsync({
         name: command.name,
         userStoreRevision: reviewed?.userStoreRevision,
         body: {
@@ -251,7 +251,17 @@ export function SlashCommandDetailView({
           metadata: metadataPayload,
         },
       });
-      toast(copy.detail.savedSuccess(command.name));
+      if (result.ok) {
+        toast(copy.detail.savedSuccess(command.name));
+      } else {
+        const warnings = result.sync
+          .filter(({ status }) => status === "blocked_manual_file" || status === "blocked_modified_file" || status === "failed")
+          .map(({ target, status }) => {
+            const label = targets.find(({ id }) => id === target)?.label ?? target;
+            return status === "failed" ? copy.detail.syncFailed(label) : copy.detail.syncSkipped(label);
+          });
+        toast(copy.detail.savedWithSyncWarnings(command.name, warnings));
+      }
       setFrontmatterMode("structured");
       if (snapshot) setReviewed(null);
     } catch (err) {

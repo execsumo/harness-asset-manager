@@ -18,13 +18,8 @@ class SlashCommandQueryService:
         self.archive = archive
         self.read_models = read_models
         self._reconcile = reconcile
-        # Reentrancy guard, per thread. The reconcile pass itself reads through this
-        # service: the drift-repair path builds its mutation payloads via
-        # ``get_command``, which would otherwise trigger ``reconcile`` again — one
-        # nested full pass per repaired command (O(N^2) scans, N-deep recursion, and
-        # unbounded if drift persists across passes). Mirrors the guard on
-        # SkillsQueryService; sync API endpoints run in a threadpool over one shared
-        # service instance, so the guard must be thread-local, not an instance flag.
+        # Guard nested queries from reconciliation callbacks. API endpoints share
+        # this service across worker threads, so reentrancy is tracked per thread.
         self._reconcile_state = threading.local()
 
     def set_reconcile(self, reconcile: Callable[[], object] | None) -> None:
