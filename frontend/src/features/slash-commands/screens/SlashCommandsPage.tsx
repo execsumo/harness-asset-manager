@@ -1,5 +1,3 @@
-import { useProjectFamilyView } from "../../projects/ProjectWorkspace";
-import { useAssetWorkspace, useFamilySearch } from "../../projects/workspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -33,6 +31,7 @@ import {
 import { useSlashCommandsController } from "../model/useSlashCommandsController";
 import type { SlashTargetId } from "../api/types";
 import { useSetSlashCommandArchivedMutation, useSetSlashCommandTagsMutation } from "../api/queries";
+import { useProjectColumns } from "../../projects/public";
 
 const STATUS_LABELS: Record<SlashCommandsStatusFilter, string> = {
   all: "All",
@@ -41,16 +40,11 @@ const STATUS_LABELS: Record<SlashCommandsStatusFilter, string> = {
 };
 
 export default function SlashCommandsPage() {
-  const { projectId } = useAssetWorkspace();
-  return <SlashCommandsPageContent key={projectId ?? "user"} />;
-}
-
-function SlashCommandsPageContent() {
   const controller = useSlashCommandsController();
   const copy = useSlashCommandsCopy();
   const common = useCommonCopy();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [search, setSearch] = useFamilySearch();
+  const [search, setSearch] = useState("");
   const [selectedRefs, setSelectedRefs] = useState<ReadonlySet<string>>(() => new Set());
   const [adoptingSelected, setAdoptingSelected] = useState(false);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
@@ -145,6 +139,14 @@ function SlashCommandsPageContent() {
   const counts = useMemo(() => slashCommandStatusCounts(controller.entries), [controller.entries]);
   const hasData = controller.entries.length > 0;
   const filtersActive = search !== "" || statusFilter !== "all" || harnessParam != null || selectedTags.length > 0;
+  const projectColumns = useProjectColumns("slash_commands");
+  const userCommandNames = useMemo(
+    () => new Set(controller.entries.map((entry) => (entry.kind === "managed" ? entry.command.name : entry.review.name))),
+    [controller.entries],
+  );
+  const projectOnly = projectColumns.projectOnly(
+    userCommandNames, search, statusFilter !== "all" || harnessParam != null || selectedTags.length > 0,
+  );
 
   useEffect(() => {
     setSelectedRefs((current) => {
@@ -160,8 +162,8 @@ function SlashCommandsPageContent() {
   }, [entries]);
 
   const clearFilters = useCallback(() => {
+    setSearch("");
     const params = new URLSearchParams(searchParams);
-    params.delete("q");
     params.delete("status");
     params.delete("harness");
     params.delete("tag");
@@ -233,23 +235,20 @@ function SlashCommandsPageContent() {
   const title = statusFilter === "untracked" ? copy.review.title : copy.inUse.title;
   const subtitle = statusFilter === "untracked" ? copy.review.subtitle(counts.untracked) : copy.inUse.subtitle;
 
-  const projectView = useProjectFamilyView("slash_commands", { search, status: statusFilter, harness: harnessParam, hasUserMetadataFilter: selectedTags.length > 0, onClearFilters: clearFilters });
-
   return (
     <>
       <div className="page-chrome">
         <PageHeader
           title={title}
-          subtitle={projectView.showUser ? subtitle : undefined}
-          actions={projectView.showUser ? (
+          subtitle={subtitle}
+          actions={
             <button type="button" className="action-pill action-pill--md" onClick={() => setAddDialogOpen(true)}>
               <Plus size={14} aria-hidden="true" />
               {copy.inUse.newCommand}
             </button>
-          ) : undefined}
+          }
         />
-        {projectView.controls}
-        {hasData || projectView.projectId ? (
+        {hasData || projectColumns.columns.length > 0 ? (
           <>
             <FilterBar
               searchValue={search}
@@ -285,17 +284,17 @@ function SlashCommandsPageContent() {
         />
       </div>
 
-      {projectView.showUser && controller.actionError ? <ErrorBanner message={controller.actionError} onDismiss={() => controller.setActionError("")} /> : null}
-      {projectView.showUser && controller.query.error ? <ErrorBanner message={controller.query.error instanceof Error ? controller.query.error.message : copy.inUse.unableToLoad} /> : null}
+      {controller.actionError ? <ErrorBanner message={controller.actionError} onDismiss={() => controller.setActionError("")} /> : null}
+      {controller.query.error ? <ErrorBanner message={controller.query.error instanceof Error ? controller.query.error.message : copy.inUse.unableToLoad} /> : null}
 
-      {projectView.projectChrome}
-      {projectView.showUser && controller.query.isPending ? (
+      {projectColumns.notices}
+      {controller.query.isPending ? (
         <div className="panel-state"><LoadingSpinner label={statusFilter === "untracked" ? copy.review.loading : copy.inUse.loading} /></div>
-      ) : null}
-      {projectView.rows.length > 0 || (projectView.showUser && entries.length > 0) ? (
+      ) : entries.length > 0 || projectOnly.length > 0 ? (
         <SlashCommandMatrix
-          entries={projectView.showUser ? entries : []}
-          projectRows={projectView.rows}
+          projectColumns={projectColumns}
+          projectOnly={projectOnly}
+          entries={entries}
           targets={controller.data?.targets ?? []}
           pendingName={controller.pendingName}
           pendingTarget={controller.pendingTarget}
@@ -317,37 +316,33 @@ function SlashCommandsPageContent() {
           starredFilterActive={starredFilterActive}
           onToggleStarredFilter={onToggleStarredFilter}
         />
-      ) : projectView.showUser && !controller.query.isPending && !controller.query.isError ? (
-        hasData ? (
-          <div className="empty-panel">
-            <h3 className="empty-panel__title">{statusFilter === "untracked" ? copy.review.emptyTitle : common.status.noMatches}</h3>
-            <p className="empty-panel__body">{statusFilter === "untracked" ? copy.review.emptyBody : copy.inUse.unableToLoad}</p>
-            <div className="empty-panel__actions">
-              <button type="button" className="action-pill action-pill--md" onClick={clearFilters} disabled={!filtersActive}>
-                {common.actions.clearFilters}
-              </button>
-            </div>
+      ) : hasData ? (
+        <div className="empty-panel">
+          <h3 className="empty-panel__title">{statusFilter === "untracked" ? copy.review.emptyTitle : common.status.noMatches}</h3>
+          <p className="empty-panel__body">{statusFilter === "untracked" ? copy.review.emptyBody : copy.inUse.unableToLoad}</p>
+          <div className="empty-panel__actions">
+            <button type="button" className="action-pill action-pill--md" onClick={clearFilters} disabled={!filtersActive}>
+              {common.actions.clearFilters}
+            </button>
           </div>
-        ) : (
-          <div className="empty-panel">
-            <h3 className="empty-panel__title">No slash commands yet</h3>
-            <p className="empty-panel__body">{copy.inUse.subtitle}</p>
-            <div className="empty-panel__actions">
-              <button type="button" className="action-pill action-pill--md action-pill--accent" onClick={() => setAddDialogOpen(true)}>
-                {copy.inUse.newCommand}
-              </button>
-            </div>
+        </div>
+      ) : (
+        <div className="empty-panel">
+          <h3 className="empty-panel__title">No slash commands yet</h3>
+          <p className="empty-panel__body">{copy.inUse.subtitle}</p>
+          <div className="empty-panel__actions">
+            <button type="button" className="action-pill action-pill--md action-pill--accent" onClick={() => setAddDialogOpen(true)}>
+              {copy.inUse.newCommand}
+            </button>
           </div>
-        )
-      ) : null}
+        </div>
+      )}
 
-      {projectView.empty}
-      {projectView.projectDetail}
+      {projectColumns.overlay}
 
-      {projectView.showUser && !projectView.projectDetail && controller.data ? (
+      {controller.data ? (
         <SlashCommandDetailSheet
           command={controller.selectedCommand}
-          userStoreRevision={controller.userStoreRevision}
           knownTags={knownTagNames}
           targets={controller.data.targets}
           pendingName={controller.pendingName}
@@ -358,7 +353,7 @@ function SlashCommandsPageContent() {
         />
       ) : null}
 
-      {projectView.showUser && !projectView.projectDetail && controller.data ? (
+      {controller.data ? (
         <SlashCommandReviewDetailSheet
           row={controller.selectedReviewRow}
           canonicalCommand={controller.selectedCanonicalCommand}
@@ -371,7 +366,7 @@ function SlashCommandsPageContent() {
         />
       ) : null}
 
-      {projectView.showUser && controller.data ? (
+      {controller.data ? (
         <SlashCommandFormDialog
           open={controller.formMode !== null || addDialogOpen}
           mode={controller.formMode ?? "create"}
@@ -388,7 +383,7 @@ function SlashCommandsPageContent() {
         />
       ) : null}
 
-      {projectView.showUser && selectedCount > 0 ? (
+      {selectedCount > 0 ? (
         <BulkActionBar
           selectedCount={selectedCount}
           pending={controller.bulkPending}
@@ -432,7 +427,7 @@ function SlashCommandsPageContent() {
       ) : null}
 
       <ConfirmActionDialog
-        open={projectView.showUser && controller.deleteCommand !== null}
+        open={controller.deleteCommand !== null}
         title={copy.inUse.deleteTitle(controller.deleteCommand?.name ?? "slash command")}
         description={copy.inUse.deleteDescription}
         confirmLabel={common.actions.delete}

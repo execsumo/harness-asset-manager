@@ -5,7 +5,6 @@ import { SlashCommandDetailView } from "./SlashCommandDetailView";
 
 interface SlashCommandDetailSheetProps {
   command: SlashCommandDto | null;
-  userStoreRevision?: string | null;
   knownTags?: string[];
   targets: SlashTargetDto[];
   pendingName: string | null;
@@ -17,7 +16,6 @@ interface SlashCommandDetailSheetProps {
 
 export function SlashCommandDetailSheet({
   command,
-  userStoreRevision,
   knownTags,
   targets,
   pendingName,
@@ -50,7 +48,6 @@ export function SlashCommandDetailSheet({
           <SlashCommandDetailView
             key={command.name}
             command={command}
-            userStoreRevision={userStoreRevision}
             knownTags={knownTags}
             targets={targets}
             pendingName={pendingName}

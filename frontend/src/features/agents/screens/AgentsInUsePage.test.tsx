@@ -1,11 +1,9 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createRouteFetchMock, errorJson, okJson, staleUserStore, userStoreSnapshot } from "../../../test/fetch";
+import { errorJson, okJson } from "../../../test/fetch";
 import { renderWithAppProviders } from "../../../test/render";
-import { ProjectContext } from "../../projects/workspace";
 import AgentsInUsePage from "./AgentsInUsePage";
-import { agentsKeys } from "../api/keys";
 import type { AgentInventoryDto, AgentDetailDto } from "../api/types";
 
 const fetchMock = vi.fn();
@@ -105,73 +103,6 @@ describe("AgentsInUsePage", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     fetchMock.mockReset();
-  });
-
-  it("keeps an Agent draft tied to its reviewed User store across a refetch", async () => {
-    const path = "/api/agents/agent-1";
-    let revision = "original-agent-store";
-    let serverPrompt = "Original Agent prompt";
-    let blockNextRead = false;
-    let finishRead: (() => void) | undefined;
-    const writes = vi.fn();
-    fetchMock.mockImplementation(createRouteFetchMock([
-      { match: (url, _input, init) => url === path && init?.method === "PUT",
-        response: (_url: string, _input: RequestInfo | URL, init?: RequestInit) => {
-          const reviewed = new Headers(init?.headers).get("X-HAM-User-Store-Revision");
-          const body = JSON.parse(String(init?.body));
-          writes(reviewed, body.prompt);
-          if (reviewed !== revision) return staleUserStore();
-          serverPrompt = body.prompt;
-          return okJson({ ...agentDetailFixture(), prompt: serverPrompt });
-        } },
-      { match: (url) => url === path + "?snapshot=true",
-        response: () => {
-          const response = userStoreSnapshot({ ...agentDetailFixture(), prompt: serverPrompt }, revision);
-          if (!blockNextRead) return response;
-          blockNextRead = false;
-          return new Promise<Response>((resolve) => { finishRead = () => resolve(response); });
-        } },
-      { match: (url) => url === "/api/agents?include_archived=true&snapshot=true", response: agentsInUseFixture() },
-      { match: (url) => url === "/api/projects", response: { projects: [], targets: [] } },
-    ], () => okJson({})));
-    const { queryClient } = renderWithAppProviders(
-      <ProjectContext.Provider value="project-a"><AgentsInUsePage /></ProjectContext.Provider>,
-      { route: "/agents?project=project-a" },
-    );
-
-    fireEvent.click(await screen.findByText("Test Agent"));
-    const prompt = await screen.findByRole("textbox", { name: "System Prompt" });
-    expect(prompt).toHaveValue("Original Agent prompt");
-    expect(screen.getByText("Destination: User")).toBeVisible();
-    fireEvent.change(prompt, { target: { value: "Original-store draft" } });
-    revision = "replacement-agent-store";
-    serverPrompt = "Replacement Agent prompt";
-    blockNextRead = true;
-    const refetch = queryClient.invalidateQueries({ queryKey: agentsKeys.detail("agent-1") });
-    try {
-      await waitFor(() => expect(finishRead).toEqual(expect.any(Function)));
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(writes).toHaveBeenCalledWith("original-agent-store", "Original-store draft"));
-    } finally {
-      await act(async () => {
-        finishRead?.();
-        await refetch;
-      });
-    }
-    expect(await screen.findByText(/The User store changed.*reopen this User detail/)).toBeVisible();
-    expect(prompt).toHaveValue("Original-store draft");
-    expect(writes.mock.calls).toEqual([["original-agent-store", "Original-store draft"]]);
-    expect(serverPrompt).toBe("Replacement Agent prompt");
-
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
-    fireEvent.click(await screen.findByText("Test Agent"));
-    const reopened = await screen.findByRole("textbox", { name: "System Prompt" });
-    expect(reopened).toHaveValue("Replacement Agent prompt");
-    fireEvent.change(reopened, { target: { value: "Reviewed replacement edit" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(writes).toHaveBeenNthCalledWith(2, "replacement-agent-store", "Reviewed replacement edit"));
-    expect(await screen.findByText("Successfully updated Test Agent Real Name")).toBeVisible();
   });
 
   it("shows shared tags with zero counts for an empty inventory", async () => {
@@ -369,13 +300,11 @@ describe("AgentsInUsePage", () => {
 
     it("editing fields in the document section saves via PUT /api/agents/{ref}", async () => {
       let capturedBody: Record<string, unknown> | undefined;
-      let capturedRevision: string | null | undefined;
       fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input.toString();
         if (url === "/api/agents?include_archived=true") return okJson(agentsInUseFixture());
         if (url === "/api/agents/agent-1" && init?.method === "PUT") {
           capturedBody = JSON.parse(String(init?.body));
-          capturedRevision = new Headers(init.headers).get("X-HAM-User-Store-Revision");
           return okJson({
             ...agentDetailFixture(),
             name: "Updated Agent Name",
@@ -398,7 +327,6 @@ describe("AgentsInUsePage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
       await waitFor(() => expect(capturedBody?.name).toBe("Updated Agent Name"));
-      expect(capturedRevision).toBeNull();
     });
 
     it("deletes a managed agent from the bulk action after confirmation", async () => {

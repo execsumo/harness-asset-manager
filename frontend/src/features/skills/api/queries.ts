@@ -1,5 +1,3 @@
-import { userReadKey } from "../../../api/snapshot";
-import { useUserSnapshot } from "../../projects/workspace";
 import { optimisticTags } from "../../../components/tags/optimistic-tags";
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -58,10 +56,9 @@ const settleSkillsAndAgents = (queryClient: QueryClient) =>
   settleInvalidate(queryClient, invalidateSkillsQueries, invalidateAgentsQueries)();
 
 export function useSkillsListQuery(includeArchived = false) {
-  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: userReadKey(includeArchived ? [...skillsKeys.list(), "with-archived"] : skillsKeys.list(), snapshot),
-    queryFn: ({ signal }) => fetchSkillsPage(includeArchived, snapshot, signal),
+    queryKey: includeArchived ? [...skillsKeys.list(), "with-archived"] : skillsKeys.list(),
+    queryFn: ({ signal }) => fetchSkillsPage(includeArchived, signal),
     select: mapSkillsPage,
     ...queryPolicy(SKILLS_STALE_TIME_MS, SKILLS_GC_TIME_MS),
     refetchInterval: SKILLS_LIST_REFETCH_INTERVAL_MS,
@@ -70,10 +67,9 @@ export function useSkillsListQuery(includeArchived = false) {
 }
 
 export function useSkillDetailQuery(skillRef: string | null) {
-  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: userReadKey(skillsKeys.detail(skillRef ?? "__none__"), snapshot),
-    queryFn: ({ signal }) => fetchSkillDetail(skillRef!, snapshot, signal),
+    queryKey: skillsKeys.detail(skillRef ?? "__none__"),
+    queryFn: ({ signal }) => fetchSkillDetail(skillRef!, signal),
     select: mapSkillDetail,
     enabled: Boolean(skillRef),
     ...queryPolicy(SKILLS_STALE_TIME_MS, SKILLS_GC_TIME_MS),
@@ -81,10 +77,9 @@ export function useSkillDetailQuery(skillRef: string | null) {
 }
 
 export function useSkillSourceStatusQuery(skillRef: string | null) {
-  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: userReadKey(skillsKeys.sourceStatus(skillRef ?? "__none__"), snapshot),
-    queryFn: ({ signal }) => fetchSkillSourceStatus(skillRef!, snapshot, signal),
+    queryKey: skillsKeys.sourceStatus(skillRef ?? "__none__"),
+    queryFn: ({ signal }) => fetchSkillSourceStatus(skillRef!, signal),
     enabled: Boolean(skillRef),
     ...queryPolicy(SKILLS_STALE_TIME_MS, SKILLS_GC_TIME_MS),
   });
@@ -335,12 +330,10 @@ export function useDeleteSkillMutation() {
 }
 
 export function useUpdateSkillDocumentMutation() {
-  const snapshot = useUserSnapshot();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ skillRef, body, userStoreRevision }: {
-      skillRef: string; body: Parameters<typeof updateSkillDocument>[1]; userStoreRevision?: string | null;
-    }) => updateSkillDocument(skillRef, body, snapshot ? userStoreRevision ?? null : undefined),
+    mutationFn: ({ skillRef, body }: { skillRef: string; body: Parameters<typeof updateSkillDocument>[1] }) =>
+      updateSkillDocument(skillRef, body),
     onSettled: (_data, _error, variables) => settleSkillScope(queryClient, variables.skillRef),
   });
 }

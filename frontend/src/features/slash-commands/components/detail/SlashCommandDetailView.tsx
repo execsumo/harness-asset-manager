@@ -1,6 +1,3 @@
-import { userStoreWriteError } from "../../../../api/snapshot";
-import { useUserSnapshot } from "../../../projects/workspace";
-import { UserScopeBadge } from "../../../projects/UserScopeBadge";
 import { tagIdentity } from "../../../../components/tags/tag-identity";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Loader2, Star, Trash2 } from "lucide-react";
@@ -38,7 +35,6 @@ import { syncedTargetIds } from "../../model/selectors";
 
 interface SlashCommandDetailViewProps {
   command: SlashCommandDto;
-  userStoreRevision?: string | null;
   knownTags?: string[];
   targets: SlashTargetDto[];
   pendingName: string | null;
@@ -50,7 +46,6 @@ interface SlashCommandDetailViewProps {
 
 export function SlashCommandDetailView({
   command,
-  userStoreRevision,
   knownTags,
   targets,
   pendingName,
@@ -60,7 +55,6 @@ export function SlashCommandDetailView({
   onToggleTarget,
 }: SlashCommandDetailViewProps) {
   const headingId = useId();
-  const snapshot = useUserSnapshot();
   const copy = useSlashCommandsCopy();
   const { toast } = useToast();
   const updateMutation = useUpdateSlashCommandMutation();
@@ -127,8 +121,8 @@ export function SlashCommandDetailView({
   };
 
   // Frontmatter & Document editing state
-  const [reviewed, setReviewed] = useState<{ command: SlashCommandDto; userStoreRevision?: string | null } | null>({ command, userStoreRevision });
-  const editBaseline = reviewed?.command ?? command;
+  const [reviewed, setReviewed] = useState<SlashCommandDto | null>(command);
+  const editBaseline = reviewed ?? command;
 
   const initialOtherEntries = useMemo<OtherFrontmatterEntry[]>(() => {
     return (editBaseline.metadata || []).map((m, idx) => ({
@@ -184,11 +178,9 @@ export function SlashCommandDetailView({
   }, [frontmatterMode, rawYaml, initialRawYaml, description, prompt, otherEntries, editBaseline, initialOtherEntries]);
 
   useEffect(() => {
-    if (reviewed?.command === command && reviewed?.userStoreRevision === userStoreRevision) return;
-    const sameAsset = reviewed?.command.name === command.name;
-    // The command and its inventory revision must advance together, only between drafts.
-    if (snapshot && sameAsset && (isDirty || frontmatterMode === "raw")) return;
-    setReviewed({ command, userStoreRevision });
+    if (reviewed === command) return;
+    const sameAsset = reviewed?.name === command.name;
+    setReviewed(command);
     if (sameAsset && isDirty) return;
     setDescription(command.description);
     setPrompt(command.prompt);
@@ -200,7 +192,7 @@ export function SlashCommandDetailView({
       })),
     );
     setSaveError(null);
-  }, [command, reviewed, isDirty, frontmatterMode, snapshot, userStoreRevision]);
+  }, [command, reviewed, isDirty]);
 
   const handleFrontmatterModeChange = (mode: "structured" | "raw") => {
     if (mode === "raw") setInitialRawYaml(serializeFrontmatterToYaml(knownFields, otherEntries));
@@ -243,7 +235,6 @@ export function SlashCommandDetailView({
     try {
       const result = await updateMutation.mutateAsync({
         name: command.name,
-        userStoreRevision: reviewed?.userStoreRevision,
         body: {
           description: finalDesc.trim(),
           prompt: prompt,
@@ -263,9 +254,8 @@ export function SlashCommandDetailView({
         toast(copy.detail.savedWithSyncWarnings(command.name, warnings));
       }
       setFrontmatterMode("structured");
-      if (snapshot) setReviewed(null);
     } catch (err) {
-      setSaveError(userStoreWriteError(err, "Failed to save slash command."));
+      setSaveError(err instanceof Error ? err.message : "Failed to save slash command.");
     }
   };
 
@@ -281,7 +271,6 @@ export function SlashCommandDetailView({
     <>
       <div className="slash-command-detail-shell__chrome">
         <DetailHeader
-          utility={<UserScopeBadge destination />}
           title={<h2 id={headingId} className="skill-detail__title">{command.name}</h2>}
           titleAction={
             <button

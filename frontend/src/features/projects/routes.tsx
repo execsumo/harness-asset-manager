@@ -1,17 +1,20 @@
-import { lazy, Suspense } from "react";
-import { Route } from "react-router-dom";
+import { Navigate, Route, useParams } from "react-router-dom";
 
-import RouteLoadingPanel from "../../components/RouteLoadingPanel";
-import { LegacyProjectRedirect } from "./navigation";
-import { PROJECT_SETTINGS_PATH, PROJECT_WORKSPACE_ROUTE } from "./model";
+import {
+  LEGACY_PROJECT_SETTINGS_PATH, LEGACY_PROJECT_WORKSPACE_ROUTE, PROJECT_SETTINGS_PATH, projectFamilies,
+  projectFamilyFromSegment,
+} from "./model";
 
-const ProjectSettings = lazy(() => import("./ProjectSettings"));
+/** Old project workspace links open the family page, where every project is a column. */
+function LegacyProjectRedirect() {
+  const { family } = useParams();
+  const target = projectFamilyFromSegment(family) ?? "skills";
+  return <Navigate to={`/${projectFamilies[target].segment}`} replace />;
+}
 
 export function getProjectRouteElements() {
   return [
-    <Route key="project-settings" path={PROJECT_SETTINGS_PATH} element={
-      <Suspense fallback={<RouteLoadingPanel label="Loading projects…" />}><ProjectSettings /></Suspense>
-    } />,
-    <Route key="project-workspace" path={PROJECT_WORKSPACE_ROUTE} element={<LegacyProjectRedirect />} />,
+    <Route key="project-settings" path={LEGACY_PROJECT_SETTINGS_PATH} element={<Navigate to={PROJECT_SETTINGS_PATH} replace />} />,
+    <Route key="project-workspace" path={LEGACY_PROJECT_WORKSPACE_ROUTE} element={<LegacyProjectRedirect />} />,
   ];
 }

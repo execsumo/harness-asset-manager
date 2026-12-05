@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson } from "../../api/http";
 import type { components } from "../../api/generated";
@@ -74,14 +74,6 @@ export function useProjectRegistry(enabled = true) {
     enabled,
     queryFn: ({ signal }) => fetchJson<ProjectRegistry>("/projects", { signal }),
   });
-}
-
-export async function refreshProjectQueries(client: QueryClient, projectId?: string): Promise<void> {
-  await client.invalidateQueries({ queryKey: projectKeys.registry, exact: true });
-  const registry = client.getQueryState<ProjectRegistry>(projectKeys.registry);
-  if (projectId && registry?.status === "success" && registry.data?.projects.some(({ id, rootStatus }) => id === projectId && rootStatus === "available")) {
-    await client.invalidateQueries({ queryKey: projectKeys.checkout(projectId) });
-  }
 }
 
 type RegistryChange =

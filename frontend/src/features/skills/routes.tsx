@@ -1,7 +1,6 @@
 import { lazy, Suspense } from "react";
-import { Route } from "react-router-dom";
+import { Navigate, Route } from "react-router-dom";
 
-import { AssetRouteRedirect } from "../projects/navigation";
 import RouteLoadingPanel from "../../components/RouteLoadingPanel";
 
 const SkillsPage = lazy(() => import("./screens/SkillsWorkspacePage"));
@@ -18,21 +17,21 @@ export function getSkillsRouteElements() {
         </Suspense>
       }
     />,
-    <Route key="skills-use" path="skills/use" element={<AssetRouteRedirect to="/skills" />} />,
+    <Route key="skills-use" path="skills/use" element={<Navigate to="/skills" replace />} />,
     <Route
       key="skills-review"
       path="skills/review"
-      element={<AssetRouteRedirect to="/skills" status="untracked" />}
+      element={<Navigate to="/skills?status=untracked" replace />}
     />,
     <Route
       key="skills-managed"
       path="skills/managed"
-      element={<AssetRouteRedirect to="/skills" />}
+      element={<Navigate to="/skills" replace />}
     />,
     <Route
       key="skills-unmanaged"
       path="skills/unmanaged"
-      element={<AssetRouteRedirect to="/skills" status="untracked" />}
+      element={<Navigate to="/skills?status=untracked" replace />}
     />,
   ];
 }

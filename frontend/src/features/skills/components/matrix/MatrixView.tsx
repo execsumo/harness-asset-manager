@@ -1,4 +1,3 @@
-import { ProjectTableRows, type ProjectTableEntry } from "../../../projects/ProjectWorkspace";
 import { useMemo, useState } from "react";
 import { Star } from "lucide-react";
 
@@ -9,6 +8,10 @@ import {
   MatrixTable,
 } from "../../../../components/matrix";
 import { UiTooltip } from "../../../../components/ui/UiTooltip";
+import {
+  arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, ProjectColumnHeaders, ProjectOnlyMatrixRow,
+  type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey,
+} from "../../../projects/public";
 import { MatrixRow } from "./MatrixRow";
 import { sortRows, sortKeysEqual, type SortKey, type SortState } from "../../model/sortRows";
 import type { CellActionKey } from "../../model/pending";
@@ -16,7 +19,8 @@ import type { HarnessCell, HarnessColumn, SkillListRow } from "../../model/types
 import type { StructuralSkillAction } from "../../model/pending";
 
 interface MatrixViewProps {
-  projectRows?: ProjectTableEntry[];
+  projectColumns?: ProjectColumnsModel;
+  projectOnly?: readonly ProjectOnlyEntry[];
   rows: SkillListRow[];
   harnessColumns: HarnessColumn[];
   checkedRefs: ReadonlySet<string>;
@@ -34,10 +38,22 @@ interface MatrixViewProps {
   onToggleStarredFilter?: () => void;
 }
 
-const INITIAL_SORT: SortState = { key: "name", direction: "asc" };
+type MatrixSortState = { key: SortState["key"] | ProjectSortKey; direction: SortState["direction"] };
+
+const INITIAL_SORT: MatrixSortState = { key: "name", direction: "asc" };
+
+const NO_PROJECT_ROWS: readonly ProjectOnlyEntry[] = [];
+
+function matrixKeysEqual(left: MatrixSortState["key"], right: MatrixSortState["key"]): boolean {
+  if (isProjectSortKey(left) || isProjectSortKey(right)) {
+    return isProjectSortKey(left) && isProjectSortKey(right) && left.project === right.project;
+  }
+  return sortKeysEqual(left, right);
+}
 
 export function MatrixView({
-  projectRows = [],
+  projectColumns,
+  projectOnly = NO_PROJECT_ROWS,
   rows,
   harnessColumns,
   checkedRefs,
@@ -54,9 +70,15 @@ export function MatrixView({
   starredFilterActive = false,
   onToggleStarredFilter,
 }: MatrixViewProps) {
-  const [sort, setSort] = useState<SortState>(INITIAL_SORT);
+  const [sort, setSort] = useState<MatrixSortState>(INITIAL_SORT);
 
-  const sortedRows = useMemo(() => sortRows(rows, sort), [rows, sort]);
+  const sortedRows = useMemo(
+    () => (isProjectSortKey(sort.key) ? rows : sortRows(rows, { key: sort.key, direction: sort.direction })),
+    [rows, sort],
+  );
+  const arranged = projectColumns
+    ? arrangeMatrixRows(sortedRows, (row) => row.name, projectOnly, sort, projectColumns)
+    : sortedRows.map((row) => ({ kind: "user" as const, entry: row, name: row.name }));
   // Every visible row participates in selection. Bulk actions decide which
   // selected rows they can act on rather than hiding rows from select-all.
   const selectableRows = sortedRows.filter(
@@ -71,9 +93,9 @@ export function MatrixView({
     }
   };
 
-  const requestSort = (key: SortKey) => {
+  const requestSort = (key: SortKey | ProjectSortKey) => {
     setSort((current) => {
-      if (sortKeysEqual(current.key, key)) {
+      if (matrixKeysEqual(current.key, key)) {
         return { key, direction: current.direction === "asc" ? "desc" : "asc" };
       }
       return { key, direction: "asc" };
@@ -83,6 +105,7 @@ export function MatrixView({
   return (
     <MatrixTable
       ariaLabel="Skills harness matrix"
+      minWidth={projectMatrixMinWidth(projectColumns, harnessColumns.length, 96)}
       harnessColumnWidth="52px"
       compactColumnWidth="140px"
       coverageColumnWidth="96px"
@@ -100,7 +123,7 @@ export function MatrixView({
           <MatrixSortableHeader
             label="Skill"
             align="identity"
-            active={sortKeysEqual(sort.key, "name")}
+            active={matrixKeysEqual(sort.key, "name")}
             direction={sort.direction}
             onClick={() => requestSort("name")}
           />
@@ -125,7 +148,7 @@ export function MatrixView({
                 key={column.harness}
                 label={column.label}
                 align="harness"
-                active={sortKeysEqual(sort.key, key)}
+                active={matrixKeysEqual(sort.key, key)}
                 direction={sort.direction}
                 logoOnly
                 leading={
@@ -140,38 +163,44 @@ export function MatrixView({
               />
             );
           })}
+          {projectColumns ? (
+            <ProjectColumnHeaders model={projectColumns} sortKey={sort.key} direction={sort.direction} onSort={requestSort} />
+          ) : null}
           <th className="matrix-table__th matrix-table__th--compact" aria-label="Harnesses">
             Harnesses
           </th>
           <MatrixSortableHeader
             label="Active"
             align="end"
-            active={sortKeysEqual(sort.key, "coverage")}
+            active={matrixKeysEqual(sort.key, "coverage")}
             direction={sort.direction}
             onClick={() => requestSort("coverage")}
           />
         </tr>
       </thead>
       <tbody>
-        {sortedRows.map((row) => (
+        {arranged.map((item) => item.kind === "project" && projectColumns ? (
+          <ProjectOnlyMatrixRow key={`project:${item.entry.slug}`} model={projectColumns} entry={item.entry}
+            harnessCount={harnessColumns.length} />
+        ) : item.kind === "user" ? (
           <MatrixRow
-            key={row.skillRef}
-            row={row}
+            key={item.entry.skillRef}
+            row={item.entry}
             harnessColumns={harnessColumns}
-            checked={checkedRefs.has(row.skillRef)}
-            selected={row.skillRef === selectedSkillRef}
+            projectColumns={projectColumns}
+            checked={checkedRefs.has(item.entry.skillRef)}
+            selected={item.entry.skillRef === selectedSkillRef}
             pendingToggleKeys={pendingToggleKeys}
             onOpenSkill={onOpenSkill}
             onToggleChecked={onToggleChecked}
             onToggleCell={onToggleCell}
             onToggleStar={onToggleStar}
             onManageSkill={onManageSkill}
-              onToggleAgent={onToggleAgent}
-              showAgents={showAgents}
+            onToggleAgent={onToggleAgent}
+            showAgents={showAgents}
             pendingStructuralActions={pendingStructuralActions}
           />
-        ))}
-        <ProjectTableRows rows={projectRows} columns={harnessColumns.length + 4} />
+        ) : null)}
       </tbody>
     </MatrixTable>
   );

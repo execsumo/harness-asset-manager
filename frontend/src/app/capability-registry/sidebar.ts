@@ -8,7 +8,6 @@ import { hooksRoutes, useHooksInventoryQuery } from "../../features/hooks/public
 import { permissionsRoutes, usePermissionsInventoryQuery } from "../../features/permissions/public";
 import { agentsRoutes, useAgentsInventoryQuery } from "../../features/agents/public";
 import { configsRoutes, useConfigsListQuery } from "../../features/configs/public";
-import { useUserSnapshot } from "../../features/projects/workspace";
 import { useCommonCopy } from "../../i18n";
 
 export type SidebarIconKey = "overview" | "skills" | "slash-commands" | "mcp" | "marketplace" | "hooks" | "permissions" | "agents" | "configs";
@@ -38,11 +37,8 @@ export interface SidebarModel {
 }
 
 export function useSidebarModel(): SidebarModel {
-  const snapshot = useUserSnapshot();
-  // These User-only endpoints reconcile on read. Subscribe for cached counts
-  // in project context and let their own pages fetch when explicitly opened.
   const skillsQuery = useSkillsListQuery();
-  const mcpQuery = useMcpInventoryQuery(false, !snapshot);
+  const mcpQuery = useMcpInventoryQuery();
   const slashCommandsQuery = useSlashCommandsQuery();
   const configsQuery = useConfigsListQuery();
   const common = useCommonCopy();
@@ -52,9 +48,9 @@ export function useSidebarModel(): SidebarModel {
   const slashCommandCount = slashCommandsQuery.data?.commands.length ?? null;
   const slashCommandReviewCount = slashCommandsQuery.data?.reviewCommands.length ?? null;
   const mcpCounts = mcpSidebarCounts(mcpQuery.data);
-  const hooksQuery = useHooksInventoryQuery(!snapshot);
+  const hooksQuery = useHooksInventoryQuery();
   const hooksCounts = hooksSidebarCounts(hooksQuery.data);
-  const permissionsQuery = usePermissionsInventoryQuery(!snapshot);
+  const permissionsQuery = usePermissionsInventoryQuery();
   const permissionsCounts = permissionsSidebarCounts(permissionsQuery.data);
   const agentsQuery = useAgentsInventoryQuery();
   const agentsCounts = agentsSidebarCounts(agentsQuery.data);

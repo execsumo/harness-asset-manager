@@ -1,5 +1,5 @@
 import type { components } from "../../api/generated";
-import type { ProjectInventory, ProjectInventoryLocator, ProjectRegistry, ProjectTarget } from "./model";
+import type { ProjectInventory } from "./model";
 
 type Schema = components["schemas"];
 export type ProjectActionRequest = (Schema["AssetPreviewRequest"] & {
@@ -9,17 +9,10 @@ export type ProjectEffectRequest = Extract<ProjectActionRequest, { operation: "i
 export type ProjectActionPreview = Schema["AssetPreview"] | Schema["PreferencePreview"];
 export type ProjectActionLocator = ProjectActionRequest["destination"];
 export type ProjectPreferenceKey = Schema["PreferenceLocator"]["keys"][number];
-const preferenceKeys = ["showTurnDuration", "spinnerTipsEnabled"] satisfies ProjectPreferenceKey[];
 
 export interface ProjectWriter {
   preview(projectId: string, request: ProjectActionRequest, signal: AbortSignal): Promise<ProjectActionPreview>;
   apply(projectId: string, request: Schema["ApplyRequest"], effect?: ProjectEffectRequest): Promise<Schema["ApplyResult"]>;
-}
-
-export interface ProjectActions {
-  writer: ProjectWriter;
-  /** Return only authorized choices backed by known locators, revisions and available preference keys. */
-  getOptions(context: { inventory: ProjectInventory; target: ProjectTarget; registry: ProjectRegistry }): readonly ProjectActionRequest[];
 }
 
 function sameScope(first: ProjectActionLocator["scope"], second: ProjectActionLocator["scope"]): boolean {
@@ -41,38 +34,6 @@ export function sameLocator(first: ProjectActionLocator, second: ProjectActionLo
 export function projectAnchor({ destination, source }: ProjectActionRequest): string | undefined {
   if (destination.scope.kind === "project") return destination.scope.projectId;
   if (source?.scope.kind === "project") return source.scope.projectId;
-}
-
-export function actionFitsInventory(option: ProjectActionRequest, locator: ProjectInventoryLocator,
-  inventory: ProjectInventory, target: ProjectTarget, registry: ProjectRegistry): boolean {
-  const inView = (candidate: ProjectActionLocator) => sameScope(candidate.scope, locator.scope)
-    && candidate.harness === locator.harness && candidate.family === locator.family;
-
-  if (option.operation === "copy_preferences") {
-    const { destination, source } = option;
-    const canReadOrWrite = ({ scope, harness }: ProjectActionLocator) => scope.kind === "user"
-      || registry.projects.some((project) => project.id === scope.projectId && project.rootStatus === "available"
-        && project.enabledHarnesses.includes(harness));
-    return (inView(destination) || inView(source)) && !sameScope(source.scope, destination.scope)
-      && canReadOrWrite(source) && canReadOrWrite(destination)
-      && destination.keys.length > 0 && sameKeys(source.keys, destination.keys)
-      && destination.keys.every((key) => preferenceKeys.includes(key) && target.preferenceKeys.includes(key));
-  }
-  const { destination, source } = option;
-  if (option.operation === "import_to_user") {
-    return inventory.family !== "configs" && inView(option.source) && option.destination.scope.kind === "user"
-      && option.source.harness === option.destination.harness && option.source.family === option.destination.family
-      && inventory.items.some((item) => sameLocator(item.locator, option.source)
-        && (item.localStatus === "unmanaged" || item.localStatus === "pinned"));
-  }
-  if (!inView(destination) || inventory.family === "configs") return false;
-  const asset = inventory.items.find((item) => sameLocator(item.locator, destination));
-  if (option.operation === "install") {
-    return Boolean(source && source.family === destination.family && !sameScope(source.scope, destination.scope) && option.revision);
-  }
-  if (!asset?.pin || asset.localStatus === "collision" || asset.localStatus === "invalid") return false;
-  if (option.operation === "resync") return !source && (!option.revision || option.revision === asset.pin.revision);
-  return Boolean(option.revision && option.revision !== asset.pin.revision && (!source || source.family === destination.family));
 }
 
 export function previewMatches(request: ProjectActionRequest, preview: ProjectActionPreview, inventory: ProjectInventory): boolean {

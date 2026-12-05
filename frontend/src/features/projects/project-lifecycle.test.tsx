@@ -1,14 +1,15 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import fixture from "../../../../tests/fixtures/projects/mock-responses.json";
 import { errorJson, okJson } from "../../test/fetch";
 import { createTestQueryClient, renderWithAppProviders } from "../../test/render";
-import { projectSettingsDetailPath, type ProjectRecoveryTransaction } from "./lifecycle";
-import { PROJECT_ADD_PATH, PROJECT_SETTINGS_PATH, projectKeys, projectWorkspacePath, type ProjectRegistry } from "./model";
+import type { ProjectRecoveryTransaction } from "./lifecycle";
+import { LEGACY_PROJECT_SETTINGS_PATH, projectKeys, type ProjectRegistry } from "./model";
 import { ProjectRecoveryPanel } from "./ProjectRecoveryPanel";
-import ProjectSettings from "./ProjectSettings";
+import { ProjectsSettingsSection } from "./ProjectsSettingsSection";
+import { getProjectRouteElements } from "./routes";
 
 const registry = fixture.registry as ProjectRegistry;
 const [alpha, beta] = registry.projects;
@@ -41,71 +42,147 @@ function recoveryResponse(...transactions: ProjectRecoveryTransaction[]) {
 
 type FetchHandler = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-function renderSettings(handler: FetchHandler, route = PROJECT_SETTINGS_PATH) {
+function renderSettings(handler: FetchHandler, route = "/settings") {
   const fetchMock = vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
     if (path === "/api/projects/write-settings") return okJson(writeSettings);
+    if (String(path).endsWith("/recovery")) return recoveryResponse();
     return handler(path, init);
   });
   vi.stubGlobal("fetch", fetchMock);
-  return { ...renderWithAppProviders(<ProjectSettings />, { route }), fetchMock };
+  return { ...renderWithAppProviders(<ProjectsSettingsSection />, { route }), fetchMock };
+}
+
+function rowOf(element: HTMLElement) {
+  return within(element.closest(".settings-row") as HTMLElement);
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("project lifecycle settings", () => {
-  it("opens the new checkout through the project workspace path after registration", async () => {
-    const fetchMock = vi.fn<FetchHandler>(async (path, init) => {
-      if (path === "/api/projects/write-settings") return okJson(writeSettings);
-      if (init?.method === "POST") return okJson(alpha, { status: 201 });
-      return okJson({ ...registry, projects: [] });
+describe("Settings → Projects section", () => {
+  it("lists each project as a settings row with its path, harness logos and quiet actions", async () => {
+    renderSettings(async () => okJson(registry));
+    const section = await screen.findByRole("region", { name: "Projects" });
+    expect(within(section).getByRole("heading", { level: 2, name: "Projects" })).toBeVisible();
+    expect(await within(section).findByText(alpha.name)).toBeVisible();
+    // Names are plain text now, not links into a project workspace.
+    expect(within(section).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(section).getByText(alpha.root)).toHaveClass("settings-path");
+    expect(within(section).getAllByRole("img", { name: "Enabled harnesses: Claude Code, Codex CLI" })).toHaveLength(2);
+    expect(within(section).getByRole("button", { name: `Edit ${alpha.name}` })).toHaveClass("project-text-action");
+    expect(within(section).getByRole("button", { name: `Unregister ${beta.name}` })).toHaveClass("project-text-action--danger");
+    expect(within(section).getByRole("button", { name: "Add project" })).toHaveClass("action-pill");
+    expect(within(section).queryByRole("button", { name: /^Relink/ })).not.toBeInTheDocument();
+  });
+
+  it("shows one muted line and the Add button when nothing is registered", async () => {
+    renderSettings(async () => okJson({ ...registry, projects: [] }));
+    expect(await screen.findByText("No projects registered yet.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add project" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^Edit/ })).not.toBeInTheDocument();
+  });
+
+  it("registers a checkout from the Add project dialog and stays on Settings", async () => {
+    let projects: typeof registry.projects = [];
+    const { fetchMock } = renderSettings(async (_path, init) => {
+      if (init?.method === "POST") {
+        projects = [alpha];
+        return okJson(alpha, { status: 201 });
+      }
+      return okJson({ ...registry, projects });
     });
-    vi.stubGlobal("fetch", fetchMock);
-    renderWithAppProviders(
-      <Routes>
-        <Route path={PROJECT_SETTINGS_PATH} element={<ProjectSettings />} />
-        <Route path={projectWorkspacePath(alpha.id, "skills")} element={<h1>New checkout workspace</h1>} />
-      </Routes>,
-      { route: PROJECT_ADD_PATH },
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Add project" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Add project" }));
     fireEvent.change(dialog.getByRole("textbox", { name: "Project name" }), { target: { value: alpha.name } });
     fireEvent.change(dialog.getByRole("textbox", { name: "Checkout path" }), { target: { value: alpha.root } });
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Claude Code" }));
     fireEvent.click(dialog.getByRole("button", { name: "Register project" }));
-    expect(await screen.findByRole("heading", { name: "New checkout workspace" })).toBeVisible();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByText(alpha.root)).toBeVisible();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([path, init]) =>
+      [path, JSON.parse(String(init?.body))])).toEqual([["/api/projects", { name: alpha.name, root: alpha.root, enabledHarnesses: ["claude"] }]]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add project" })).toHaveFocus());
   });
 
-  it("opens direct project details with a legacy registry and explains device-local write controls", async () => {
-    const { fetchMock } = renderSettings(async (path) =>
-      path === recoveryPath(alpha.id) ? recoveryResponse() : okJson(registry), projectSettingsDetailPath(alpha.id));
-
-    expect(await screen.findByText("No interrupted changes found.")).toBeVisible();
-    expect(screen.getByRole("button", { name: `Manage ${alpha.name}` })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.queryByRole("button", { name: /^Relink/ })).not.toBeInTheDocument();
-    expect(screen.getByText("ham project-writes --enable-project-transfers")).toBeVisible();
-    expect(screen.getByText(/Restart HAM on this machine to enable/)).toBeVisible();
-    expect(screen.getByText("ham project-writes --disable-project-preference-copies")).toBeVisible();
-    expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+  it("confirms before unregistering and sends only the selected project", async () => {
+    let projects = registry.projects;
+    const { fetchMock } = renderSettings(async (path, init) => {
+      if (init?.method === "DELETE") {
+        projects = projects.filter(({ id }) => `/api/projects/${id}` !== path);
+        return okJson(null);
+      }
+      return okJson({ ...registry, projects });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: `Unregister ${alpha.name}` }));
+    const dialog = within(await screen.findByRole("dialog", { name: `Unregister ${alpha.name}?` }));
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+    fireEvent.click(dialog.getByRole("button", { name: "Unregister" }));
+    await waitFor(() => expect(screen.queryByText(alpha.root)).not.toBeInTheDocument());
+    expect(screen.getByText(beta.root)).toBeVisible();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([path]) => path))
+      .toEqual([`/api/projects/${alpha.id}`]);
   });
 
-  it("leaves unregistered and unauthorized direct links without lifecycle calls", async () => {
-    const { fetchMock, unmount } = renderSettings(async () => okJson(registry), projectSettingsDetailPath("missing"));
-    expect(await screen.findByText("Project not found.")).toBeVisible();
-    expect(fetchMock.mock.calls.some(([path]) => String(path).endsWith("/recovery"))).toBe(false);
-    unmount();
-
-    const remote = renderSettings(async () => errorJson("Local access required.", { status: 403 }), projectSettingsDetailPath(alpha.id));
-    expect(await screen.findByText("Projects are available only when connected locally.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Add project" })).not.toBeInTheDocument();
-    expect(remote.fetchMock.mock.calls.map(([path]) => path)).toEqual(["/api/projects"]);
+  it("shows each write capability as a status pill with a copyable enable command only when off", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const { fetchMock } = renderSettings(async () => okJson(registry));
+    const writes = within(await screen.findByRole("group", { name: "Project writes" }));
+    const transfers = rowOf(await writes.findByText("Asset transfers"));
+    expect(transfers.getByText("Off")).toHaveClass("ui-status-badge--muted");
+    expect(transfers.getByText("ham project-writes --enable-project-transfers")).toBeVisible();
+    const imports = rowOf(writes.getByText("Imports to User"));
+    expect(imports.getByText("Restart required")).toBeVisible();
+    expect(imports.getByText("ham stop && ham start")).toBeVisible();
+    const copies = rowOf(writes.getByText("Preference copies"));
+    expect(copies.getByText("On")).toHaveClass("ui-status-badge--success");
+    expect(copies.queryByRole("button", { name: /^Copy/ })).not.toBeInTheDocument();
+    // No prose: the old "To turn off, run …" sentences are gone.
+    expect(writes.queryByText(/To turn (on|off), run/)).not.toBeInTheDocument();
+    fireEvent.click(transfers.getByRole("button", { name: "Copy ham project-writes --enable-project-transfers" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("ham project-writes --enable-project-transfers"));
+    expect(await screen.findByText("Command copied")).toBeVisible();
+    expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
   });
 
   it("keeps project management available when an older server lacks write settings", async () => {
     vi.stubGlobal("fetch", vi.fn<FetchHandler>(async (path) =>
       path === "/api/projects" ? okJson(registry) : errorJson("Not found", { status: 404 })));
-    renderWithAppProviders(<ProjectSettings />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Project write settings are unavailable");
+    renderWithAppProviders(<ProjectsSettingsSection />);
+    expect(await screen.findByText("Project write settings are unavailable in this version of HAM.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Add project" })).toBeEnabled();
+  });
+
+  it("explains remote access without offering registry changes", async () => {
+    const { fetchMock } = renderSettings(async () => errorJson("Local access required.", { status: 403 }));
+    expect(await screen.findByText("Projects are available only when connected locally.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add project" })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(["/api/projects"]);
+  });
+
+  it("redirects the old /settings/projects page to the Projects section of Settings", async () => {
+    function SettingsProbe() {
+      const location = useLocation();
+      return <p>{`at ${location.pathname}${location.hash}`}</p>;
+    }
+    renderWithAppProviders(
+      <Routes>
+        {getProjectRouteElements()}
+        <Route path="/settings" element={<SettingsProbe />} />
+      </Routes>,
+      { route: LEGACY_PROJECT_SETTINGS_PATH },
+    );
+    expect(await screen.findByText("at /settings#projects")).toBeVisible();
+  });
+
+  it("sends old project workspace links to the family page", async () => {
+    renderWithAppProviders(
+      <Routes>
+        {getProjectRouteElements()}
+        <Route path="/agents" element={<p>agents page</p>} />
+      </Routes>,
+      { route: `/projects/${alpha.id}/agents/claude` },
+    );
+    expect(await screen.findByText("agents page")).toBeVisible();
   });
 
   it("relinks a missing checkout without changing its ID and refreshes only the affected checkout", async () => {
@@ -124,6 +201,7 @@ describe("project lifecycle settings", () => {
     queryClient.setQueryData(["user", "skills"], ["user"]);
 
     const trigger = await screen.findByRole("button", { name: `Relink ${alpha.name}` });
+    expect(screen.getByText("Checkout missing")).toBeVisible();
     expect(screen.getByRole("button", { name: `Relink ${beta.name}` })).toBeVisible();
     fireEvent.click(trigger);
     const dialog = within(await screen.findByRole("dialog", { name: `Relink ${alpha.name}` }));
@@ -134,7 +212,7 @@ describe("project lifecycle settings", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByText(newRoot)).toBeVisible();
     expect(screen.queryByRole("button", { name: `Relink ${alpha.name}` })).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: `Manage ${alpha.name}` })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add project" })).toHaveFocus());
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([path, init]) =>
       [path, JSON.parse(String(init?.body))])).toEqual([[`/api/projects/${alpha.id}/relink`, { root: newRoot }]]);
     expect(queryClient.getQueryState(inventoryKey(alpha.id))?.isInvalidated).toBe(true);

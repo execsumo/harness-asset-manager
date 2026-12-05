@@ -1,6 +1,3 @@
-import { userStoreWriteError, type UserStoreRead } from "../../../../api/snapshot";
-import { useUserSnapshot } from "../../../projects/workspace";
-import { UserScopeBadge } from "../../../projects/UserScopeBadge";
 import { tagIdentity } from "../../../../components/tags/tag-identity";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Star } from "lucide-react";
@@ -38,7 +35,7 @@ import { SkillConformanceNotes } from "./SkillConformanceNotes";
 import { SkillPackageContents } from "./SkillPackageContents";
 
 interface SkillDetailContentProps {
-  detail: SkillDetail & UserStoreRead;
+  detail: SkillDetail;
   knownTags?: string[];
   actionErrorMessage: string;
   queryErrorMessage: string;
@@ -69,7 +66,6 @@ export function SkillDetailContent({
   onRequestDelete,
 }: SkillDetailContentProps) {
   const headingId = useId();
-  const snapshot = useUserSnapshot();
   const copy = useSkillsCopy();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -203,8 +199,6 @@ export function SkillDetailContent({
   useEffect(() => {
     if (reviewed === detail) return;
     const sameAsset = reviewed?.skillRef === detail.skillRef;
-    // A refetch can update the view while a draft still belongs to its original User store.
-    if (snapshot && sameAsset && (isDirty || frontmatterMode === "raw")) return;
     setReviewed(detail);
     if (sameAsset && isDirty) return;
     setName(detail.name);
@@ -220,7 +214,7 @@ export function SkillDetailContent({
     );
     setBodyValue(detail.documentMarkdown ?? "");
     setSaveError(null);
-  }, [detail, reviewed, isDirty, frontmatterMode, snapshot]);
+  }, [detail, reviewed, isDirty]);
 
   const handleFrontmatterModeChange = (mode: "structured" | "raw") => {
     if (mode === "raw") setInitialRawYaml(serializeFrontmatterToYaml(knownFields, otherEntries));
@@ -265,7 +259,6 @@ export function SkillDetailContent({
     try {
       await updateDocumentMutation.mutateAsync({
         skillRef: detail.skillRef,
-        userStoreRevision: editBaseline.userStoreRevision,
         body: {
           body: bodyValue,
           metadata: metadataPayload,
@@ -273,9 +266,8 @@ export function SkillDetailContent({
       });
       toast(copy.detail.savedSuccess);
       setFrontmatterMode("structured");
-      if (snapshot) setReviewed(null);
     } catch (err) {
-      setSaveError(userStoreWriteError(err, "Failed to save skill document."));
+      setSaveError(err instanceof Error ? err.message : "Failed to save skill document.");
     }
   };
 
@@ -293,7 +285,6 @@ export function SkillDetailContent({
         chrome={(
           <div className="skill-detail__chrome">
             <DetailHeader
-              utility={<UserScopeBadge destination />}
               title={<h2 id={headingId}>{detail.name}</h2>}
               titleAction={(
                 <button
@@ -329,7 +320,6 @@ export function SkillDetailContent({
         )}
         body={(
           <>
-
             {detail.attentionMessage ? (
               <DetailNote>{detail.attentionMessage}</DetailNote>
             ) : null}

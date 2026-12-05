@@ -1,5 +1,3 @@
-import { UserAssetName } from "../../../projects/UserAssetName";
-import { UserScopeBadge } from "../../../projects/UserScopeBadge";
 import { tagIdentity } from "../../../../components/tags/tag-identity";
 import { Bot, Star } from "lucide-react";
 
@@ -15,6 +13,7 @@ import type {
   SkillListRow,
 } from "../../model/types";
 import { SkillMatrixHarnessCell } from "./SkillMatrixHarnessCell";
+import { ProjectColumnCells, type ProjectColumnsModel } from "../../../projects/public";
 import { skillStatusConcept } from "../../../../lib/product-language";
 import { agentLabel } from "../../../../lib/agent-label";
 import { hermesBotLabel, hermesBotScopes } from "../../model/hermesTargets";
@@ -22,6 +21,7 @@ import { hermesBotLabel, hermesBotScopes } from "../../model/hermesTargets";
 interface MatrixRowProps {
   row: SkillListRow;
   harnessColumns: HarnessColumn[];
+  projectColumns?: ProjectColumnsModel;
   checked: boolean;
   selected: boolean;
   pendingToggleKeys: ReadonlySet<CellActionKey>;
@@ -55,6 +55,7 @@ function countEnabled(row: SkillListRow): number {
 export function MatrixRow({
   row,
   harnessColumns,
+  projectColumns,
   checked,
   selected,
   pendingToggleKeys,
@@ -95,8 +96,9 @@ export function MatrixRow({
         onClick={() => onOpenSkill(row.skillRef)}
       >
         <div className="matrix-table__name-row">
-          <UserAssetName name={row.name} onOpen={() => onOpenSkill(row.skillRef)} />
-              <UserScopeBadge />
+          <OverflowTooltipText as="span" className="matrix-table__name-text">
+            {row.name}
+          </OverflowTooltipText>
           {displayTags.length > 0 ? (
             <div className="matrix-table__tag-pills">
               {displayTags.slice(0, 2).map((tag) => (
@@ -183,6 +185,8 @@ export function MatrixRow({
           </td>
         );
       })}
+
+      {projectColumns ? <ProjectColumnCells model={projectColumns} slug={row.name} installable={!row.archived && !isUntracked} /> : null}
 
       <td className="matrix-table__cell matrix-table__cell--compact">
         <HarnessChipStack cells={row.cells} />

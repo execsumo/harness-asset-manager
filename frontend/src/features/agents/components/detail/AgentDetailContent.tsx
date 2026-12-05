@@ -1,6 +1,3 @@
-import { userStoreWriteError, type UserStoreRead } from "../../../../api/snapshot";
-import { useUserSnapshot } from "../../../projects/workspace";
-import { UserScopeBadge } from "../../../projects/UserScopeBadge";
 import { tagIdentity } from "../../../../components/tags/tag-identity";
 import "../../agents.css";
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from "react";
@@ -29,7 +26,6 @@ import {
 } from "../../../../components/detail/editing/FrontmatterChoiceSelect";
 import {
   useAdoptAgentMutation,
-  useAgentMcpOptionsQuery,
   useDeleteAgentMutation,
   useHermesOptionsQuery,
   useSetAgentTagsMutation,
@@ -39,6 +35,7 @@ import {
 } from "../../api/queries";
 import { AdoptConflictDialog } from "../AdoptConflictDialog";
 import { useSkillsListQuery } from "../../../skills/public";
+import { useMcpInventoryQuery } from "../../../mcp/public";
 import {
   AGENT_CONTRACT_KEYS,
   EFFORT_VALUES,
@@ -71,7 +68,7 @@ function serializeMcpServerRefs(value: string): string | null {
 }
 
 export interface AgentDetailContentProps {
-  detail: AgentDetailDto & UserStoreRead;
+  detail: AgentDetailDto;
   knownTags?: string[];
   knownSkills?: AdoptedSkillOption[];
   tagOptions?: SkillTagOption[];
@@ -94,7 +91,6 @@ export function AgentDetailContent({
   onDismissActionError,
 }: AgentDetailContentProps) {
   const headingId = useId();
-  const snapshot = useUserSnapshot();
   const { toast } = useToast();
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
@@ -107,7 +103,7 @@ export function AgentDetailContent({
   const adoptMutation = useAdoptAgentMutation();
   const unmanageMutation = useUnmanageAgentMutation();
   const skillsListQuery = useSkillsListQuery();
-  const mcpInventoryQuery = useAgentMcpOptionsQuery();
+  const mcpInventoryQuery = useMcpInventoryQuery();
   const hermesOptionsQuery = useHermesOptionsQuery();
 
   const [conflict, setConflict] = useState<AgentAdoptConflict | null>(null);
@@ -457,8 +453,6 @@ export function AgentDetailContent({
   useEffect(() => {
     if (reviewed === detail) return;
     const sameAsset = reviewed?.ref === detail.ref;
-    // A refetch can update the view while a draft still belongs to its original User store.
-    if (snapshot && sameAsset && (isDirty || frontmatterMode === "raw")) return;
     setReviewed(detail);
     if (sameAsset && isDirty) return;
     setName(detail.name);
@@ -492,7 +486,7 @@ export function AgentDetailContent({
     );
     setPrompt(detail.prompt);
     setSaveError(null);
-  }, [detail, reviewed, isDirty, frontmatterMode, snapshot]);
+  }, [detail, reviewed, isDirty]);
 
   const handleFrontmatterModeChange = (mode: "structured" | "raw") => {
     if (mode === "raw") setInitialRawYaml(serializeFrontmatterToYaml(knownFields, otherEntries));
@@ -579,7 +573,6 @@ export function AgentDetailContent({
     try {
       const result = await updateMutation.mutateAsync({
         ref: detail.ref,
-        userStoreRevision: editBaseline.userStoreRevision,
         request: {
           name: finalName.trim(),
           description: finalDesc.trim(),
@@ -621,9 +614,8 @@ export function AgentDetailContent({
       }
 
       setFrontmatterMode("structured");
-      if (snapshot) setReviewed(null);
     } catch (err) {
-      setSaveError(userStoreWriteError(err, "Failed to save agent."));
+      setSaveError(err instanceof Error ? err.message : "Failed to save agent.");
     }
   };
 
@@ -719,7 +711,6 @@ export function AgentDetailContent({
       <div className="skill-detail-shell__chrome">
         <div className="skill-detail__chrome">
           <DetailHeader
-            utility={<UserScopeBadge destination />}
             title={<h2 id={headingId} className="skill-detail__title">{detail.name}</h2>}
             titleAction={(
               <button

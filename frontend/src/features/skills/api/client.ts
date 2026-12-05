@@ -1,4 +1,3 @@
-import { fetchUserStoreRead, userReadPath, userStoreWriteOptions, type UserStoreRead } from "../../../api/snapshot";
 import type {
   BulkManageResult,
   CreateSkillRequest,
@@ -19,16 +18,16 @@ import type {
 } from "./types";
 import { LONG_RUNNING_TIMEOUT_MS, fetchJson, postJson, putJson } from "../../../api/http";
 
-export async function fetchSkillsPage(includeArchived = false, snapshot = false, signal?: AbortSignal): Promise<SkillsPageDto> {
-  return fetchJson<SkillsPageDto>(userReadPath("/skills", snapshot, includeArchived), { signal });
+export async function fetchSkillsPage(includeArchived = false, signal?: AbortSignal): Promise<SkillsPageDto> {
+  return fetchJson<SkillsPageDto>(includeArchived ? "/skills?include_archived=true" : "/skills", { signal });
 }
 
 export async function createSkill(request: CreateSkillRequest): Promise<CreateSkillResponseDto> {
   return postJson<CreateSkillResponseDto>("/skills", request);
 }
 
-export async function fetchSkillDetail(skillRef: string, snapshot = false, signal?: AbortSignal): Promise<SkillDetailDto & UserStoreRead> {
-  return fetchUserStoreRead<SkillDetailDto>(`/skills/${encodeURIComponent(skillRef)}`, { snapshot, signal });
+export async function fetchSkillDetail(skillRef: string, signal?: AbortSignal): Promise<SkillDetailDto> {
+  return fetchJson<SkillDetailDto>(`/skills/${encodeURIComponent(skillRef)}`, { signal });
 }
 
 export async function setSkillTags(
@@ -42,13 +41,12 @@ export async function setSkillTags(
 export async function updateSkillDocument(
   skillRef: string,
   body: UpdateSkillDocumentRequest,
-  userStoreRevision?: string | null,
 ): Promise<OkResponse> {
-  return putJson<OkResponse>(`/skills/${encodeURIComponent(skillRef)}/document`, body, userStoreWriteOptions(userStoreRevision));
+  return putJson<OkResponse>(`/skills/${encodeURIComponent(skillRef)}/document`, body);
 }
 
-export async function fetchSkillSourceStatus(skillRef: string, snapshot = false, signal?: AbortSignal): Promise<SkillSourceStatusDto> {
-  return fetchJson<SkillSourceStatusDto>(userReadPath(`/skills/${encodeURIComponent(skillRef)}/source-status`, snapshot), { signal });
+export async function fetchSkillSourceStatus(skillRef: string, signal?: AbortSignal): Promise<SkillSourceStatusDto> {
+  return fetchJson<SkillSourceStatusDto>(`/skills/${encodeURIComponent(skillRef)}/source-status`, { signal });
 }
 
 export async function enableSkill(skillRef: string, harness: string): Promise<OkResponse> {

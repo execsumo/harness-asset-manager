@@ -40,6 +40,7 @@ export async function readScopedProjectInventory(
 }
 
 export const projectKeys = {
+  all: ["project"] as const,
   registry: ["project", "registry"] as const,
   checkout: (projectId: string) => ["project", "checkout", projectId] as const,
   inventory: ({ scope, harness, family }: ProjectInventoryLocator) =>
@@ -69,21 +70,13 @@ export const projectRootLabels = {
 
 export const projectFamilyOrder = Object.keys(projectFamilies) as ProjectFamily[];
 export const projectSlugPattern = String.raw`[a-z0-9](?:[a-z0-9_\-]{0,126}[a-z0-9])?`;
-export const PROJECT_SETTINGS_PATH = "/settings/projects";
-export const PROJECT_ADD_PATH = `${PROJECT_SETTINGS_PATH}?add=1`;
-export const PROJECT_WORKSPACE_ROUTE = "/projects/:projectId/:family?/:harness?";
+export const PROJECT_SETTINGS_ANCHOR = "projects";
+export const PROJECT_SETTINGS_PATH = `/settings#${PROJECT_SETTINGS_ANCHOR}`;
+export const LEGACY_PROJECT_SETTINGS_PATH = "/settings/projects";
+export const LEGACY_PROJECT_WORKSPACE_ROUTE = "/projects/:projectId/:family?/:harness?";
 
 export function projectFamilyFromSegment(segment: string | undefined): ProjectFamily | undefined {
   return projectFamilyOrder.find((family) => projectFamilies[family].segment === segment);
-}
-
-export function projectHarnessFromSegment(segment: string | undefined): ProjectHarness | undefined {
-  if (segment === "claude" || segment === "codex") return segment;
-}
-
-export function projectWorkspacePath(projectId: string, family: ProjectFamily, harness?: ProjectHarness): string {
-  const path = `/projects/${encodeURIComponent(projectId)}/${projectFamilies[family].segment}`;
-  return harness ? `${path}/${harness}` : path;
 }
 
 export function projectLocationRevision(project: Project & { locationRevision?: number }): number {

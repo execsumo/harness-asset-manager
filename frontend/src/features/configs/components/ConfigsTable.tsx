@@ -1,5 +1,3 @@
-import { UserScopeBadge } from "../../projects/UserScopeBadge";
-import { ProjectTableRows, type ProjectTableEntry } from "../../projects/ProjectWorkspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { Star } from "lucide-react";
 
@@ -14,6 +12,7 @@ import {
   useSetConfigTagsMutation,
 } from "../api/queries";
 import { useConfigsCopy } from "../i18n";
+import { ProjectConfigRows, type ProjectConfigsModel } from "../../projects/public";
 import { reportFailure, useSingleFlight } from "../model/action-errors";
 import { isStarred, type ConfigRowData, type ConfigStatus } from "../model/selectors";
 
@@ -25,14 +24,14 @@ const STATUS_TONE: Record<ConfigStatus, string> = {
 };
 
 interface ConfigsTableProps {
-  projectRows?: ProjectTableEntry[];
+  projectConfigs?: ProjectConfigsModel;
   rows: ConfigRowData[];
   selectedHarness: string | null;
   onSelect: (harness: string | null) => void;
   onActionError: (message: string) => void;
 }
 
-export function ConfigsTable({ rows, projectRows = [], selectedHarness, onSelect, onActionError }: ConfigsTableProps) {
+export function ConfigsTable({ rows, projectConfigs, selectedHarness, onSelect, onActionError }: ConfigsTableProps) {
   const copy = useConfigsCopy();
   const common = useCommonCopy();
   const formatPath = useFormatPath();
@@ -96,7 +95,6 @@ export function ConfigsTable({ rows, projectRows = [], selectedHarness, onSelect
                   />
                   <div className="configs-table__identity-copy">
                     <span className="matrix-table__name-text">{row.label}</span>
-                    <UserScopeBadge />
                     <OverflowTooltipText className="configs-table__path">
                       {formatPath(row.sourceFile)}
                     </OverflowTooltipText>
@@ -188,7 +186,7 @@ export function ConfigsTable({ rows, projectRows = [], selectedHarness, onSelect
             </tr>
           );
         })}
-        <ProjectTableRows rows={projectRows} columns={6} selectable={false} />
+        {projectConfigs ? <ProjectConfigRows model={projectConfigs} /> : null}
       </tbody>
     </MatrixTable>
   );

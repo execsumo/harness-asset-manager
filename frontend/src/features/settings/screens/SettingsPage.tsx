@@ -5,13 +5,13 @@ import { ErrorBanner } from "../../../components/ErrorBanner";
 import { LoadingSpinner } from "../../../components/LoadingSpinner";
 import { PageHeader } from "../../../components/PageHeader";
 import { ToggleSwitch } from "../../../components/ToggleSwitch";
-import { ManageProjectsLink } from "../../projects/navigation";
 import { useFormatPath } from "../../../lib/paths";
 import { ChangeStoreLocationDialog } from "../components/ChangeStoreLocationDialog";
 import { SettingsHarnessMaintenanceMatrix } from "../components/SettingsHarnessMaintenanceMatrix";
 import { useSettingsCopy } from "../i18n";
 import { useSettingsPageController } from "../model/use-settings-page-controller";
 import { useDisplayPreferenceMutation, useDisplayPreferences } from "../queries";
+import { ProjectsSettingsSection } from "../../projects/public";
 
 export default function SettingsPage() {
   const copy = useSettingsCopy();
@@ -33,7 +33,6 @@ export default function SettingsPage() {
         <PageHeader
           title={copy.title}
           subtitle={copy.subtitle}
-          actions={<ManageProjectsLink />}
         />
       </div>
 
@@ -133,6 +132,8 @@ export default function SettingsPage() {
               />
             </div>
           </section>
+
+          <ProjectsSettingsSection />
 
           <section className="settings-section">
             <h2 className="settings-section__heading">{copy.harnesses.heading}</h2>

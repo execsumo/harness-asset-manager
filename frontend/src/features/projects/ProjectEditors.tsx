@@ -14,7 +14,7 @@ import {
   writeProjectDocument, writeProjectPreferences, type ProjectDocumentLocator, type ProjectPreferences, type ProjectPreferencesLocator,
 } from "./api";
 import {
-  projectFamilies, projectHarnessLabels, projectKeys, projectLocationRevision, projectSlugPattern,
+  projectHarnessLabels, projectKeys, projectLocationRevision,
   type Project, type ProjectInventoryLocator, type ProjectTarget,
 } from "./model";
 
@@ -125,28 +125,25 @@ export function ProjectDocumentDetail({ project, locator, relativePath, editable
   );
 }
 
-function DocumentEditor({ project, locator, relativePath, content, digest, editable, onCreated, locationRevision }: {
+function DocumentEditor({ project, locator, relativePath, content, digest, editable }: {
   project: Project;
   locator: ProjectDocumentLocator;
   relativePath: string;
   content: string;
-  digest: string | null;
+  digest: string;
   editable: boolean;
-  onCreated?: () => void;
-  locationRevision?: number;
 }) {
   const [baseline, setBaseline] = useState({ content, digest });
   const [draft, setDraft] = useState(content);
   const [review, setReview] = useState<string>();
   const write = useProjectSave(locator, locator.slug);
-  const creating = baseline.digest === null;
-  const dirty = creating || draft !== baseline.content;
-  const currentDocument = creating || baseline.digest === digest;
+  const dirty = draft !== baseline.content;
+  const currentDocument = baseline.digest === digest;
   const canSave = editable && !write.stale && currentDocument;
 
   return (
     <>
-      {editable && !creating && !currentDocument ? (
+      {editable && !currentDocument ? (
         <ErrorBanner message="This project file changed since the editor opened. Open a fresh review for this destination." />
       ) : null}
       {write.error && review === undefined ? <ErrorBanner message={write.error} /> : null}
@@ -154,76 +151,28 @@ function DocumentEditor({ project, locator, relativePath, content, digest, edita
       <DocumentSection bodyLabel="Source" bodyPlaceholder="Markdown source…" editFrontmatter={null}
         previewContent={<pre className="project-preview-diff">{baseline.content}</pre>} editable={editable}
         bodyValue={draft} onBodyChange={setDraft} isDirty={dirty} isSaving={write.saving}
-        saveDisabled={!canSave || (creating && !draft.trim())}
-        saveLabel={creating ? "Review Project creation" : "Review Project changes"}
-        onSave={() => setReview(draft)} onCancel={() => creating ? onCreated?.() : setDraft(baseline.content)} />
-      <ConfirmActionDialog open={review !== undefined} title={creating ? "Create Project file?" : "Save Project file?"}
+        saveDisabled={!canSave}
+        saveLabel="Review Project changes"
+        onSave={() => setReview(draft)} onCancel={() => setDraft(baseline.content)} />
+      <ConfirmActionDialog open={review !== undefined} title="Save Project file?"
         description={<EditDestination project={project} relativePath={relativePath} />}
         note={<div className="section-stack">
-          {baseline.content && !creating ? <details><summary>Previous source</summary><pre className="project-preview-diff">{baseline.content}</pre></details> : null}
+          {baseline.content ? <details><summary>Previous source</summary><pre className="project-preview-diff">{baseline.content}</pre></details> : null}
           <pre className="project-preview-diff" aria-label="Proposed source">{review}</pre>
           {write.error ? <ErrorBanner message={write.error} /> : null}
         </div>}
-        confirmLabel={creating ? "Create in Project" : "Save to Project"} confirmTone="primary"
+        confirmLabel="Save to Project" confirmTone="primary"
         pendingLabel="Saving Project file…" isPending={write.saving} confirmDisabled={!canSave}
         onOpenChange={(open) => { if (!open) setReview(undefined); }}
         onConfirm={async () => {
           if (review === undefined || !canSave) return;
-          const expected = baseline.digest === null
-            ? { expectedDigest: null, expectedLocationRevision: locationRevision ?? 0 } as const
-            : { expectedDigest: baseline.digest };
-          await write.save(() => writeProjectDocument(locator, relativePath, review, expected), (result) => {
+          await write.save(() => writeProjectDocument(locator, relativePath, review, { expectedDigest: baseline.digest }), (result) => {
             setBaseline({ content: result.content, digest: result.digest });
             setDraft(result.content);
             setReview(undefined);
-            onCreated?.();
           });
         }} />
     </>
-  );
-}
-
-const validSlug = new RegExp(`^${projectSlugPattern}$`);
-
-export function projectDocumentPath(target: ProjectTarget, slug: string): string {
-  const path = target.pathTemplate.replace("{slug}", slug);
-  return target.family === "skills" ? `${path}/SKILL.md` : path;
-}
-
-export function CreateProjectDocument({ project, locator, target, existingSlugs, onClose }: {
-  project: Project;
-  locator: ProjectInventoryLocator & { family: ProjectDocumentLocator["family"] };
-  target: ProjectTarget;
-  existingSlugs: ReadonlySet<string>;
-  onClose: () => void;
-}) {
-  const [slug, setSlug] = useState("");
-  const [selectedSlug, setSelectedSlug] = useState<string>();
-  const [locationRevision] = useState(() => projectLocationRevision(project));
-  const allowed = validSlug.test(slug) && !existingSlugs.has(slug);
-
-  if (selectedSlug) {
-    const relativePath = projectDocumentPath(target, selectedSlug);
-    return <>
-      <EditDestination project={project} relativePath={relativePath} />
-      <DocumentEditor project={project} locator={{ ...locator, slug: selectedSlug }} relativePath={relativePath}
-        content={locator.family === "skills" ? `---\nname: ${selectedSlug}\ndescription: Describe this skill.\n---\n\n` : ""}
-        digest={null} editable={locationRevision === projectLocationRevision(project)} locationRevision={locationRevision} onCreated={onClose} />
-    </>;
-  }
-
-  return (
-    <form className="section-stack" onSubmit={(event) => { event.preventDefault(); if (allowed) setSelectedSlug(slug); }}>
-      <EditDestination project={project} relativePath={projectDocumentPath(target, validSlug.test(slug) ? slug : "{slug}")} />
-      <label className="project-editor__field">Slug
-        <input className="text-input" value={slug} pattern={projectSlugPattern} required maxLength={128}
-          onChange={(event) => setSlug(event.currentTarget.value)} />
-      </label>
-      {existingSlugs.has(slug) ? <ErrorBanner message="This slug already has a Project row for the selected harness." /> : null}
-      <div><button type="submit" className="action-pill action-pill--md" disabled={!allowed}>
-        Edit {projectFamilies[locator.family].label.toLowerCase()} source
-      </button></div>
-    </form>
   );
 }
 

@@ -8,7 +8,7 @@ import { sameLocator, type ProjectActionRequest } from "./actions";
 import { captureProjectRevision, checkProjectUpdates, reconnectProjectSource } from "./api";
 import { describeLocator, ProjectActionDialog } from "./ProjectActions";
 import {
-  projectSlugPattern, projectFamilies, projectHarnessLabels, projectKeys, readScopedProjectInventory,
+  projectSlugPattern, projectHarnessLabels, projectKeys, readScopedProjectInventory,
   type ProjectAsset, type ProjectAssetsInventory, type ProjectInventoryLocator, type ProjectInventoryReader, type ProjectRegistry,
 } from "./model";
 import { readUserTransferSources, transferReviewWriter } from "./transferApi";
@@ -51,17 +51,12 @@ function useTransferRequest() {
   return { run, pending, error, clearError: () => setError(undefined) };
 }
 
-export function ProjectInstall({ inventory, registry, readInventory }: SourceContext) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  return (
-    <div className="section-stack">
-      <div><button ref={trigger} type="button" className={`${button} action-pill--accent`} aria-expanded={open}
-        onClick={() => setOpen(!open)}>Install {projectFamilies[inventory.family].label.toLowerCase()}</button></div>
-      {open ? <SourceForm inventory={inventory} registry={registry} readInventory={readInventory}
-        onClose={() => { setOpen(false); trigger.current?.focus(); }} /> : null}
-    </div>
-  );
+/** Install form for one project destination, optionally pre-selecting a User source asset. */
+export function ProjectInstallForm({ inventory, registry, readInventory, sourceSlug, onClose }: SourceContext & {
+  sourceSlug?: string; onClose: () => void;
+}) {
+  return <SourceForm inventory={inventory} registry={registry} readInventory={readInventory} onClose={onClose}
+    initial={sourceSlug ? { sourceChoice: "user", sourceSlug, destinationSlug: sourceSlug } : undefined} />;
 }
 
 const checkLabels = {
@@ -135,15 +130,17 @@ export function ProjectPinnedTransfers({ asset, inventory, registry, readInvento
 
 type Reconnect = { destination: AssetLocator; pin: NonNullable<ProjectAsset["pin"]>; onSuccess: () => void };
 
-function SourceForm({ inventory, registry, readInventory, reconnect, onClose }: SourceContext & {
-  reconnect?: Reconnect; onClose: () => void;
+type SourceSelection = { sourceChoice: string; sourceSlug: string; destinationSlug: string };
+
+function SourceForm({ inventory, registry, readInventory, reconnect, initial, onClose }: SourceContext & {
+  reconnect?: Reconnect; initial?: SourceSelection; onClose: () => void;
 }) {
   const client = useQueryClient();
   const { toast } = useToast();
   const transfer = useTransferRequest();
-  const [sourceChoice, setSourceChoice] = useState("");
-  const [sourceSlug, setSourceSlug] = useState("");
-  const [destinationSlug, setDestinationSlug] = useState("");
+  const [sourceChoice, setSourceChoice] = useState(initial?.sourceChoice ?? "");
+  const [sourceSlug, setSourceSlug] = useState(initial?.sourceSlug ?? "");
+  const [destinationSlug, setDestinationSlug] = useState(initial?.destinationSlug ?? "");
   const [confirmed, setConfirmed] = useState(false);
   const [saveAsOrigin, setSaveAsOrigin] = useState(false);
   const [linkExisting, setLinkExisting] = useState(false);
