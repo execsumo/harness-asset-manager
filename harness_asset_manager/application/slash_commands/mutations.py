@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Iterable, get_args
 
-from harness_asset_manager.atomic_files import atomic_write_text
+from harness_asset_manager.atomic_files import atomic_write_text, file_lock
 from harness_asset_manager.errors import MutationError
 
 from .codecs import render_slash_command
@@ -111,21 +111,31 @@ class SlashCommandMutationService:
         description: str,
         prompt: str,
         targets: list[str] | None = None,
+        preserve_targets: bool = False,
         metadata: list[dict[str, str]] | list[tuple[str, str]] | tuple[tuple[str, str], ...] | list[str] | tuple[str, ...] | None = None,
     ) -> dict[str, object]:
-        if self.queries.archive and self.queries.archive.is_archived("slash_commands", name):
-            raise MutationError("unarchive the slash command before updating it", status=409)
-        self.store.update_command(name, description=description, prompt=prompt, metadata=metadata)
-        sync = self.sync_command(name, targets=targets)
-        payload = self.queries.get_command(name)
+        if preserve_targets and targets is not None:
+            raise MutationError("preserveTargets cannot be combined with explicit targets", status=400)
+        with file_lock(self.sync_state.publication_lock_path):
+            if self.queries.archive and self.queries.archive.is_archived("slash_commands", name):
+                raise MutationError("unarchive the slash command before updating it", status=409)
+            self.store.update_command(name, description=description, prompt=prompt, metadata=metadata)
+            sync = self._sync_command(name, targets=targets, preserve_targets=preserve_targets)
+        payload = self.queries.get_command(name, snapshot=preserve_targets)
         return {"ok": sync["ok"], "command": payload, "sync": sync["sync"]}
 
     def sync_command(self, name: str, *, targets: list[str] | None = None) -> dict[str, object]:
+        with file_lock(self.sync_state.publication_lock_path):
+            return self._sync_command(name, targets=targets)
+
+    def _sync_command(
+        self, name: str, *, targets: list[str] | None, preserve_targets: bool = False,
+    ) -> dict[str, object]:
         resolved_targets = self.resolve_targets()
         command = self.store.require_command(name)
         if self.queries.archive and self.queries.archive.is_archived("slash_commands", name):
             raise MutationError("unarchive the slash command before enabling it", status=409)
-        selected = self._selected_targets(targets, resolved_targets)
+        selected = None if preserve_targets else self._selected_targets(targets, resolved_targets)
         return self.sync_executor.sync_command(command, selected, resolved_targets)
 
     def delete_command(self, name: str) -> dict[str, object]:

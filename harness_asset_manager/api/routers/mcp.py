@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from harness_asset_manager.api.deps import get_container
+from harness_asset_manager.api.deps import get_container, get_user_read_container
 from harness_asset_manager.api.schemas import (
     AddMcpServerRequest,
     AdoptMcpRequest,
@@ -27,8 +27,12 @@ router = APIRouter(prefix="/api/mcp")
 
 
 @router.get("/servers", response_model=McpInventoryResponse)
-def list_mcp_servers(include_archived: bool = False, container: BackendContainer = Depends(get_container)) -> dict[str, object]:
-    return container.mcp_queries.list_servers(include_archived=include_archived)
+def list_mcp_servers(
+    include_archived: bool = False,
+    snapshot: bool = False,
+    container: BackendContainer = Depends(get_user_read_container),
+) -> dict[str, object]:
+    return container.mcp_queries.list_servers(include_archived=include_archived, snapshot=snapshot)
 
 
 @router.put("/servers/{name}/tags", response_model=McpServerTagsResponse)

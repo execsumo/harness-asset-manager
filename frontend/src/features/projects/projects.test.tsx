@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { Route, Routes } from "react-router-dom";
+import { Link, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import fixture from "../../../../tests/fixtures/projects/mock-responses.json";
@@ -9,30 +9,66 @@ import { renderWithAppProviders } from "../../test/render";
 import { CONFIGS_KEYS } from "../configs/api/queries";
 import type { ProjectActionPreview, ProjectActionRequest, ProjectActions, ProjectWriter } from "./actions";
 import { readProjectInventory } from "./api";
-import { projectKeys, projectWorkspacePath, type Project, type ProjectInventory, type ProjectInventoryReader, type ProjectRegistry } from "./model";
-import { ProjectScopeSwitcher } from "./navigation";
+import { projectKeys, projectWorkspacePath, type ProjectFamily, type Project, type ProjectInventory, type ProjectInventoryReader, type ProjectRegistry } from "./model";
+import { ProjectTableRows, useProjectFamilyView } from "./ProjectWorkspace";
+import { useAssetWorkspace } from "./workspace";
+import { ProjectScopeSwitcher, withProject } from "./navigation";
 import { getProjectRouteElements } from "./routes";
 
 const registry = fixture.registry as ProjectRegistry;
 const [projectA, projectB] = registry.projects;
 const inventoryA = fixture.pinnedInventory as ProjectInventory;
 const inventoryB = fixture.changedInventory as ProjectInventory;
-const skillsA = projectWorkspacePath(projectA.id, "skills");
-const skillsB = projectWorkspacePath(projectB.id, "skills");
+const skillsA = projectWorkspacePath(projectA.id, "skills", "claude");
+const skillsB = projectWorkspacePath(projectB.id, "skills", "claude");
 
 type FetchHandler = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
+function FamilyRoute({ family, reader, actions }: { family: ProjectFamily; reader?: ProjectInventoryReader; actions?: ProjectActions }) {
+  const { projectId } = useAssetWorkspace();
+  return <FamilyView key={projectId ?? "user"} family={family} reader={reader} actions={actions} />;
+}
+
+function FamilyView({ family, reader, actions }: { family: ProjectFamily; reader?: ProjectInventoryReader; actions?: ProjectActions }) {
+  const emptyReader: ProjectInventoryReader = async (locator) => ({
+    ...locator, family: "skills", items: [], recoveryRequired: false, issues: [],
+  });
+  const view = useProjectFamilyView(family, { search: "", status: "all" }, reader ?? emptyReader, actions);
+  return <>
+    <Link to={withProject("/agents", view.projectId)}>Agents</Link>
+    {view.controls}
+    {view.projectChrome}
+    {view.empty}
+    {view.showUser ? <button type="button">Enable User skill</button> : null}
+    {view.rows.length > 0 ? <table><tbody><ProjectTableRows rows={view.rows} columns={family === "configs" ? 6 : 4} selectable={family !== "configs"} /></tbody></table> : null}
+    {view.projectDetail}
+  </>;
+}
+
 function renderProjects(route: string, readInventory?: ProjectInventoryReader, fetchHandler: FetchHandler = async () => okJson(registry),
   actions?: ProjectActions) {
-  const fetchMock = vi.fn(fetchHandler);
+  const fetchMock = vi.fn<FetchHandler>(async (path, init) => {
+    const documentAsset = [...fixture.pinnedInventory.items, ...fixture.changedInventory.items]
+      .find(({ locator }) => path === `/api/projects/${locator.scope.projectId}/edit/${locator.harness}/${locator.family}/${locator.slug}`);
+    if (documentAsset && init?.method === "GET") {
+      return okJson({ ...documentAsset, relativePath: `${documentAsset.relativePath}/SKILL.md`,
+        content: "# Project skill", digest: documentAsset.pin.installedDigest });
+    }
+    if (String(path).endsWith("/edit/claude/configs") && init?.method === "GET") {
+      return okJson({ values: { spinnerTipsEnabled: false }, digest: null });
+    }
+    return fetchHandler(path, init);
+  });
   vi.stubGlobal("fetch", fetchMock);
   const result = renderWithAppProviders(
     <>
       <aside><ProjectScopeSwitcher /></aside>
       <main>
         <Routes>
-          {getProjectRouteElements(readInventory, actions)}
-          <Route path="skills" element={<button type="button">Enable User skill</button>} />
+          {getProjectRouteElements()}
+          {(["skills", "agents", "configs"] as const).map((family) => (
+            <Route key={family} path={family} element={<FamilyRoute family={family} reader={readInventory} actions={actions} />} />
+          ))}
           <Route path="skills/use" element={<h2>User skills alias</h2>} />
           <Route path="overview" element={<h2>User overview</h2>} />
         </Routes>
@@ -56,14 +92,16 @@ function selectWorkspace(projectId: string) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("project workspaces", () => {
-  it("preserves User route entry points and makes only registry reads without an inventory reader", async () => {
-    const { fetchMock } = renderProjects("/skills/use");
-    expect(screen.getByRole("heading", { name: "User skills alias" })).toBeVisible();
+  it("preserves the family and User actions when choosing or clearing a project", async () => {
+    const { fetchMock } = renderProjects("/skills");
+    expect(screen.getByRole("button", { name: "Enable User skill" })).toBeEnabled();
     await screen.findByRole("option", { name: projectA.name });
     selectWorkspace(projectA.id);
-    expect(await screen.findByText("Project inventory is unavailable in this build.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Skills" })).toHaveAttribute("aria-current", "page");
-    expect(screen.queryByRole("button", { name: /enable|install|apply/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Enable User skill" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Project" }));
+    expect(await screen.findByText("No matching Project skills.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Enable User skill" })).not.toBeInTheDocument();
     selectWorkspace("");
     expect(screen.getByRole("button", { name: "Enable User skill" })).toBeEnabled();
     expect(fetchMock.mock.calls.length).toBeGreaterThan(0);
@@ -76,6 +114,7 @@ describe("project workspaces", () => {
     const reader = vi.fn<ProjectInventoryReader>();
     reader.mockImplementationOnce(() => lateA.promise).mockImplementationOnce(() => lateB.promise).mockResolvedValue(inventoryA);
     const { queryClient, fetchMock } = renderProjects(skillsA, reader);
+    const workspace = await screen.findByRole("combobox", { name: "Workspace" });
     await waitFor(() => expect(reader).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("status", { name: "Loading project inventory…" })).toBeVisible();
     selectWorkspace(projectB.id);
@@ -89,25 +128,23 @@ describe("project workspaces", () => {
     await act(async () => lateB.resolve(inventoryB));
     expect(await screen.findByText("Locally modified")).toBeVisible();
     expect(screen.getByText("Update available")).toBeVisible();
-    const demo = screen.getByRole("button", { name: "demo" });
-    expect(demo).toHaveAttribute("aria-expanded", "false");
+    const demo = screen.getByRole("button", { name: /^Open Project demo in Claude Code$/ });
     demo.focus();
     expect(demo).toHaveFocus();
     fireEvent.click(demo);
-    expect(demo).toHaveAttribute("aria-expanded", "true");
-    expect(document.getElementById(demo.getAttribute("aria-controls") ?? "")).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "demo · Project" })).toBeVisible();
     expect(screen.getByText("Available revision")).toBeVisible();
 
-    selectWorkspace(projectA.id);
+    fireEvent.change(workspace, { target: { value: projectA.id } });
     expect(await screen.findByText("Pinned")).toBeVisible();
     expect(screen.queryByText("Available revision")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "demo" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const cached = queryClient.getQueryData(projectKeys.inventory(reader.mock.calls[1][0]));
     expect(cached).toEqual(inventoryB);
     reader.mockResolvedValue(inventoryB);
     selectWorkspace(projectB.id);
     expect(await screen.findByText("Locally modified")).toBeVisible();
-    expect(screen.getByRole("button", { name: "demo" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
   });
 
@@ -119,23 +156,25 @@ describe("project workspaces", () => {
       return { ...locator, family: "agents", recoveryRequired: false, items: [] };
     });
     renderProjects(projectWorkspacePath(projectA.id, "configs"), reader);
+    expect(await screen.findByRole("alert")).toHaveTextContent("requires recovery");
+    fireEvent.click(screen.getByRole("button", { name: "Open Project Claude Code preferences" }));
     expect(await screen.findByText("false")).toBeVisible();
     expect(screen.getByText("Not set")).toBeVisible();
-    expect(screen.getByRole("alert")).toHaveTextContent("requires recovery");
+    fireEvent.click(screen.getByRole("button", { name: "Close detail view" }));
     fireEvent.click(screen.getByRole("link", { name: "Agents" }));
-    expect(await screen.findByRole("heading", { name: "No project agents found" })).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "Project" }));
+    expect(await screen.findByText("No matching Project agents.")).toBeVisible();
     expect(reader.mock.calls.map(([locator]) => locator.family)).toEqual(["configs", "agents"]);
   });
 
   it("shows unsupported and disabled targets without running inventory reads", async () => {
     const reader = vi.fn<ProjectInventoryReader>();
-    const route = projectWorkspacePath(projectA.id, "agents");
-    renderProjects(route, reader, async () => okJson({ ...registry, projects: [{ ...projectA, enabledHarnesses: ["codex"] }] }));
-    expect(await screen.findByText("Claude Code is disabled for this project.")).toBeVisible();
-    const codex = screen.getByRole("link", { name: "Codex CLI" });
-    fireEvent.click(codex);
-    expect(await screen.findByText("This project target is unsupported.")).toBeVisible();
-    expect(codex).toHaveAttribute("aria-current", "page");
+    const route = projectWorkspacePath(projectA.id, "agents", "claude");
+    const disabled = renderProjects(route, reader, async () => okJson({ ...registry, projects: [{ ...projectA, enabledHarnesses: ["codex"] }] }));
+    expect(await screen.findByText("Claude Code disabled for this Project.")).toBeVisible();
+    disabled.unmount();
+    renderProjects(projectWorkspacePath(projectA.id, "agents", "codex"), reader);
+    expect(await screen.findByText("This Project target is unsupported.")).toBeVisible();
     expect(reader).not.toHaveBeenCalled();
   });
 
@@ -143,7 +182,7 @@ describe("project workspaces", () => {
     const reader = vi.fn<ProjectInventoryReader>().mockResolvedValueOnce(inventoryA).mockResolvedValueOnce(inventoryB);
     renderProjects(skillsB, reader);
     expect(await screen.findByRole("alert")).toHaveTextContent("does not match this project target");
-    expect(screen.queryByRole("button", { name: "demo" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Open Project demo in Claude Code$/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Locally modified")).toBeVisible();
   });
@@ -169,7 +208,7 @@ describe("project workspaces", () => {
 });
 
 describe("project registration", () => {
-  it("registers, edits and unregisters via the Phase A API and restores dialog focus", async () => {
+  it("opens a newly registered checkout and restores dialog focus when managing it", async () => {
     let records: Project[] = [];
     const writes: { path: string; method?: string; body: unknown }[] = [];
     renderProjects("/overview", undefined, async (input, init) => {
@@ -202,6 +241,8 @@ describe("project registration", () => {
     fireEvent.change(editor.getByRole("textbox", { name: "Checkout path" }), { target: { value: projectA.root } });
     fireEvent.click(editor.getByRole("checkbox", { name: "Claude Code" }));
     fireEvent.click(editor.getByRole("button", { name: "Register project" }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Workspace" })).toHaveDisplayValue("New project"));
+    fireEvent.click(screen.getByRole("link", { name: "Manage projects" }));
     const edit = await screen.findByRole("button", { name: "Edit New project" });
 
     fireEvent.click(edit);
@@ -223,7 +264,7 @@ describe("project registration", () => {
     confirmation = within(await screen.findByRole("dialog", { name: "Unregister Renamed?" }));
     fireEvent.click(confirmation.getByRole("button", { name: "Unregister" }));
     expect(await screen.findByRole("heading", { name: "No registered projects" })).toBeVisible();
-    await waitFor(() => expect(addButton).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add project" })).toHaveFocus());
     expect(writes).toEqual([
       { path: "/api/projects", method: "POST", body: { name: "New project", root: projectA.root, enabledHarnesses: ["claude"] } },
       { path: `/api/projects/${projectA.id}`, method: "PATCH", body: { name: "Renamed", enabledHarnesses: [] } },
@@ -249,7 +290,9 @@ describe("project registration", () => {
     fireEvent.change(editor.getByRole("textbox", { name: "Project name" }), { target: { value: "Alias" } });
     fireEvent.change(editor.getByRole("textbox", { name: "Checkout path" }), { target: { value: "/example/project-a-alias" } });
     fireEvent.click(editor.getByRole("button", { name: "Register project" }));
-    expect(await screen.findByRole("link", { name: projectA.name })).toHaveAttribute("href", skillsA);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("link", { name: projectA.name })).toHaveAttribute("href", projectWorkspacePath(projectA.id, "skills"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add project" })).toHaveFocus());
     expect(screen.queryByRole("link", { name: "Alias" })).not.toBeInTheDocument();
   });
 });
@@ -369,7 +412,10 @@ describe("injected project actions", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Apply change" }));
     expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: installPreview.token });
     expect(await screen.findByText("Project change applied.")).toBeVisible();
-    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: relevant, exact: true });
+    expect(invalidate.mock.calls).toEqual([
+      [{ queryKey: relevant, exact: true }],
+      [{ queryKey: projectKeys.edit(inventoryB, fixture.installPreview.destination.slug), exact: true }],
+    ]);
     expect(reader.mock.calls.map(([locator]) => projectKeys.inventory(locator))).toEqual([relevant, relevant]);
     for (const key of unrelated) expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
   });
@@ -393,7 +439,10 @@ describe("injected project actions", () => {
     expect(applyButton).toBeEnabled();
     fireEvent.click(applyButton);
     expect(await dialog.findByRole("alert")).toHaveTextContent(fixture.staleApply.body.error);
-    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: projectKeys.inventory(inventoryB), exact: true });
+    expect(invalidate.mock.calls).toEqual([
+      [{ queryKey: projectKeys.inventory(inventoryB), exact: true }],
+      [{ queryKey: projectKeys.edit(inventoryB, changedAsset.locator.slug), exact: true }],
+    ]);
     expect(dialog.queryByRole("button", { name: "Apply change" })).not.toBeInTheDocument();
     previewChange(dialog);
     expect(await dialog.findByRole("button", { name: "Apply change" })).toBeDisabled();
@@ -412,7 +461,10 @@ describe("injected project actions", () => {
     fireEvent.change(workspace, { target: { value: projectA.id } });
     expect(await screen.findByText("Pinned")).toBeVisible();
     await act(async () => pending.resolve({ affected: [{ locator: install.destination, resultingDigest: null }] }));
-    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: projectKeys.inventory(inventoryB), exact: true });
+    expect(invalidate.mock.calls).toEqual([
+      [{ queryKey: projectKeys.inventory(inventoryB), exact: true }],
+      [{ queryKey: projectKeys.edit(inventoryB, fixture.installPreview.destination.slug), exact: true }],
+    ]);
     expect(screen.queryByText("Project change applied.")).not.toBeInTheDocument();
   });
 
@@ -467,7 +519,7 @@ describe("injected project actions", () => {
     expect(apply).toHaveBeenCalledExactlyOnceWith(projectB.id, { token: preferencesPreview.token },
       expect.objectContaining({ operation: "copy_preferences", destination }));
     expect(await screen.findByText("Project change applied.")).toBeVisible();
-    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: CONFIGS_KEYS.list(), exact: true });
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: CONFIGS_KEYS.list() });
   });
 });
 
@@ -476,6 +528,7 @@ const selectionToken = "00000000-0000-4000-8000-00000000000d";
 const assetPath = `/api/projects/${projectB.id}`;
 const targetInventoryPath = `${assetPath}/inventory/claude/skills`;
 const sourceInventoryPath = `/api/projects/${projectA.id}/inventory/claude/skills`;
+const userSourcesPath = `${assetPath}/user-sources/claude/skills`;
 
 function renderTransfers(handle: FetchHandler, options: {
   available?: boolean; recovery?: boolean; localStatus?: "missing" | "unmanaged"; resyncAvailable?: boolean;
@@ -492,6 +545,9 @@ function renderTransfers(handle: FetchHandler, options: {
       }],
     }));
     if (path === sourceInventoryPath) return Promise.resolve(okJson(inventoryA));
+    if (path === userSourcesPath) return Promise.resolve(okJson(["demo", "new-demo"].map((slug) => ({
+      scope: { kind: "user" }, harness: "claude", family: "skills", slug,
+    }))));
     return handle(path, init);
   });
 }
@@ -517,7 +573,7 @@ describe("live project transfer bindings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
     const form = within(screen.getByRole("form", { name: "Install project asset" }));
     selectInstallSource(form, false);
-    fireEvent.change(form.getByRole("textbox", { name: "Canonical asset slug" }), { target: { value: "demo" } });
+    fireEvent.change(await form.findByRole("combobox", { name: "Source asset" }), { target: { value: "demo" } });
     fireEvent.change(form.getByRole("textbox", { name: "Destination slug" }), { target: { value: destination.slug } });
     fireEvent.click(form.getByRole("checkbox", { name: /Link the existing files/ }));
     fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
@@ -547,20 +603,14 @@ describe("live project transfer bindings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
     const form = within(screen.getByRole("form", { name: "Install project asset" }));
     selectInstallSource(form, projectSource);
-    if (projectSource) {
-      fireEvent.change(await form.findByRole("combobox", { name: "Source asset" }), { target: { value: "demo" } });
-    } else {
-      const input = form.getByRole("textbox", { name: "Canonical asset slug" });
-      expect(input).toHaveAttribute("maxlength", "128");
-      fireEvent.change(input, { target: { value: "../demo" } });
-      expect(form.getByRole("button", { name: "Capture revision" })).toBeDisabled();
-      fireEvent.change(input, { target: { value: "demo" } });
-    }
+    const picker = await form.findByRole("combobox", { name: "Source asset" });
+    expect(form.getByRole("button", { name: "Capture revision" })).toBeDisabled();
+    fireEvent.change(picker, { target: { value: "demo" } });
     expect(writes).not.toHaveBeenCalled();
     fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
     fireEvent.click(await form.findByRole("button", { name: "Review install" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Install" }));
-    expect(dialog.getByText(projectSource ? /Project A \(\/example\/project-a\)/ : "User canonical store / demo")).toBeVisible();
+    expect(dialog.getByText(projectSource ? /Project A \(\/example\/project-a\)/ : "User canonical store / Claude Code / demo")).toBeVisible();
     expect(writes.mock.calls.map(([path]) => path)).toEqual([capturePath]);
     previewChange(dialog);
     expect(await dialog.findByText(fixture.installPreview.destinationPath)).toBeVisible();
@@ -576,6 +626,36 @@ describe("live project transfer bindings", () => {
     ]);
     expect(fetchMock.mock.calls.every(([path]) => String(path).startsWith("/api/projects"))).toBe(true);
     expect(fetchMock.mock.calls.some(([path]) => path === sourceInventoryPath)).toBe(projectSource);
+    expect(fetchMock.mock.calls.some(([path]) => path === userSourcesPath)).toBe(!projectSource);
+  });
+
+  it("renders the occupied destination diff with no apply action", async () => {
+    const writes = vi.fn<FetchHandler>(async (path) => {
+      if (path === `${assetPath}/capture`) return okJson({
+        sourceId: fixture.installPreview.pin.sourceId, revision: fixture.installPreview.pin.revision, selectionToken,
+      });
+      if (path === `${assetPath}/preview`) return new Response(JSON.stringify({
+        code: "collision", error: "The destination is occupied or already pinned.",
+        destination: fixture.installPreview.destination, destinationPath: fixture.installPreview.destinationPath,
+        diff: "@@ -1 +1 @@\n-old instructions\n+new instructions", fileChanges: [],
+      }), { status: 409 });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    renderTransfers(writes);
+    fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
+    const form = within(screen.getByRole("form", { name: "Install project asset" }));
+    selectInstallSource(form, false);
+    fireEvent.change(await form.findByRole("combobox", { name: "Source asset" }), { target: { value: "demo" } });
+    fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
+    fireEvent.click(await form.findByRole("button", { name: "Review install" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Install" }));
+    previewChange(dialog);
+    expect(await dialog.findByRole("alert")).toHaveTextContent("destination is occupied");
+    expect(dialog.getByText(fixture.installPreview.destinationPath)).toBeVisible();
+    expect(dialog.getByLabelText("File diff")).toHaveTextContent("+new instructions");
+    expect(dialog.queryByRole("button", { name: "Apply change" })).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Close" })).toBeEnabled();
+    expect(writes.mock.calls.map(([path]) => path)).toEqual([`${assetPath}/capture`, `${assetPath}/preview`]);
   });
 
   it("uses the live update selection and only sends replacement confirmation after reviewing local changes", async () => {
@@ -593,6 +673,7 @@ describe("live project transfer bindings", () => {
       throw new Error(`Unexpected request ${path}`);
     });
     renderTransfers(writes);
+    fireEvent.click(await screen.findByRole("button", { name: /^Open Project demo in Claude Code$/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
     fireEvent.click(await screen.findByRole("button", { name: "Review update" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Update" }));
@@ -620,10 +701,11 @@ describe("live project transfer bindings", () => {
       throw new Error(`Unexpected request ${path}`);
     });
     renderTransfers(writes);
+    fireEvent.click(await screen.findByRole("button", { name: /^Open Project demo in Claude Code$/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Reconnect source" }));
     const form = within(screen.getByRole("form", { name: "Reconnect project source" }));
     fireEvent.change(form.getByRole("combobox", { name: "Source location" }), { target: { value: "user" } });
-    const slug = form.getByRole("textbox", { name: "Canonical asset slug" });
+    const slug = await form.findByRole("combobox", { name: "Source asset" });
     fireEvent.change(slug, { target: { value: "demo" } });
     const reconnect = form.getByRole("button", { name: "Verify and reconnect" });
     const confirm = form.getByRole("checkbox");
@@ -655,6 +737,7 @@ describe("live project transfer bindings", () => {
       throw new Error(`Unexpected request ${path}`);
     });
     renderTransfers(writes, { localStatus: "missing" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Open Project demo in Claude Code$/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Resync" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Resync" }));
     previewChange(dialog);
@@ -689,7 +772,7 @@ describe("live project transfer bindings", () => {
     expect(screen.queryByRole("button", { name: "Resync" })).not.toBeInTheDocument();
     const form = within(screen.getByRole("form", { name: "Install project asset" }));
     selectInstallSource(form, false);
-    fireEvent.change(form.getByRole("textbox", { name: "Canonical asset slug" }), { target: { value: "demo" } });
+    fireEvent.change(await form.findByRole("combobox", { name: "Source asset" }), { target: { value: "demo" } });
     fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
     expect(await form.findByRole("alert")).toHaveTextContent("Project access requires a local request.");
     expect(form.queryByRole("button", { name: "Review install" })).not.toBeInTheDocument();
@@ -703,7 +786,7 @@ describe("live project transfer bindings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Install skills" }));
     const form = within(screen.getByRole("form", { name: "Install project asset" }));
     selectInstallSource(form, false);
-    fireEvent.change(form.getByRole("textbox", { name: "Canonical asset slug" }), { target: { value: "demo" } });
+    fireEvent.change(await form.findByRole("combobox", { name: "Source asset" }), { target: { value: "demo" } });
     fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
     expect(writes).toHaveBeenCalledTimes(1);
     selectWorkspace(projectA.id);
@@ -738,6 +821,7 @@ describe("native project import and preference copy controls", () => {
       if (path === sourceInventoryPath) return okJson(inventoryA);
       return writes(path, init);
     });
+    fireEvent.click(await screen.findByRole("button", { name: /^Open Project demo in Claude Code$/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Import to User" }));
     fireEvent.change(screen.getByRole("textbox", { name: "User slug" }), { target: { value: "project-demo" } });
     fireEvent.click(screen.getByRole("button", { name: "Review import" }));

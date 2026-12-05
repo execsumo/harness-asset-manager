@@ -1,4 +1,5 @@
-import { deleteJson, fetchJson, postJson, putJson } from "../../../api/http";
+import { fetchUserStoreRead, userStoreWriteOptions, type UserStoreRead } from "../../../api/snapshot";
+import { deleteJson, postJson, putJson } from "../../../api/http";
 import type {
   SlashCommandDeleteResponse,
   SlashCommandImportRequest,
@@ -10,8 +11,8 @@ import type {
   SlashSyncRequest,
 } from "./types";
 
-export async function fetchSlashCommands(includeArchived = false): Promise<SlashCommandListDto> {
-  return fetchJson<SlashCommandListDto>(includeArchived ? "/slash-commands?include_archived=true" : "/slash-commands");
+export async function fetchSlashCommands(includeArchived = false, snapshot = false, signal?: AbortSignal): Promise<SlashCommandListDto & UserStoreRead> {
+  return fetchUserStoreRead<SlashCommandListDto>("/slash-commands", { snapshot, includeArchived, signal });
 }
 
 export async function createSlashCommand(
@@ -23,10 +24,12 @@ export async function createSlashCommand(
 export async function updateSlashCommand(
   name: string,
   body: SlashCommandUpdateRequest,
+  userStoreRevision?: string | null,
 ): Promise<SlashCommandMutationResponse> {
   return putJson<SlashCommandMutationResponse>(
     `/slash-commands/${encodeURIComponent(name)}`,
     body,
+    userStoreWriteOptions(userStoreRevision),
   );
 }
 

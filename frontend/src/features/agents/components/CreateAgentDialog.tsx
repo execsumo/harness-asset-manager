@@ -6,10 +6,10 @@ import { Loader2, X } from "lucide-react";
 import {
   useCreateAgentMutation,
   useAgentsInventoryQuery,
+  useAgentMcpOptionsQuery,
   useHermesOptionsQuery,
 } from "../api/queries";
 import { useSettingsQuery } from "../../settings/public";
-import { useMcpInventoryQuery } from "../../mcp/public";
 import { useSkillsListQuery } from "../../skills/public";
 import { useToast } from "../../../components/Toast";
 import { ErrorBanner } from "../../../components/ErrorBanner";
@@ -45,10 +45,11 @@ interface CreateAgentDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-export function CreateAgentDialog({
-  open,
-  onOpenChange,
-}: CreateAgentDialogProps) {
+export function CreateAgentDialog({ open, onOpenChange }: CreateAgentDialogProps) {
+  return open ? <CreateAgentForm onOpenChange={onOpenChange} /> : null;
+}
+
+function CreateAgentForm({ onOpenChange }: Pick<CreateAgentDialogProps, "onOpenChange">) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [role, setRole] = useState("");
@@ -67,7 +68,7 @@ export function CreateAgentDialog({
   const { toast } = useToast();
   const createMutation = useCreateAgentMutation();
   const settingsQuery = useSettingsQuery();
-  const mcpInventoryQuery = useMcpInventoryQuery();
+  const mcpInventoryQuery = useAgentMcpOptionsQuery();
   const inventoryQuery = useAgentsInventoryQuery();
   const hermesOptionsQuery = useHermesOptionsQuery();
   const skillsListQuery = useSkillsListQuery();
@@ -78,30 +79,10 @@ export function CreateAgentDialog({
   const harnessesSeeded = useRef(false);
 
   useEffect(() => {
-    if (!open) {
-      harnessesSeeded.current = false;
-      return;
-    }
-    setName("");
-    setDescription("");
-    setRole("");
-    setModel("");
-    setHermesProvider("");
-    setEffort("");
-    setSkills([]);
-    setDisallowedTools("");
-    setMcpServers([]);
-    setMemory("");
-    setMaxTurns("");
-    setPrompt("");
-    setError(null);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open || harnessesSeeded.current || !settingsQuery.data) return;
+    if (harnessesSeeded.current || !settingsQuery.data) return;
     setSelectedHarnesses(settingsQuery.data.autoAdoptHarnesses?.agents ?? []);
     harnessesSeeded.current = true;
-  }, [open, settingsQuery.data]);
+  }, [settingsQuery.data]);
 
   const existingSlugs = useMemo(() => {
     const set = new Set<string>();
@@ -228,7 +209,7 @@ export function CreateAgentDialog({
 
   return (
     <Dialog.Root
-      open={open}
+      open
       onOpenChange={(nextOpen) => {
         if (!isPending) onOpenChange(nextOpen);
       }}

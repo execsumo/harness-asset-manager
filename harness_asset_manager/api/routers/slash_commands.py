@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from harness_asset_manager.api.deps import get_container
+from harness_asset_manager.api.deps import (
+    GuardedUserWrite,
+    get_container,
+    get_user_read_container,
+)
 from harness_asset_manager.api.schemas import (
     OkResponse,
     SetSlashCommandTagsRequest,
@@ -23,8 +27,11 @@ router = APIRouter(prefix="/api/slash-commands")
 
 
 @router.get("", response_model=SlashCommandListResponse)
-def list_slash_commands(include_archived: bool = False, container: BackendContainer = Depends(get_container)) -> dict[str, object]:
-    return container.slash_command_queries.list_commands(include_archived=include_archived)
+def list_slash_commands(
+    include_archived: bool = False, snapshot: bool = False,
+    container: BackendContainer = Depends(get_user_read_container),
+) -> dict[str, object]:
+    return container.slash_command_queries.list_commands(include_archived=include_archived, snapshot=snapshot)
 
 
 @router.put("/{name}/tags", response_model=SlashCommandTagsResponse)
@@ -39,8 +46,10 @@ def set_slash_command_tags(
 
 
 @router.get("/{name}", response_model=SlashCommandResponse)
-def get_slash_command(name: str, container: BackendContainer = Depends(get_container)) -> dict[str, object]:
-    payload = container.slash_command_queries.get_command(name)
+def get_slash_command(
+    name: str, snapshot: bool = False, container: BackendContainer = Depends(get_user_read_container),
+) -> dict[str, object]:
+    payload = container.slash_command_queries.get_command(name, snapshot=snapshot)
     if payload is None:
         raise HTTPException(
             status_code=404,
@@ -89,7 +98,7 @@ def resolve_slash_command_review(
 def update_slash_command(
     name: str,
     body: SlashCommandUpdateRequest,
-    container: BackendContainer = Depends(get_container),
+    container: GuardedUserWrite,
 ) -> dict[str, object]:
     metadata_entries = None
     if body.metadata is not None:
@@ -99,6 +108,7 @@ def update_slash_command(
         description=body.description,
         prompt=body.prompt,
         targets=body.targets,
+        preserve_targets=body.preserveTargets,
         metadata=metadata_entries,
     )
 

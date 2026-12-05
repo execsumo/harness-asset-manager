@@ -26,7 +26,8 @@ import {
 import { Link, NavLink, useLocation } from "react-router-dom";
 
 import { useSidebarModel, type SidebarIconKey } from "../app/capability-registry";
-import { ProjectScopeSwitcher } from "../features/projects/navigation";
+import { ProjectScopeSwitcher, withProject } from "../features/projects/navigation";
+import { useProjectContext } from "../features/projects/workspace";
 import { AppBrand } from "./AppBrand";
 import { LoadingSpinner } from "./LoadingSpinner";
 import { useCommonCopy } from "../i18n";
@@ -35,24 +36,24 @@ import { useTheme } from "../lib/theme";
 interface SidebarProps {
   onRefresh: () => void | Promise<void>;
   refreshPending: boolean;
-  inProjectArea: boolean;
 }
 
-export function Sidebar({ onRefresh, refreshPending, inProjectArea }: SidebarProps) {
+export function Sidebar({ onRefresh, refreshPending }: SidebarProps) {
   const common = useCommonCopy();
+  const projectId = useProjectContext();
   const { theme, toggleTheme } = useTheme();
 
   return (
     <aside className="sidebar ui-scrollbar--thin" aria-label={common.nav.primary}>
       <div className="sidebar__brand">
-        <Link to="/overview" className="sidebar__brand-name" aria-label="HarnessAM — overview">
+        <Link to={withProject("/overview", projectId)} className="sidebar__brand-name" aria-label="HarnessAM — overview">
           <AppBrand />
         </Link>
       </div>
 
       <nav className="sidebar__nav">
         <ProjectScopeSwitcher />
-        {!inProjectArea ? <UserSidebarNavigation /> : null}
+        <UserSidebarNavigation />
       </nav>
 
       <div className="sidebar__footer">
@@ -76,7 +77,7 @@ export function Sidebar({ onRefresh, refreshPending, inProjectArea }: SidebarPro
           <span>{theme === "light" ? common.nav.dark : common.nav.light}</span>
         </button>
         <NavLink
-          to="/settings"
+          to={withProject("/settings", projectId)}
           className={({ isActive }) => `sidebar-footer-btn${isActive ? " is-active" : ""}`}
         >
           <Settings size={16} />
@@ -89,12 +90,13 @@ export function Sidebar({ onRefresh, refreshPending, inProjectArea }: SidebarPro
 
 function UserSidebarNavigation() {
   const model = useSidebarModel();
+  const projectId = useProjectContext();
   return (
     <>
       {model.topLinks.map((link) => (
         <SidebarTopLink
           key={link.key}
-          to={link.to}
+          to={withProject(link.to, projectId)}
           label={link.label}
           icon={sidebarIcon(link.iconKey)}
           count={link.count}
@@ -109,7 +111,7 @@ function UserSidebarNavigation() {
           return (
             <SidebarTopLink
               key={group.key}
-              to={link.to}
+              to={withProject(link.to, projectId)}
               label={group.label}
               icon={sidebarIcon(group.iconKey)}
               count={group.count}
@@ -126,7 +128,7 @@ function UserSidebarNavigation() {
             {group.links.map((link) => (
               <SidebarLink
                 key={link.key}
-                to={link.to}
+                to={withProject(link.to, projectId)}
                 label={link.label}
                 count={link.count}
               />

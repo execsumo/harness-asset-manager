@@ -70,6 +70,7 @@ export interface SlashCommandUpdateRequest {
   description: string;
   prompt: string;
   targets?: SlashTargetId[];
+  preserveTargets?: boolean;
   metadata?: Array<{ key: string; value: string }>;
 }
 

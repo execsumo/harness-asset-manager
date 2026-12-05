@@ -1,17 +1,22 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-from harness_asset_manager.api.deps import get_container
+from harness_asset_manager.api.deps import (
+    GuardedUserWrite,
+    get_container,
+    get_user_read_container,
+)
 from harness_asset_manager.application import BackendContainer
 
 router = APIRouter(prefix="/api/configs", tags=["configs"])
 
 @router.get("/")
-def list_configs(container: BackendContainer = Depends(get_container)) -> dict:
+def list_configs(container: BackendContainer = Depends(get_user_read_container)) -> dict:
+    # Config queries are already read-only in both modes.
     return container.configs_queries.list_configs()
 
 @router.get("/{harness}/diff")
-def get_diff(harness: str, container: BackendContainer = Depends(get_container)) -> dict:
+def get_diff(harness: str, container: BackendContainer = Depends(get_user_read_container)) -> dict:
     return container.configs_queries.get_diff(harness)
 
 @router.post("/capture")
@@ -20,17 +25,17 @@ def capture_configs(explicit: bool = False, container: BackendContainer = Depend
     return {"status": "ok"}
 
 @router.post("/{harness}/restore")
-def restore_config(harness: str, container: BackendContainer = Depends(get_container)) -> dict:
+def restore_config(harness: str, container: GuardedUserWrite) -> dict:
     container.configs_mutations.restore(harness)
     return {"status": "ok"}
 
 @router.post("/{harness}/enable")
-def enable_config(harness: str, container: BackendContainer = Depends(get_container)) -> dict:
+def enable_config(harness: str, container: GuardedUserWrite) -> dict:
     container.configs_mutations.enable(harness)
     return {"status": "ok"}
 
 @router.post("/{harness}/disable")
-def disable_config(harness: str, container: BackendContainer = Depends(get_container)) -> dict:
+def disable_config(harness: str, container: GuardedUserWrite) -> dict:
     container.configs_mutations.disable(harness)
     return {"status": "ok"}
 

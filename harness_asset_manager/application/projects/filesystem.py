@@ -47,17 +47,19 @@ from .contracts import (
     probe_file,
     revision_digest,
 )
+from .recovery import known_project_edit_target
 from .registry import FileIdentity
 
 _DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _MAX_BYTES = 16 * 1024 * 1024
 _MAX_ENTRIES = 1024
+_MAX_TARGET_DIRECTORY_ENTRIES = 4096
 _MAX_DEPTH = 16
 _MAX_STEPS = 16
 _JOURNAL_LIMIT = 128 * 1024
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _INTENT_NAME = re.compile(r"intent-[0-9a-f]{64}")
-PublicationPurpose = Literal["asset_transfer", "copy_preferences", "user_import"]
+PublicationPurpose = Literal["asset_transfer", "copy_preferences", "project_asset_edit", "user_import"]
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,13 @@ class _Intent:
     logical_paths: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class PublicationReview:
+    purpose: PublicationPurpose
+    paths: tuple[PurePosixPath, ...]
+    state: Literal["published", "partial", "changed", "complete"]
+
+
 _INTENT = TypeAdapter(_Intent)
 
 
@@ -120,7 +129,7 @@ def _identity(fd: int) -> FileIdentity:
     return FileIdentity.from_stat(os.fstat(fd))
 
 
-def _walk(fd: int, parts: tuple[str, ...], stack: ExitStack, *, checkout: bool) -> int:
+def _walk(fd: int, parts: tuple[str, ...], stack: ExitStack, *, checkout: bool, canonical: bool = False) -> int:
     device = os.fstat(fd).st_dev
     chain: list[tuple[int, str, int]] = []
     for part in parts:
@@ -129,6 +138,8 @@ def _walk(fd: int, parts: tuple[str, ...], stack: ExitStack, *, checkout: bool) 
         chain.append((fd, part, child))
         fd = child
     for parent, part, child in reversed(chain):
+        if canonical:
+            _check_spelling(parent, part)
         info = _entry(parent, part)
         identity = _identity(child)
         if info is None or FileIdentity.from_stat(info) != identity:
@@ -178,6 +189,14 @@ def _portable(parts: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(unicodedata.normalize("NFD", part).casefold() for part in parts)
 
 
+def _check_spelling(fd: int, name: str) -> None:
+    key = _portable((name,))
+    with os.scandir(fd) as entries:
+        for count, entry in enumerate(entries, start=1):
+            if count > _MAX_TARGET_DIRECTORY_ENTRIES or (entry.name != name and _portable((entry.name,)) == key):
+                raise _recovery()
+
+
 def _check_paths(paths: tuple[PurePosixPath, ...]) -> None:
     spellings: dict[tuple[str, ...], tuple[str, ...]] = {}
     keys = []
@@ -194,16 +213,16 @@ def _check_paths(paths: tuple[PurePosixPath, ...]) -> None:
 
 
 @contextmanager
-def _parent(root_fd: int, path: PurePosixPath) -> Iterator[int]:
+def _parent(root_fd: int, path: PurePosixPath, *, canonical: bool = False) -> Iterator[int]:
     with ExitStack() as stack:
-        yield _walk(root_fd, _path_parts(path)[:-1], stack, checkout=True)
+        yield _walk(root_fd, _path_parts(path)[:-1], stack, checkout=True, canonical=canonical)
 
 
 def _read_stamp(entry: os.stat_result) -> tuple[int, ...]:
     return entry.st_dev, entry.st_ino, entry.st_mode, entry.st_nlink, entry.st_size, entry.st_mtime_ns, entry.st_ctime_ns
 
 
-def _snapshot(fd: int, name: str) -> _Object | None:
+def _snapshot(fd: int, name: str, *, only_member: str | None = None) -> _Object | None:
     # Hold directory descriptors and recheck every entry after the bounded walk.
     # This detects observed changes, even for in-place writes that leave parent
     # timestamps alone. External processes can still edit after the last read.
@@ -269,6 +288,8 @@ def _snapshot(fd: int, name: str) -> _Object | None:
         current = _entry(fd, name)
         if current is None or _read_stamp(initial) != _read_stamp(current):
             raise _recovery()
+    if only_member is not None and [file.name for file in files] != [only_member]:
+        raise _recovery()
     return _Object(ObjectExpectation(FileIdentity.from_stat(initial), digest or revision_digest(files)), initial.st_mode)
 
 
@@ -485,6 +506,50 @@ class JournaledPublisher:
         with self._open_storage() as storage:
             return self._pending(storage)
 
+    def review_published(
+        self, transaction_id: UUID, *,
+        known_targets: Callable[[PublicationPurpose, tuple[PurePosixPath, ...], tuple[PurePosixPath, ...]], bool],
+        confirm: bool = False,
+    ) -> PublicationReview:
+        """Verify a guarded journal and optionally finalize an already published write."""
+        try:
+            with (
+                self._open_storage(exclusive=confirm) as storage, self._open_root() as root,
+                _directory(storage, transaction_id.hex) as tx, ExitStack() as stack,
+            ):
+                intent = self._load(tx)
+                paths = tuple(PurePosixPath(step.path) for step in intent.steps)
+                logical = tuple(PurePosixPath(path) for path in intent.logical_paths)
+                if not intent.guarded or not known_targets(intent.purpose, paths, logical):
+                    raise _recovery()
+                reported = logical or paths
+                complete = self._complete(tx)
+                if complete and not confirm:
+                    return PublicationReview(intent.purpose, reported, "complete")
+                try:
+                    parents = tuple(stack.enter_context(_parent(root, path)) for path in paths)
+                    self._reachable(storage, root, tx, transaction_id, intent, parents)
+                    count = self._prefix(tx, intent, parents)
+                except (OSError, ValueError, MutationError):
+                    return PublicationReview(intent.purpose, reported, "changed")
+                if count != len(paths):
+                    return PublicationReview(intent.purpose, reported, "partial")
+                if complete:
+                    return PublicationReview(intent.purpose, reported, "complete")
+                if confirm:
+                    for parent in parents:
+                        os.fsync(parent)
+                    os.fsync(tx)
+                    os.fsync(storage)
+                    if self._prefix(tx, intent, parents) != len(paths):
+                        raise _recovery()
+                    self._reachable(storage, root, tx, transaction_id, intent, parents)
+                    _write(tx, "complete", b"")
+                    os.fsync(tx)
+                return PublicationReview(intent.purpose, reported, "published")
+        except (OSError, ValueError, MutationError):
+            raise _recovery() from None
+
     def apply(
         self, writes: tuple[Write, ...], *,
         before_publish: Callable[[PurePosixPath], None] | None = None,
@@ -501,6 +566,19 @@ class JournaledPublisher:
         ):
             raise ValueError("User import requires two guarded exclusive creates.")
         self._check_logical_paths(purpose, logical_paths, tuple(write.path for write in writes))
+        if purpose == "project_asset_edit":
+            write = writes[0]
+            primary = logical_paths[0]
+            if before_publish is None:
+                raise ValueError("Project asset edits require a publication guard.")
+            if write.path == primary:
+                if not isinstance(write.content, bytes):
+                    raise ValueError("A project asset's primary target must be a file.")
+            elif (
+                write.expected is not None or isinstance(write.content, bytes)
+                or tuple(file.name for file in write.content) != (primary.relative_to(write.path).as_posix(),)
+            ):
+                raise ValueError("A project asset's missing ancestor must contain only its primary file.")
         self._check_targets(tuple(write.path for write in writes))
         for write in writes:
             required = 0o400 if isinstance(write.content, bytes) else 0o500
@@ -528,6 +606,8 @@ class JournaledPublisher:
                         current = _snapshot(parent, write.path.name)
                     except (OSError, MutationError):
                         raise _stale() from None
+                if purpose == "project_asset_edit" and current is not None and not stat.S_ISREG(current.mode):
+                    raise _stale()
                 if (current.stamp if current else None) != write.expected:
                     raise _stale()
                 if write.expected_mode is not None and (
@@ -569,6 +649,9 @@ class JournaledPublisher:
         purpose: PublicationPurpose = "asset_transfer",
     ) -> None:
         """Resume an interrupted transaction only when both sides match known objects."""
+        if purpose == "project_asset_edit":
+            # Project edits can only be finalized through the confirmation path.
+            raise _recovery()
         rename = _NativeRename()
         try:
             with (
@@ -680,6 +763,15 @@ class JournaledPublisher:
         self._check_logical_paths(intent.purpose, logical_paths, paths)
         if intent.purpose == "user_import" and (not intent.guarded or any(step.before is not None for step in intent.steps)):
             raise _recovery()
+        if intent.purpose == "project_asset_edit":
+            step, = intent.steps
+            if not intent.guarded:
+                raise _recovery()
+            if paths == logical_paths:
+                if not stat.S_ISREG(step.candidate.mode) or (step.before is not None and not stat.S_ISREG(step.before.mode)):
+                    raise _recovery()
+            elif step.before is not None or not stat.S_ISDIR(step.candidate.mode):
+                raise _recovery()
         for path, step in zip(paths, intent.steps, strict=True):
             if path.as_posix() != step.path or not _DIGEST.fullmatch(step.candidate.stamp.digest):
                 raise _recovery()
@@ -690,9 +782,14 @@ class JournaledPublisher:
     def _check_logical_paths(
         self, purpose: PublicationPurpose, logical: tuple[PurePosixPath, ...], physical: tuple[PurePosixPath, ...],
     ) -> None:
+        if purpose == "project_asset_edit":
+            if len(logical) != 1 or len(physical) != 1 or not known_project_edit_target(physical[0], logical[0]):
+                raise ValueError("Project asset edits require one canonical primary target.")
+            self._check_targets(logical)
+            return
         if purpose != "user_import":
             if logical:
-                raise ValueError("Only User imports use separate logical targets.")
+                raise ValueError("This publication does not use separate logical targets.")
             return
         if len(logical) != 2 or len(physical) != 2:
             raise ValueError("User import requires an asset and receipt.")
@@ -718,16 +815,24 @@ class JournaledPublisher:
             ):
                 raise _recovery()
             for step, parent in zip(intent.steps, parents, strict=True):
-                with _parent(current_root, PurePosixPath(step.path)) as current:
+                path = PurePosixPath(step.path)
+                canonical = intent.purpose == "project_asset_edit"
+                with _parent(current_root, path, canonical=canonical) as current:
                     if _identity(current) != step.parent or _identity(parent) != step.parent:
                         raise _recovery()
+                    if canonical:
+                        _check_spelling(current, path.name)
 
     @staticmethod
     def _prefix(tx: int, intent: _Intent, parents: tuple[int, ...]) -> int:
         prefix = 0
         for index, (step, parent) in enumerate(zip(intent.steps, parents, strict=True)):
-            live = _snapshot(parent, PurePosixPath(step.path).name)
-            slot = _snapshot(tx, str(index))
+            path = PurePosixPath(step.path)
+            only_member = None
+            if intent.purpose == "project_asset_edit" and step.path != intent.logical_paths[0]:
+                only_member = PurePosixPath(intent.logical_paths[0]).relative_to(path).as_posix()
+            live = _snapshot(parent, path.name, only_member=only_member)
+            slot = _snapshot(tx, str(index), only_member=only_member)
             if live == step.candidate and slot == step.before and prefix == index:
                 prefix += 1
             elif live != step.before or slot != step.candidate:

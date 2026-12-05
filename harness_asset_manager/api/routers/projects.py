@@ -6,7 +6,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from harness_asset_manager.api.deps import get_container
+from harness_asset_manager.api.deps import (
+    ProjectSnapshotContainer,
+    StableProjectStore,
+    get_container,
+    run_project_registry_mutation,
+)
 from harness_asset_manager.api.project_effects import project_effects_for
 from harness_asset_manager.api.routers.project_transfers import (
     optional_project_transfers,
@@ -14,6 +19,7 @@ from harness_asset_manager.api.routers.project_transfers import (
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import (
     AssetLocator,
+    ConfirmedProjectEffect,
     PreferenceValues,
     ProjectAsset,
     ProjectAssetsInventory,
@@ -21,10 +27,15 @@ from harness_asset_manager.api.schemas.projects import (
     ProjectInventoryIssue,
     ProjectPreferencesInventory,
     ProjectRecord,
+    ProjectRecovery,
+    ProjectRecoveryTransaction,
     ProjectRegistryResponse,
+    ProjectRelink,
     ProjectScope,
     ProjectTarget,
     ProjectUpdate,
+    ProjectWriteCapability,
+    ProjectWriteSettings,
     RevisionPin,
 )
 from harness_asset_manager.application import BackendContainer
@@ -41,7 +52,19 @@ from harness_asset_manager.application.projects.lockfile import (
 from harness_asset_manager.application.projects.preferences import (
     read_project_preferences,
 )
-from harness_asset_manager.application.projects.registry import Project, ProjectRegistry
+from harness_asset_manager.application.projects.publication_storage import (
+    PublicationStorage,
+)
+from harness_asset_manager.application.projects.recovery import known_project_targets
+from harness_asset_manager.application.projects.registry import (
+    Project,
+    ProjectRegistry,
+    registry_path,
+)
+from harness_asset_manager.application.projects.write_settings import (
+    ProjectWriteOptions,
+    read_project_write_settings,
+)
 from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness.catalog import (
     PROJECT_CAPABILITIES,
@@ -50,6 +73,10 @@ from harness_asset_manager.harness.catalog import (
 )
 
 _MAX_LOCKFILE_BYTES = 1024 * 1024
+_RETAIN_FILES = "Preserve the live files and the retained transaction directory for manual review."
+_REVIEW_UNAVAILABLE = "The transaction intent or its targets could not be verified. " + _RETAIN_FILES
+_REVIEW_PARTIAL = "Some writes are still staged. Compare the live and staged files before making any manual change."
+_REVIEW_CHANGED = "The live or retained files no longer match the publication journal. " + _RETAIN_FILES
 
 router = APIRouter(
     prefix="/api/projects", tags=["projects"],
@@ -68,12 +95,51 @@ def _present(registry: ProjectRegistry, project: Project) -> ProjectRecord:
         name=project.name,
         enabledHarnesses=project.enabled_harnesses,
         rootStatus=registry.status(project),
+        locationRevision=project.location_revision,
     )
 
 
+@router.get("/write-settings", response_model=ProjectWriteSettings)
+def project_write_settings(request: Request, container: ProjectSnapshotContainer) -> ProjectWriteSettings:
+    configured = read_project_write_settings(container.paths)
+    active = cast(ProjectWriteOptions, request.app.state.project_write_options)
+    effects = project_effects_for(request, container)
+    return ProjectWriteSettings(
+        transfers=_write_capability(
+            configured.enable_project_transfers, active.enable_project_transfers,
+            optional_project_transfers(request, container) is not None,
+        ),
+        userImports=_write_capability(
+            configured.enable_project_user_imports, active.enable_project_user_imports,
+            effects is not None and effects.imports is not None,
+        ),
+        preferenceCopies=_write_capability(
+            configured.enable_project_preference_copies, active.enable_project_preference_copies,
+            effects is not None and effects.preferences is not None,
+        ),
+    )
+
+
+def _write_capability(configured: bool, enabled: bool, available: bool) -> ProjectWriteCapability:
+    if enabled and not available:
+        return ProjectWriteCapability(configured=configured, available=False, reason="unavailable")
+    if configured != enabled:
+        return ProjectWriteCapability(configured=configured, available=available, reason="restart_required")
+    return ProjectWriteCapability(configured=configured, available=available, reason="available" if available else "disabled")
+
+
+def _publication_storage(container: BackendContainer) -> PublicationStorage:
+    paths = container.paths
+    registry = registry_path(paths.state_dir, paths.data_dir, paths.default_data_dir)
+    if registry is None:
+        raise MutationError("Device-local project publication storage is unavailable.", 503)
+    return PublicationStorage(registry.parent)
+
+
 @router.get("", response_model=ProjectRegistryResponse)
-def list_projects(request: Request, registry: ProjectRegistry = Depends(_registry)) -> ProjectRegistryResponse:
-    effects = project_effects_for(request)
+def list_projects(request: Request, container: ProjectSnapshotContainer) -> ProjectRegistryResponse:
+    registry = container.projects
+    effects = project_effects_for(request, container)
     return ProjectRegistryResponse(
         projects=[_present(registry, project) for project in registry.list()],
         targets=[
@@ -83,7 +149,7 @@ def list_projects(request: Request, registry: ProjectRegistry = Depends(_registr
             )
             for entry in PROJECT_CAPABILITIES
         ],
-        transferWritesAvailable=optional_project_transfers(request) is not None,
+        transferWritesAvailable=optional_project_transfers(request, container) is not None,
         userImportWritesAvailable=effects is not None and effects.imports is not None,
         preferenceCopyWritesAvailable=effects is not None and effects.preferences is not None,
     )
@@ -93,25 +159,110 @@ def list_projects(request: Request, registry: ProjectRegistry = Depends(_registr
     "", response_model=ProjectRecord, status_code=201,
     responses={200: {"model": ProjectRecord, "description": "Checkout already registered"}},
 )
-def register_project(
-    request: ProjectCreate, response: Response, registry: ProjectRegistry = Depends(_registry),
+async def register_project(
+    request: Request, body: ProjectCreate, response: Response, registry: ProjectRegistry = Depends(_registry),
 ) -> ProjectRecord:
-    project, created = registry.register(request.root, request.name, request.enabledHarnesses)
+    def register() -> tuple[ProjectRecord, bool]:
+        project, created = registry.register(body.root, body.name, body.enabledHarnesses)
+        return _present(registry, project), created
+
+    record, created = await run_project_registry_mutation(request, register)
     if not created:
         response.status_code = 200
-    return _present(registry, project)
+    return record
 
 
 @router.patch("/{project_id}", response_model=ProjectRecord)
-def update_project(
-    project_id: UUID, request: ProjectUpdate, registry: ProjectRegistry = Depends(_registry),
+async def update_project(
+    project_id: UUID, request: Request, body: ProjectUpdate, registry: ProjectRegistry = Depends(_registry),
 ) -> ProjectRecord:
-    return _present(registry, registry.update(project_id, request.name, request.enabledHarnesses))
+    return await run_project_registry_mutation(
+        request, lambda: _present(registry, registry.update(project_id, body.name, body.enabledHarnesses)),
+    )
+
+
+@router.post("/{project_id}/relink", response_model=ProjectRecord)
+async def relink_project(
+    project_id: UUID, request: Request, body: ProjectRelink, registry: ProjectRegistry = Depends(_registry),
+) -> ProjectRecord:
+    return await run_project_registry_mutation(request, lambda: _present(registry, registry.relink(project_id, body.root)))
+
+
+@router.get("/{project_id}/recovery", response_model=ProjectRecovery)
+def project_recovery(project_id: UUID, container: ProjectSnapshotContainer) -> ProjectRecovery:
+    registry = container.projects
+    project = registry.get(project_id)
+    if registry.status(project) != "available":
+        return ProjectRecovery(
+            transactions=[], guidance="Relink the original checkout to review any retained transactions.",
+        )
+    try:
+        storage = _publication_storage(container)
+        with (
+            registry.open_registered_checkout(project),
+            storage.existing_project_journal(project.id, project.root, project.identity.root) as journal,
+        ):
+            transactions: list[ProjectRecoveryTransaction] = []
+            for transaction_id in journal.pending():
+                retained_path = f"project-publication/{project.id.hex}/{transaction_id.hex}"
+                try:
+                    review = journal.review_published(transaction_id, known_targets=known_project_targets)
+                except MutationError:
+                    transactions.append(ProjectRecoveryTransaction(
+                        transactionId=transaction_id, purpose="unknown", status="manual",
+                        relativePaths=[], retainedPath=retained_path, guidance=_REVIEW_UNAVAILABLE,
+                    ))
+                    continue
+                if review.state == "complete":
+                    continue
+                purpose = review.purpose
+                assert purpose in ("asset_transfer", "copy_preferences", "project_asset_edit")
+                transactions.append(ProjectRecoveryTransaction(
+                    transactionId=transaction_id, purpose=purpose,
+                    status="confirmable" if review.state == "published" else "manual",
+                    relativePaths=[path.as_posix() for path in review.paths],
+                    retainedPath=retained_path,
+                    guidance={
+                        "published": "Confirm the published transaction to clear the recovery block. Backups are retained.",
+                        "partial": _REVIEW_PARTIAL, "changed": _REVIEW_CHANGED,
+                    }[review.state],
+                ))
+    except FileNotFoundError:
+        return ProjectRecovery(transactions=[])
+    except (OSError, MutationError):
+        return ProjectRecovery(
+            transactions=[], guidance="Recovery storage could not be inspected safely. " + _RETAIN_FILES,
+        )
+    return ProjectRecovery(transactions=transactions)
+
+
+@router.post("/{project_id}/recovery/{transaction_id}/confirm", status_code=204)
+def confirm_project_recovery(
+    project_id: UUID, transaction_id: UUID, request: ConfirmedProjectEffect,
+    container: StableProjectStore,
+) -> Response:
+    registry = container.projects
+    project = registry.get(project_id)
+    try:
+        storage = _publication_storage(container)
+        with (
+            registry.open_registered_checkout(project),
+            storage.existing_project_journal(project.id, project.root, project.identity.root) as journal,
+        ):
+            review = journal.review_published(transaction_id, known_targets=known_project_targets, confirm=True)
+    except (OSError, MutationError):
+        raise MutationError(_REVIEW_UNAVAILABLE, 409, code="recovery_required") from None
+    if review.state in {"partial", "changed"}:
+        guidance = _REVIEW_PARTIAL if review.state == "partial" else _REVIEW_CHANGED
+        raise MutationError(guidance, 409, code="recovery_required")
+    return Response(status_code=204)
 
 
 @router.delete("/{project_id}", status_code=204)
-def unregister_project(project_id: UUID, registry: ProjectRegistry = Depends(_registry)) -> Response:
-    registry.unregister(project_id)
+async def unregister_project(
+    project_id: UUID, request: Request, registry: ProjectRegistry = Depends(_registry),
+) -> Response:
+    await run_project_registry_mutation(request, lambda: registry.unregister(project_id))
     return Response(status_code=204)
 
 
@@ -121,28 +272,18 @@ def unregister_project(project_id: UUID, registry: ProjectRegistry = Depends(_re
 )
 def project_inventory(
     project_id: UUID, harness: ProjectHarness, family: ProjectFamily, request: Request,
-    registry: ProjectRegistry = Depends(_registry),
+    container: ProjectSnapshotContainer,
 ) -> ProjectAssetsInventory | ProjectPreferencesInventory:
+    registry = container.projects
     scope = ProjectScope(kind="project", projectId=project_id)
-    transfers = optional_project_transfers(request)
-    recovery_required = False
-    if transfers is not None:
+    transfers = optional_project_transfers(request, container)
+    project = registry.get(project_id)
+    with registry.open_checkout(project_id, harness, family):
         try:
-            recovery_required = bool(transfers.pending_in_checkout(project_id, harness, family))
-        except MutationError as error:
-            if error.code != "recovery_required":
-                raise
+            storage = _publication_storage(container)
+            recovery_required = bool(storage.pending(project_id, project.root, project.identity.root))
+        except (OSError, MutationError):
             recovery_required = True
-    effects = project_effects_for(request) if transfers is None else None
-    if effects is not None:
-        project = registry.get(project_id)
-        with registry.open_checkout(project_id, harness, family):
-            try:
-                recovery_required = bool(effects.storage.pending(project_id, project.root, project.identity.root))
-            except MutationError as error:
-                if error.code != "recovery_required":
-                    raise
-                recovery_required = True
     if family == "configs":
         if harness != "claude":
             raise MutationError("That harness and family have no project target.", 422)
@@ -175,6 +316,7 @@ def project_inventory(
             raise MutationError("The project lockfile changed during discovery.", 409)
 
     issues.extend(ProjectInventoryIssue(relativePath=issue.relative_path, reason=issue.reason) for issue in result.issues)
+    source_mappings = transfers.observe_origin_mappings(pin.source_id for pin in pins.values()) if transfers else {}
     return ProjectAssetsInventory(
         scope=scope, harness=harness, family=family, recoveryRequired=recovery_required, issues=issues,
         items=[
@@ -185,6 +327,7 @@ def project_inventory(
                     sourceId=item.pin.source_id, revision=item.pin.revision, installedDigest=item.pin.installed_digest,
                 ) if item.pin else None,
                 localStatus=item.local_status, sourceStatus=item.source.status,
+                sourceMapped=source_mappings.get(item.pin.source_id) if item.pin else None,
                 availableRevision=item.source.available_revision, reason=item.reason,
                 resyncAvailable=(
                     transfers is not None and not recovery_required and item.pin is not None

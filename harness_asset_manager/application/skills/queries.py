@@ -82,11 +82,11 @@ class SkillsQueryService:
         except Exception:
             return ()
 
-    def list_skills(self, *, include_archived: bool = False) -> dict[str, object]:
+    def list_skills(self, *, include_archived: bool = False, snapshot: bool = False) -> dict[str, object]:
         all_tags = self.asset_tags.get_tags_for_family("skills") if self.asset_tags is not None else {}
         attachments = self._get_agent_attachments()
         payload = skills_page_payload(
-            self.inventory(),
+            self._inventory_snapshot() if snapshot else self.inventory(),
             tags=all_tags,
             attachments=attachments,
             agent_options=self._get_agent_roster(),
@@ -106,8 +106,8 @@ class SkillsQueryService:
         }
         return payload
 
-    def get_skill_detail(self, skill_ref: str) -> dict[str, object] | None:
-        inventory = self.inventory()
+    def get_skill_detail(self, skill_ref: str, *, snapshot: bool = False) -> dict[str, object] | None:
+        inventory = self._inventory_snapshot() if snapshot else self.inventory()
         entry = inventory.find(skill_ref)
         if entry is None:
             return None
@@ -120,18 +120,19 @@ class SkillsQueryService:
             columns=inventory.columns,
             document_markdown=document_markdown,
             metadata=metadata,
-            source_links=self.build_source_links(entry),
+            source_links=self.build_source_links(entry, fetch_missing=not snapshot),
             tags=tags,
             agents=attachments,
         )
         payload["archived"] = self.archive.is_archived("skills", entry.skill_ref) if self.archive else False
         return payload
 
-    def get_skill_source_status(self, skill_ref: str) -> dict[str, object] | None:
-        entry = self.inventory().find(skill_ref)
+    def get_skill_source_status(self, skill_ref: str, *, snapshot: bool = False) -> dict[str, object] | None:
+        inventory = self._inventory_snapshot() if snapshot else self.inventory()
+        entry = inventory.find(skill_ref)
         if entry is None:
             return None
-        return source_status_payload(self.resolve_update_status(entry))
+        return source_status_payload(self.resolve_update_status(entry, check_remote=not snapshot))
 
     def inventory(self) -> SkillInventory:
         """Repair first, then report -- the reconcile pass here can auto-adopt, i.e. write.
@@ -208,7 +209,7 @@ class SkillsQueryService:
                 return sighting.path
         return None
 
-    def build_source_links(self, entry: InventoryEntry) -> dict[str, str | None] | None:
+    def build_source_links(self, entry: InventoryEntry, *, fetch_missing: bool = True) -> dict[str, str | None] | None:
         if entry.source.kind != "github":
             return None
 
@@ -219,13 +220,13 @@ class SkillsQueryService:
         return {
             "repoLabel": repo,
             "repoUrl": github_repo_url(repo),
-            "folderUrl": self._github_folder_url(entry, repo),
+            "folderUrl": self._github_folder_url(entry, repo, fetch_missing=fetch_missing),
         }
 
-    def _github_folder_url(self, entry: InventoryEntry, repo: str) -> str | None:
+    def _github_folder_url(self, entry: InventoryEntry, repo: str, *, fetch_missing: bool = True) -> str | None:
         if entry.source_ref is not None and entry.source_path is not None:
             return github_folder_url(repo, ref=entry.source_ref, relative_path=entry.source_path)
-        if entry.source.locator.removeprefix("github:").count("/") < 2:
+        if not fetch_missing or entry.source.locator.removeprefix("github:").count("/") < 2:
             return None
         with TemporaryDirectory(prefix="skill-source-links-") as work_dir:
             try:
@@ -241,6 +242,8 @@ class SkillsQueryService:
     def resolve_update_status(
         self,
         entry: InventoryEntry,
+        *,
+        check_remote: bool = True,
     ) -> Literal["update_available", "no_update_available", "no_source_available", "local_changes_detected"] | None:
         if entry.kind != "managed":
             return None
@@ -248,6 +251,8 @@ class SkillsQueryService:
             return "local_changes_detected"
         if not can_update(entry):
             return "no_source_available"
+        if not check_remote:
+            return None
         if self.check_for_update(entry):
             return "update_available"
         return "no_update_available"

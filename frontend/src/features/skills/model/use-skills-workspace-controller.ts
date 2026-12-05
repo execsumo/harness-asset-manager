@@ -220,7 +220,7 @@ export function useSkillsWorkspaceController(): SkillsWorkspaceController {
       "delete",
       () => deleteMutation.mutateAsync({ skillRef }),
       false,
-      () => updateSelectedSkillRef(null, true),
+      () => updateSelectedSkillRef(null, true, skillRef),
     );
   }
 
@@ -230,7 +230,7 @@ export function useSkillsWorkspaceController(): SkillsWorkspaceController {
       "delete",
       () => deleteMutation.mutateAsync({ skillRef }),
       true,
-      () => updateSelectedSkillRef(null, true),
+      () => updateSelectedSkillRef(null, true, skillRef),
     );
   }
 
@@ -240,7 +240,7 @@ export function useSkillsWorkspaceController(): SkillsWorkspaceController {
       "unmanage",
       () => removeMutation.mutateAsync({ skillRef }),
       false,
-      () => updateSelectedSkillRef(null, true),
+      () => updateSelectedSkillRef(null, true, skillRef),
     );
   }
 
@@ -250,7 +250,7 @@ export function useSkillsWorkspaceController(): SkillsWorkspaceController {
       "unmanage",
       () => removeMutation.mutateAsync({ skillRef }),
       true,
-      () => updateSelectedSkillRef(null, true),
+      () => updateSelectedSkillRef(null, true, skillRef),
     );
   }
 

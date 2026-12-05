@@ -7,7 +7,7 @@ import { HomeDirContext, useHomeDirQuery } from "./useHomeDir";
  * so path displays can abbreviate it to ``~``. Must sit inside the app's
  * QueryClientProvider.
  */
-export function HomeDirProvider({ children }: { children: ReactNode }) {
-  const home = useHomeDirQuery();
+export function HomeDirProvider({ children, snapshot = false }: { children: ReactNode; snapshot?: boolean }) {
+  const home = useHomeDirQuery(snapshot);
   return <HomeDirContext.Provider value={home}>{children}</HomeDirContext.Provider>;
 }

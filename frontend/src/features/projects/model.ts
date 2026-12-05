@@ -44,6 +44,8 @@ export const projectKeys = {
   checkout: (projectId: string) => ["project", "checkout", projectId] as const,
   inventory: ({ scope, harness, family }: ProjectInventoryLocator) =>
     [...projectKeys.checkout(scope.projectId), "inventory", harness, family] as const,
+  edit: ({ scope, harness, family }: ProjectInventoryLocator, slug?: string) =>
+    [...projectKeys.checkout(scope.projectId), "edit", harness, family, slug ?? null] as const,
 };
 
 export const projectFamilies = {
@@ -82,4 +84,8 @@ export function projectHarnessFromSegment(segment: string | undefined): ProjectH
 export function projectWorkspacePath(projectId: string, family: ProjectFamily, harness?: ProjectHarness): string {
   const path = `/projects/${encodeURIComponent(projectId)}/${projectFamilies[family].segment}`;
   return harness ? `${path}/${harness}` : path;
+}
+
+export function projectLocationRevision(project: Project & { locationRevision?: number }): number {
+  return project.locationRevision ?? 0;
 }

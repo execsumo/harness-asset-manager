@@ -1,3 +1,4 @@
+import { fetchUserStoreRead, userReadPath, userStoreWriteOptions, type UserStoreRead } from "../../../api/snapshot";
 import {
   ApiError,
   LONG_RUNNING_TIMEOUT_MS,
@@ -18,16 +19,16 @@ import type {
   HermesOptionsDto,
 } from "./types";
 
-export async function fetchHermesOptions(): Promise<HermesOptionsDto> {
-  return fetchJson<HermesOptionsDto>("/agents/hermes-options");
+export async function fetchHermesOptions(snapshot = false, signal?: AbortSignal): Promise<HermesOptionsDto> {
+  return fetchJson<HermesOptionsDto>(userReadPath("/agents/hermes-options", snapshot), { signal });
 }
 
-export async function fetchAgentsInventory(includeArchived = false): Promise<AgentInventoryDto> {
-  return fetchJson<AgentInventoryDto>(includeArchived ? "/agents?include_archived=true" : "/agents");
+export async function fetchAgentsInventory(includeArchived = false, snapshot = false, signal?: AbortSignal): Promise<AgentInventoryDto> {
+  return fetchJson<AgentInventoryDto>(userReadPath("/agents", snapshot, includeArchived), { signal });
 }
 
-export async function fetchAgentDetail(ref: string): Promise<AgentDetailDto> {
-  return fetchJson<AgentDetailDto>(`/agents/${ref}`);
+export async function fetchAgentDetail(ref: string, snapshot = false, signal?: AbortSignal): Promise<AgentDetailDto & UserStoreRead> {
+  return fetchUserStoreRead<AgentDetailDto>(`/agents/${ref}`, { snapshot, signal });
 }
 
 export async function createAgent(
@@ -39,11 +40,13 @@ export async function createAgent(
 export async function updateAgent({
   ref,
   request,
+  userStoreRevision,
 }: {
   ref: string;
   request: AgentUpdateRequest;
+  userStoreRevision?: string | null;
 }): Promise<AgentDetailDto> {
-  return putJson<AgentDetailDto>(`/agents/${ref}`, request);
+  return putJson<AgentDetailDto>(`/agents/${ref}`, request, userStoreWriteOptions(userStoreRevision));
 }
 
 export async function adoptAgent(

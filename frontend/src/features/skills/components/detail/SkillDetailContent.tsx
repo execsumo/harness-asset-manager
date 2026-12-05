@@ -1,3 +1,6 @@
+import { userStoreWriteError, type UserStoreRead } from "../../../../api/snapshot";
+import { useUserSnapshot } from "../../../projects/workspace";
+import { UserScopeBadge } from "../../../projects/UserScopeBadge";
 import { tagIdentity } from "../../../../components/tags/tag-identity";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Star } from "lucide-react";
@@ -17,6 +20,7 @@ import { DocumentSection } from "../../../../components/detail/editing/DocumentS
 import {
   FrontmatterEditor,
   parseFrontmatterFromYaml,
+  serializeFrontmatterToYaml,
   type KnownFieldConfig,
   type OtherFrontmatterEntry,
 } from "../../../../components/detail/editing/FrontmatterEditor";
@@ -34,7 +38,7 @@ import { SkillConformanceNotes } from "./SkillConformanceNotes";
 import { SkillPackageContents } from "./SkillPackageContents";
 
 interface SkillDetailContentProps {
-  detail: SkillDetail;
+  detail: SkillDetail & UserStoreRead;
   knownTags?: string[];
   actionErrorMessage: string;
   queryErrorMessage: string;
@@ -65,6 +69,7 @@ export function SkillDetailContent({
   onRequestDelete,
 }: SkillDetailContentProps) {
   const headingId = useId();
+  const snapshot = useUserSnapshot();
   const copy = useSkillsCopy();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -135,7 +140,8 @@ export function SkillDetailContent({
   const showHarnessSection = detail.harnessCells.length > 0;
 
   // Document & Frontmatter editing state
-  const [editBaseline, setEditBaseline] = useState(detail);
+  const [reviewed, setReviewed] = useState<typeof detail | null>(detail);
+  const editBaseline = reviewed ?? detail;
 
   const initialOtherEntries = useMemo<OtherFrontmatterEntry[]>(() => {
     return (editBaseline.metadata || [])
@@ -152,6 +158,7 @@ export function SkillDetailContent({
   const [description, setDescription] = useState(detail.description);
   const [otherEntries, setOtherEntries] = useState<OtherFrontmatterEntry[]>(initialOtherEntries);
   const [rawYaml, setRawYaml] = useState("");
+  const [initialRawYaml, setInitialRawYaml] = useState("");
   const [bodyValue, setBodyValue] = useState(detail.documentMarkdown ?? "");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isDiscardDialogOpen, setDiscardDialogOpen] = useState(false);
@@ -176,6 +183,7 @@ export function SkillDetailContent({
 
   // Compute dirty status
   const isDirty = useMemo(() => {
+    if (frontmatterMode === "raw" && rawYaml !== initialRawYaml) return true;
     if (name !== editBaseline.name) return true;
     if (description !== editBaseline.description) return true;
     if (bodyValue !== (editBaseline.documentMarkdown ?? "")) return true;
@@ -190,13 +198,15 @@ export function SkillDetailContent({
       }
     }
     return false;
-  }, [name, description, bodyValue, otherEntries, editBaseline, initialOtherEntries]);
+  }, [frontmatterMode, rawYaml, initialRawYaml, name, description, bodyValue, otherEntries, editBaseline, initialOtherEntries]);
 
   useEffect(() => {
-    if (editBaseline === detail) return;
-    const changedAsset = editBaseline.skillRef !== detail.skillRef;
-    setEditBaseline(detail);
-    if (!changedAsset && isDirty) return;
+    if (reviewed === detail) return;
+    const sameAsset = reviewed?.skillRef === detail.skillRef;
+    // A refetch can update the view while a draft still belongs to its original User store.
+    if (snapshot && sameAsset && (isDirty || frontmatterMode === "raw")) return;
+    setReviewed(detail);
+    if (sameAsset && isDirty) return;
     setName(detail.name);
     setDescription(detail.description);
     setOtherEntries(
@@ -210,13 +220,15 @@ export function SkillDetailContent({
     );
     setBodyValue(detail.documentMarkdown ?? "");
     setSaveError(null);
-  }, [detail, editBaseline, isDirty]);
+  }, [detail, reviewed, isDirty, frontmatterMode, snapshot]);
+
+  const handleFrontmatterModeChange = (mode: "structured" | "raw") => {
+    if (mode === "raw") setInitialRawYaml(serializeFrontmatterToYaml(knownFields, otherEntries));
+    setFrontmatterMode(mode);
+  };
 
   const handleCancelEdit = () => {
-    setName(detail.name);
-    setDescription(detail.description);
-    setOtherEntries(initialOtherEntries);
-    setBodyValue(detail.documentMarkdown ?? "");
+    setReviewed(null);
     setSaveError(null);
     setFrontmatterMode("structured");
   };
@@ -253,6 +265,7 @@ export function SkillDetailContent({
     try {
       await updateDocumentMutation.mutateAsync({
         skillRef: detail.skillRef,
+        userStoreRevision: editBaseline.userStoreRevision,
         body: {
           body: bodyValue,
           metadata: metadataPayload,
@@ -260,8 +273,9 @@ export function SkillDetailContent({
       });
       toast(copy.detail.savedSuccess);
       setFrontmatterMode("structured");
+      if (snapshot) setReviewed(null);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Failed to save skill document.");
+      setSaveError(userStoreWriteError(err, "Failed to save skill document."));
     }
   };
 
@@ -279,6 +293,7 @@ export function SkillDetailContent({
         chrome={(
           <div className="skill-detail__chrome">
             <DetailHeader
+              utility={<UserScopeBadge destination />}
               title={<h2 id={headingId}>{detail.name}</h2>}
               titleAction={(
                 <button
@@ -314,6 +329,7 @@ export function SkillDetailContent({
         )}
         body={(
           <>
+
             {detail.attentionMessage ? (
               <DetailNote>{detail.attentionMessage}</DetailNote>
             ) : null}
@@ -345,7 +361,7 @@ export function SkillDetailContent({
                   rawYaml={rawYaml}
                   onChangeRawYaml={setRawYaml}
                   mode={frontmatterMode}
-                  onModeChange={setFrontmatterMode}
+                  onModeChange={handleFrontmatterModeChange}
                   note={copy.detail.skillPackageNote}
                   validationError={null}
                   disabled={updateDocumentMutation.isPending}

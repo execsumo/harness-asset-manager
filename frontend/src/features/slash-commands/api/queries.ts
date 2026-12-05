@@ -1,3 +1,5 @@
+import { userReadKey } from "../../../api/snapshot";
+import { useUserSnapshot } from "../../projects/workspace";
 import { optimisticTags } from "../../../components/tags/optimistic-tags";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
@@ -30,9 +32,10 @@ import type {
 export { slashCommandKeys } from "./keys";
 
 export function useSlashCommandsQuery(includeArchived = false) {
+  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: [...slashCommandKeys.list(), includeArchived],
-    queryFn: () => fetchSlashCommands(includeArchived),
+    queryKey: userReadKey([...slashCommandKeys.list(), includeArchived], snapshot),
+    queryFn: ({ signal }) => fetchSlashCommands(includeArchived, snapshot, signal),
     refetchInterval: SLASH_COMMANDS_REFETCH_INTERVAL_MS,
     ...queryPolicy(SLASH_COMMANDS_STALE_TIME_MS, SLASH_COMMANDS_GC_TIME_MS),
   });
@@ -63,10 +66,12 @@ export function useCreateSlashCommandMutation() {
 }
 
 export function useUpdateSlashCommandMutation() {
+  const snapshot = useUserSnapshot();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ name, body }: { name: string; body: SlashCommandUpdateRequest }) =>
-      updateSlashCommand(name, body),
+    mutationFn: ({ name, body, userStoreRevision }: {
+      name: string; body: SlashCommandUpdateRequest; userStoreRevision?: string | null;
+    }) => updateSlashCommand(name, body, snapshot ? userStoreRevision ?? null : undefined),
     onSettled: settleInvalidate(queryClient, invalidateSlashCommandQueries),
   });
 }

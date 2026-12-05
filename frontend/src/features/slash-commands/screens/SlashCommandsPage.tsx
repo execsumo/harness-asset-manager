@@ -1,3 +1,5 @@
+import { useProjectFamilyView } from "../../projects/ProjectWorkspace";
+import { useAssetWorkspace, useFamilySearch } from "../../projects/workspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -39,11 +41,16 @@ const STATUS_LABELS: Record<SlashCommandsStatusFilter, string> = {
 };
 
 export default function SlashCommandsPage() {
+  const { projectId } = useAssetWorkspace();
+  return <SlashCommandsPageContent key={projectId ?? "user"} />;
+}
+
+function SlashCommandsPageContent() {
   const controller = useSlashCommandsController();
   const copy = useSlashCommandsCopy();
   const common = useCommonCopy();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useFamilySearch();
   const [selectedRefs, setSelectedRefs] = useState<ReadonlySet<string>>(() => new Set());
   const [adoptingSelected, setAdoptingSelected] = useState(false);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
@@ -153,8 +160,8 @@ export default function SlashCommandsPage() {
   }, [entries]);
 
   const clearFilters = useCallback(() => {
-    setSearch("");
     const params = new URLSearchParams(searchParams);
+    params.delete("q");
     params.delete("status");
     params.delete("harness");
     params.delete("tag");
@@ -226,20 +233,23 @@ export default function SlashCommandsPage() {
   const title = statusFilter === "untracked" ? copy.review.title : copy.inUse.title;
   const subtitle = statusFilter === "untracked" ? copy.review.subtitle(counts.untracked) : copy.inUse.subtitle;
 
+  const projectView = useProjectFamilyView("slash_commands", { search, status: statusFilter, harness: harnessParam, hasUserMetadataFilter: selectedTags.length > 0, onClearFilters: clearFilters });
+
   return (
     <>
       <div className="page-chrome">
         <PageHeader
           title={title}
-          subtitle={subtitle}
-          actions={
+          subtitle={projectView.showUser ? subtitle : undefined}
+          actions={projectView.showUser ? (
             <button type="button" className="action-pill action-pill--md" onClick={() => setAddDialogOpen(true)}>
               <Plus size={14} aria-hidden="true" />
               {copy.inUse.newCommand}
             </button>
-          }
+          ) : undefined}
         />
-        {hasData ? (
+        {projectView.controls}
+        {hasData || projectView.projectId ? (
           <>
             <FilterBar
               searchValue={search}
@@ -275,14 +285,17 @@ export default function SlashCommandsPage() {
         />
       </div>
 
-      {controller.actionError ? <ErrorBanner message={controller.actionError} onDismiss={() => controller.setActionError("")} /> : null}
-      {controller.query.error ? <ErrorBanner message={controller.query.error instanceof Error ? controller.query.error.message : copy.inUse.unableToLoad} /> : null}
+      {projectView.showUser && controller.actionError ? <ErrorBanner message={controller.actionError} onDismiss={() => controller.setActionError("")} /> : null}
+      {projectView.showUser && controller.query.error ? <ErrorBanner message={controller.query.error instanceof Error ? controller.query.error.message : copy.inUse.unableToLoad} /> : null}
 
-      {controller.query.isPending ? (
+      {projectView.projectChrome}
+      {projectView.showUser && controller.query.isPending ? (
         <div className="panel-state"><LoadingSpinner label={statusFilter === "untracked" ? copy.review.loading : copy.inUse.loading} /></div>
-      ) : entries.length > 0 ? (
+      ) : null}
+      {projectView.rows.length > 0 || (projectView.showUser && entries.length > 0) ? (
         <SlashCommandMatrix
-          entries={entries}
+          entries={projectView.showUser ? entries : []}
+          projectRows={projectView.rows}
           targets={controller.data?.targets ?? []}
           pendingName={controller.pendingName}
           pendingTarget={controller.pendingTarget}
@@ -304,31 +317,37 @@ export default function SlashCommandsPage() {
           starredFilterActive={starredFilterActive}
           onToggleStarredFilter={onToggleStarredFilter}
         />
-      ) : hasData ? (
-        <div className="empty-panel">
-          <h3 className="empty-panel__title">{statusFilter === "untracked" ? copy.review.emptyTitle : common.status.noMatches}</h3>
-          <p className="empty-panel__body">{statusFilter === "untracked" ? copy.review.emptyBody : copy.inUse.unableToLoad}</p>
-          <div className="empty-panel__actions">
-            <button type="button" className="action-pill action-pill--md" onClick={clearFilters} disabled={!filtersActive}>
-              {common.actions.clearFilters}
-            </button>
+      ) : projectView.showUser && !controller.query.isPending && !controller.query.isError ? (
+        hasData ? (
+          <div className="empty-panel">
+            <h3 className="empty-panel__title">{statusFilter === "untracked" ? copy.review.emptyTitle : common.status.noMatches}</h3>
+            <p className="empty-panel__body">{statusFilter === "untracked" ? copy.review.emptyBody : copy.inUse.unableToLoad}</p>
+            <div className="empty-panel__actions">
+              <button type="button" className="action-pill action-pill--md" onClick={clearFilters} disabled={!filtersActive}>
+                {common.actions.clearFilters}
+              </button>
+            </div>
           </div>
-        </div>
-      ) : (
-        <div className="empty-panel">
-          <h3 className="empty-panel__title">No slash commands yet</h3>
-          <p className="empty-panel__body">{copy.inUse.subtitle}</p>
-          <div className="empty-panel__actions">
-            <button type="button" className="action-pill action-pill--md action-pill--accent" onClick={() => setAddDialogOpen(true)}>
-              {copy.inUse.newCommand}
-            </button>
+        ) : (
+          <div className="empty-panel">
+            <h3 className="empty-panel__title">No slash commands yet</h3>
+            <p className="empty-panel__body">{copy.inUse.subtitle}</p>
+            <div className="empty-panel__actions">
+              <button type="button" className="action-pill action-pill--md action-pill--accent" onClick={() => setAddDialogOpen(true)}>
+                {copy.inUse.newCommand}
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        )
+      ) : null}
 
-      {controller.data ? (
+      {projectView.empty}
+      {projectView.projectDetail}
+
+      {projectView.showUser && !projectView.projectDetail && controller.data ? (
         <SlashCommandDetailSheet
           command={controller.selectedCommand}
+          userStoreRevision={controller.userStoreRevision}
           knownTags={knownTagNames}
           targets={controller.data.targets}
           pendingName={controller.pendingName}
@@ -339,7 +358,7 @@ export default function SlashCommandsPage() {
         />
       ) : null}
 
-      {controller.data ? (
+      {projectView.showUser && !projectView.projectDetail && controller.data ? (
         <SlashCommandReviewDetailSheet
           row={controller.selectedReviewRow}
           canonicalCommand={controller.selectedCanonicalCommand}
@@ -352,7 +371,7 @@ export default function SlashCommandsPage() {
         />
       ) : null}
 
-      {controller.data ? (
+      {projectView.showUser && controller.data ? (
         <SlashCommandFormDialog
           open={controller.formMode !== null || addDialogOpen}
           mode={controller.formMode ?? "create"}
@@ -360,15 +379,16 @@ export default function SlashCommandsPage() {
           targets={controller.data.targets}
           defaultTargets={controller.data.defaultTargets}
           pending={controller.formPending}
+          actionError={controller.formMode === "edit" ? controller.actionError : undefined}
           onOpenChange={(open) => {
             setAddDialogOpen(open);
-            if (!open) controller.setFormMode(null);
+            if (!open) controller.closeForm();
           }}
           onSubmit={controller.handleSubmit}
         />
       ) : null}
 
-      {selectedCount > 0 ? (
+      {projectView.showUser && selectedCount > 0 ? (
         <BulkActionBar
           selectedCount={selectedCount}
           pending={controller.bulkPending}
@@ -412,7 +432,7 @@ export default function SlashCommandsPage() {
       ) : null}
 
       <ConfirmActionDialog
-        open={controller.deleteCommand !== null}
+        open={projectView.showUser && controller.deleteCommand !== null}
         title={copy.inUse.deleteTitle(controller.deleteCommand?.name ?? "slash command")}
         description={copy.inUse.deleteDescription}
         confirmLabel={common.actions.delete}

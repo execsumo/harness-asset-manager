@@ -1,3 +1,4 @@
+import { userReadKey } from "../../../api/snapshot";
 import { optimisticTags } from "../../../components/tags/optimistic-tags";
 import {
   useMutation,
@@ -26,10 +27,11 @@ import { MCP_GC_TIME_MS, MCP_INVENTORY_REFETCH_INTERVAL_MS, MCP_STALE_TIME_MS, m
 export { invalidateMcpQueries } from "./invalidation";
 export { mcpManagementKeys } from "./keys";
 
-export function useMcpInventoryQuery(includeArchived = false) {
+export function useMcpInventoryQuery(includeArchived = false, enabled = true, { snapshot = false } = {}) {
   return useQuery({
-    queryKey: [...mcpManagementKeys.inventory(), includeArchived],
-    queryFn: () => fetchMcpInventory(includeArchived),
+    queryKey: userReadKey([...mcpManagementKeys.inventory(), includeArchived], snapshot),
+    enabled,
+    queryFn: ({ signal }) => fetchMcpInventory(includeArchived, snapshot, signal),
     refetchInterval: MCP_INVENTORY_REFETCH_INTERVAL_MS,
     ...queryPolicy(MCP_STALE_TIME_MS, MCP_GC_TIME_MS),
   });

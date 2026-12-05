@@ -4,7 +4,7 @@ import json
 import os
 import stat
 import subprocess
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Iterator, Literal
@@ -19,6 +19,7 @@ from harness_asset_manager.harness.catalog import (
 )
 
 RootStatus = Literal["available", "missing", "replaced", "unavailable"]
+_LOCK_TIMEOUT = 5.0
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,7 @@ class Project:
     identity: CheckoutIdentity
     name: str
     enabled_harnesses: tuple[ProjectHarness, ...]
+    location_revision: int = 0
 
 
 @contextmanager
@@ -184,10 +186,12 @@ class ProjectRegistry:
                 root = Path(row["root"])
                 name = row["name"]
                 harnesses = row["enabled_harnesses"]
+                location_revision = row.get("location_revision", 0)
                 if (
                     not root.is_absolute() or ".." in root.parts or project_id in records
                     or not isinstance(name, str) or not isinstance(harnesses, list)
                     or not all(isinstance(harness, str) for harness in harnesses)
+                    or type(location_revision) is not int or location_revision < 0
                 ):
                     raise ValueError
                 records[project_id] = Project(
@@ -195,7 +199,7 @@ class ProjectRegistry:
                         root=FileIdentity(**row["identity"]["root"]),
                         marker=FileIdentity(**row["identity"]["marker"]),
                         git_dir=FileIdentity(**row["identity"]["git_dir"]),
-                    ), name, _enabled_harnesses(tuple(harnesses)),
+                    ), name, _enabled_harnesses(tuple(harnesses)), location_revision,
                 )
             return records
         except (AttributeError, KeyError, MutationError, TypeError, ValueError):
@@ -209,10 +213,26 @@ class ProjectRegistry:
         atomic_write_text(self._path, json.dumps({"version": 1, "projects": rows}, indent=2) + "\n")
 
     @contextmanager
+    def _locked(self, *, shared: bool) -> Iterator[None]:
+        with ExitStack() as stack:
+            try:
+                self._check_storage()
+                stack.enter_context(file_lock(self._lock, shared=shared, timeout=_LOCK_TIMEOUT))
+                self._check_storage()
+            except TimeoutError:
+                raise MutationError("The machine-local project registry is busy. Try again.", 503) from None
+            except (OSError, RuntimeError, ValueError):
+                raise MutationError("Could not lock the machine-local project registry.", 503) from None
+            yield
+
+    def publication_lock(self) -> AbstractContextManager[None]:
+        """Keep registry mutations outside the publication and journal locks."""
+        return self._locked(shared=True)
+
+    @contextmanager
     def _edit(self) -> Iterator[dict[UUID, Project]]:
         try:
-            self._check_storage()
-            with file_lock(self._lock):
+            with self._locked(shared=False):
                 yield self._load()
         except (OSError, RuntimeError, ValueError):
             raise MutationError("Could not update the machine-local project registry.", 503) from None
@@ -232,6 +252,21 @@ class ProjectRegistry:
 
     def register(self, path: str, name: str, enabled_harnesses: tuple[str, ...]) -> tuple[Project, bool]:
         harnesses = _enabled_harnesses(enabled_harnesses)
+        root, identity = self._verify_candidate(path)
+        with self._edit() as projects:
+            for project in projects.values():
+                if project.identity == identity:
+                    if self.status(project) != "available":
+                        raise MutationError("Checkout has moved. Relink the registered project to its new location.", 409)
+                    return project, False
+                if project.root == root:
+                    raise MutationError("Checkout identity changed. Unregister it before registering again.", 409)
+            project = Project(uuid4(), root, identity, name, harnesses)
+            projects[project.id] = project
+            self._save(projects)
+            return project, True
+
+    def _verify_candidate(self, path: str) -> tuple[Path, CheckoutIdentity]:
         try:
             candidate = Path(path)
             if not candidate.is_absolute():
@@ -246,18 +281,28 @@ class ProjectRegistry:
                 raise MutationError("A project cannot contain the machine-local registry.", 422)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             raise MutationError("Expected an accessible, verified Git checkout root.", 422) from None
+        return root, identity
+
+    def relink(self, project_id: UUID, path: str) -> Project:
+        self.get(project_id)
         with self._edit() as projects:
-            for project in projects.values():
-                if project.identity == identity:
-                    if self.status(project) != "available":
-                        raise MutationError("Checkout has moved. Unregister it before registering again.", 409)
-                    return project, False
-                if project.root == root:
-                    raise MutationError("Checkout identity changed. Unregister it before registering again.", 409)
-            project = Project(uuid4(), root, identity, name, harnesses)
-            projects[project.id] = project
+            project = self._require(projects, project_id)
+            root, identity = self._verify_candidate(path)
+            if any(
+                other.id != project_id and (other.root == root or other.identity.root == identity.root)
+                for other in projects.values()
+            ):
+                raise MutationError("That checkout location belongs to another registered project.", 409)
+            if project.identity != identity:
+                raise MutationError("Select the original Git checkout at its new location.", 409)
+            if root == project.root:
+                return project
+            if self.status(project) == "available":
+                raise MutationError("The registered checkout is still available at its current location.", 409)
+            updated = replace(project, root=root, location_revision=project.location_revision + 1)
+            projects[project_id] = updated
             self._save(projects)
-            return project, True
+            return updated
 
     def update(self, project_id: UUID, name: str | None, enabled_harnesses: tuple[str, ...] | None) -> Project:
         harnesses = _enabled_harnesses(enabled_harnesses) if enabled_harnesses is not None else None
@@ -308,11 +353,17 @@ class ProjectRegistry:
             raise MutationError("That harness and family have no project target.", 422)
         if harness not in project.enabled_harnesses:
             raise MutationError("That harness is disabled for this project.", 422)
+        with self.open_registered_checkout(project) as fd:
+            yield fd
+
+    @contextmanager
+    def open_registered_checkout(self, project: Project) -> Iterator[int]:
+        """Verify an existing project snapshot without requiring an enabled harness."""
         with ExitStack() as stack:
             try:
                 fd = stack.enter_context(open_directory(project.root))
                 identity = _checkout_identity(project.root, fd)
-                if identity != project.identity:
+                if identity != project.identity or self.get(project.id) != project:
                     raise ValueError
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                 raise MutationError("The registered checkout is missing, replaced, or unavailable.", 409) from None

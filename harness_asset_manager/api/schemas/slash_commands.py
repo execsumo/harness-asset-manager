@@ -111,6 +111,11 @@ class SlashCommandUpdateRequest(BaseModel):
     description: str = Field(..., min_length=1)
     prompt: str = Field(..., min_length=1)
     targets: list[SlashTargetId] | None = None
+    preserveTargets: bool = Field(
+        default_factory=bool,
+        title="Preserve Targets",
+        description="Set to true to refresh enabled registered targets and retain existing bindings. Omit targets or set it to null.",
+    )
     metadata: list[SlashMetadataEntryRequest] | None = None
 
 

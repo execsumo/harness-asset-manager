@@ -125,3 +125,27 @@
     font: var(--font-size-xs) var(--font-mono);
   }
 }
+
+@layer features {
+  .project-detail-body {
+    padding: var(--space-4) var(--space-5);
+  }
+
+  .project-destination {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+
+  .project-asset-link {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--color-text);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .project-asset-link:hover {
+    text-decoration: underline;
+  }
+}
