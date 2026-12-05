@@ -3,6 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Loader2, X } from "lucide-react";
 
 import { DetailBindingIdentity } from "../../../components/detail/DetailBindingIdentity";
+import { ErrorBanner } from "../../../components/ErrorBanner";
 import { useFormatPath } from "../../../lib/paths";
 import type { SlashCommandDto, SlashSyncEntryDto, SlashTargetDto, SlashTargetId } from "../api/types";
 import { useSlashCommandsCopy, type SlashCommandsCopy } from "../i18n";
@@ -21,6 +22,7 @@ interface SlashCommandFormDialogProps {
   targets: SlashTargetDto[];
   defaultTargets: SlashTargetId[];
   pending: boolean;
+  actionError?: string;
   onOpenChange: (open: boolean) => void;
   onSubmit: (value: SlashCommandFormValue) => Promise<void> | void;
 }
@@ -32,6 +34,7 @@ export function SlashCommandFormDialog({
   targets,
   defaultTargets,
   pending,
+  actionError,
   onOpenChange,
   onSubmit,
 }: SlashCommandFormDialogProps) {
@@ -117,6 +120,7 @@ export function SlashCommandFormDialog({
           </div>
 
           <div className="slash-form">
+            {actionError ? <ErrorBanner message={actionError} /> : null}
             <label className="slash-field">
               <span>{copy.detail.form.name}</span>
               <input

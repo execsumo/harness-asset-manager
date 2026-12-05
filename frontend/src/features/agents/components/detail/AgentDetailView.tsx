@@ -68,6 +68,7 @@ export function AgentDetailView({
 
   return (
     <AgentDetailContent
+      key={detail.ref}
       detail={detail}
       knownTags={knownTags}
       knownSkills={knownSkills}

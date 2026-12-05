@@ -1,4 +1,4 @@
-import { userReadPath } from "../../../api/snapshot";
+import { fetchUserStoreRead, userReadPath, userStoreWriteOptions, type UserStoreRead } from "../../../api/snapshot";
 import type {
   BulkManageResult,
   CreateSkillRequest,
@@ -27,8 +27,8 @@ export async function createSkill(request: CreateSkillRequest): Promise<CreateSk
   return postJson<CreateSkillResponseDto>("/skills", request);
 }
 
-export async function fetchSkillDetail(skillRef: string, snapshot = false, signal?: AbortSignal): Promise<SkillDetailDto> {
-  return fetchJson<SkillDetailDto>(userReadPath(`/skills/${encodeURIComponent(skillRef)}`, snapshot), { signal });
+export async function fetchSkillDetail(skillRef: string, snapshot = false, signal?: AbortSignal): Promise<SkillDetailDto & UserStoreRead> {
+  return fetchUserStoreRead<SkillDetailDto>(`/skills/${encodeURIComponent(skillRef)}`, { snapshot, signal });
 }
 
 export async function setSkillTags(
@@ -42,8 +42,9 @@ export async function setSkillTags(
 export async function updateSkillDocument(
   skillRef: string,
   body: UpdateSkillDocumentRequest,
+  userStoreRevision?: string | null,
 ): Promise<OkResponse> {
-  return putJson<OkResponse>(`/skills/${encodeURIComponent(skillRef)}/document`, body);
+  return putJson<OkResponse>(`/skills/${encodeURIComponent(skillRef)}/document`, body, userStoreWriteOptions(userStoreRevision));
 }
 
 export async function fetchSkillSourceStatus(skillRef: string, snapshot = false, signal?: AbortSignal): Promise<SkillSourceStatusDto> {

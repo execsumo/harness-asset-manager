@@ -66,10 +66,12 @@ export function useCreateSlashCommandMutation() {
 }
 
 export function useUpdateSlashCommandMutation() {
+  const snapshot = useUserSnapshot();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ name, body }: { name: string; body: SlashCommandUpdateRequest }) =>
-      updateSlashCommand(name, body),
+    mutationFn: ({ name, body, userStoreRevision }: {
+      name: string; body: SlashCommandUpdateRequest; userStoreRevision?: string | null;
+    }) => updateSlashCommand(name, body, snapshot ? userStoreRevision ?? null : undefined),
     onSettled: settleInvalidate(queryClient, invalidateSlashCommandQueries),
   });
 }

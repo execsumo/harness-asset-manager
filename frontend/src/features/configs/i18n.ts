@@ -82,6 +82,10 @@ const englishConfigsCopy = {
     unmanagedBody:
       "Capture this harness's preferences to keep a restorable snapshot of its settings.",
     restoreHint: "Write the captured preferences back into the config file.",
+    restoreReviewUnavailable: "The User store revision is unavailable. Close and reopen this config to check drift again.",
+    restoreConfirmTitle: (label: string) => `Restore ${label} config?`,
+    restoreConfirmDescription: "Write the reviewed User snapshot back into the config file.",
+    restoring: "Restoring...",
     captureHint: "Overwrite the snapshot with what is in the config file right now.",
     capturedAt: "Captured",
   },

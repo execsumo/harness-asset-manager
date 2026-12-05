@@ -335,10 +335,12 @@ export function useDeleteSkillMutation() {
 }
 
 export function useUpdateSkillDocumentMutation() {
+  const snapshot = useUserSnapshot();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ skillRef, body }: { skillRef: string; body: Parameters<typeof updateSkillDocument>[1] }) =>
-      updateSkillDocument(skillRef, body),
+    mutationFn: ({ skillRef, body, userStoreRevision }: {
+      skillRef: string; body: Parameters<typeof updateSkillDocument>[1]; userStoreRevision?: string | null;
+    }) => updateSkillDocument(skillRef, body, snapshot ? userStoreRevision ?? null : undefined),
     onSettled: (_data, _error, variables) => settleSkillScope(queryClient, variables.skillRef),
   });
 }

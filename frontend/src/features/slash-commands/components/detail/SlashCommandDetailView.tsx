@@ -1,3 +1,5 @@
+import { userStoreWriteError } from "../../../../api/snapshot";
+import { useUserSnapshot } from "../../../projects/workspace";
 import { UserScopeBadge } from "../../../projects/UserScopeBadge";
 import { tagIdentity } from "../../../../components/tags/tag-identity";
 import { useEffect, useId, useMemo, useState } from "react";
@@ -14,6 +16,7 @@ import { DocumentSection } from "../../../../components/detail/editing/DocumentS
 import {
   FrontmatterEditor,
   parseFrontmatterFromYaml,
+  serializeFrontmatterToYaml,
   type KnownFieldConfig,
   type OtherFrontmatterEntry,
 } from "../../../../components/detail/editing/FrontmatterEditor";
@@ -36,6 +39,7 @@ import { syncedTargetIds } from "../../model/selectors";
 
 interface SlashCommandDetailViewProps {
   command: SlashCommandDto;
+  userStoreRevision?: string | null;
   knownTags?: string[];
   targets: SlashTargetDto[];
   pendingName: string | null;
@@ -47,6 +51,7 @@ interface SlashCommandDetailViewProps {
 
 export function SlashCommandDetailView({
   command,
+  userStoreRevision,
   knownTags,
   targets,
   pendingName,
@@ -56,6 +61,7 @@ export function SlashCommandDetailView({
   onToggleTarget,
 }: SlashCommandDetailViewProps) {
   const headingId = useId();
+  const snapshot = useUserSnapshot();
   const copy = useSlashCommandsCopy();
   const { toast } = useToast();
   const updateMutation = useUpdateSlashCommandMutation();
@@ -122,7 +128,8 @@ export function SlashCommandDetailView({
   };
 
   // Frontmatter & Document editing state
-  const [editBaseline, setEditBaseline] = useState(command);
+  const [reviewed, setReviewed] = useState<{ command: SlashCommandDto; userStoreRevision?: string | null } | null>({ command, userStoreRevision });
+  const editBaseline = reviewed?.command ?? command;
 
   const initialOtherEntries = useMemo<OtherFrontmatterEntry[]>(() => {
     return (editBaseline.metadata || []).map((m, idx) => ({
@@ -137,6 +144,7 @@ export function SlashCommandDetailView({
   const [prompt, setPrompt] = useState(command.prompt);
   const [otherEntries, setOtherEntries] = useState<OtherFrontmatterEntry[]>(initialOtherEntries);
   const [rawYaml, setRawYaml] = useState("");
+  const [initialRawYaml, setInitialRawYaml] = useState("");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
 
@@ -160,6 +168,7 @@ export function SlashCommandDetailView({
   );
 
   const isDirty = useMemo(() => {
+    if (frontmatterMode === "raw" && rawYaml !== initialRawYaml) return true;
     if (description !== editBaseline.description) return true;
     if (prompt !== editBaseline.prompt) return true;
 
@@ -173,13 +182,15 @@ export function SlashCommandDetailView({
       }
     }
     return false;
-  }, [description, prompt, otherEntries, editBaseline, initialOtherEntries]);
+  }, [frontmatterMode, rawYaml, initialRawYaml, description, prompt, otherEntries, editBaseline, initialOtherEntries]);
 
   useEffect(() => {
-    if (editBaseline === command) return;
-    const changedAsset = editBaseline.name !== command.name;
-    setEditBaseline(command);
-    if (!changedAsset && isDirty) return;
+    if (reviewed?.command === command && reviewed?.userStoreRevision === userStoreRevision) return;
+    const sameAsset = reviewed?.command.name === command.name;
+    // The command and its inventory revision must advance together, only between drafts.
+    if (snapshot && sameAsset && (isDirty || frontmatterMode === "raw")) return;
+    setReviewed({ command, userStoreRevision });
+    if (sameAsset && isDirty) return;
     setDescription(command.description);
     setPrompt(command.prompt);
     setOtherEntries(
@@ -190,12 +201,15 @@ export function SlashCommandDetailView({
       })),
     );
     setSaveError(null);
-  }, [command, editBaseline, isDirty]);
+  }, [command, reviewed, isDirty, frontmatterMode, snapshot, userStoreRevision]);
+
+  const handleFrontmatterModeChange = (mode: "structured" | "raw") => {
+    if (mode === "raw") setInitialRawYaml(serializeFrontmatterToYaml(knownFields, otherEntries));
+    setFrontmatterMode(mode);
+  };
 
   const handleCancelEdit = () => {
-    setDescription(command.description);
-    setPrompt(command.prompt);
-    setOtherEntries(initialOtherEntries);
+    setReviewed(null);
     setSaveError(null);
     setFrontmatterMode("structured");
   };
@@ -227,11 +241,12 @@ export function SlashCommandDetailView({
       .filter((e) => e.key.trim().length > 0)
       .map((e) => ({ key: e.key.trim(), value: e.value }));
 
-    const selectedTargets = Array.from(enabledTargetIds) as SlashTargetId[];
+    const selectedTargets = Array.from(snapshot ? syncedTargetIds(editBaseline) : enabledTargetIds) as SlashTargetId[];
 
     try {
       await updateMutation.mutateAsync({
         name: command.name,
+        userStoreRevision: reviewed?.userStoreRevision,
         body: {
           description: finalDesc.trim(),
           prompt: prompt,
@@ -241,8 +256,9 @@ export function SlashCommandDetailView({
       });
       toast(copy.detail.savedSuccess(command.name));
       setFrontmatterMode("structured");
+      if (snapshot) setReviewed(null);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Failed to save slash command.");
+      setSaveError(userStoreWriteError(err, "Failed to save slash command."));
     }
   };
 
@@ -304,7 +320,7 @@ export function SlashCommandDetailView({
                 rawYaml={rawYaml}
                 onChangeRawYaml={setRawYaml}
                 mode={frontmatterMode}
-                onModeChange={setFrontmatterMode}
+                onModeChange={handleFrontmatterModeChange}
                 validationError={null}
                 disabled={updateMutation.isPending}
               />

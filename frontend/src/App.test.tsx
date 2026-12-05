@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
 import projectFixtures from "../../tests/fixtures/projects/mock-responses.json";
-import { createRouteFetchMock, errorJson, okJson } from "./test/fetch";
+import { createRouteFetchMock, errorJson, okJson, userStoreSnapshot } from "./test/fetch";
 import { mcpInventoryEntry, mcpInventoryPayload } from "./test/fixtures/mcp";
 import { skillsPayload } from "./test/fixtures/skills";
 import { renderWithRouter, stubDesktopMatchMedia } from "./test/render";
@@ -226,11 +226,11 @@ describe("App shell", () => {
       } },
       { match: userPath + "/document", response: (_url: string, _input: RequestInfo | URL, init?: RequestInit) => {
         const request = JSON.parse(String(init?.body));
-        write(userPath + "/document", request);
+        write(userPath + "/document", request, new Headers(init?.headers).get("X-HAM-User-Store-Revision"));
         userContent = request.body;
         return { ok: true };
       } },
-      { match: (url) => url === userPath + "?snapshot=true", response: () => userSkillDetail(userContent) },
+      { match: (url) => url === userPath + "?snapshot=true", response: () => userStoreSnapshot(userSkillDetail(userContent), "reviewed-user-store") },
     ]);
     renderApp(`/skills?project=${locator.scope.projectId}&projectHarness=claude`);
     const user = await screen.findByRole("button", { name: "Open User demo" });
@@ -243,8 +243,9 @@ describe("App shell", () => {
     expect(screen.getByText("Destination: User")).toBeVisible();
     fireEvent.change(userBody, { target: { value: "Edited User" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(write).toHaveBeenNthCalledWith(1, userPath + "/document", expect.objectContaining({ body: "Edited User" })));
+    await waitFor(() => expect(write).toHaveBeenNthCalledWith(1, userPath + "/document", expect.objectContaining({ body: "Edited User" }), "reviewed-user-store"));
     expect(projectContent).toBe("Project source");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Close skill details" }));
     project.focus();
     expect(project).toHaveFocus();
@@ -324,6 +325,85 @@ describe("App shell", () => {
     expect(await screen.findByText("Projects are available only when connected locally.")).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name: "Open User demo" }));
     expect(await screen.findByRole("textbox", { name: "Body (SKILL.md)" })).toHaveValue("User source");
+  });
+
+  it("refuses a User skill draft opened without a revision even after a refetch adds one", async () => {
+    const project = projectFixtures.registry.projects[0];
+    const path = "/api/skills/shared%3Ademo";
+    let hasRevision = false;
+    let laterReads = 0;
+    const write = vi.fn();
+    stubSkillWorkspace([
+      { match: (url) => url === path + "?snapshot=true", response: () => {
+        if (!hasRevision) return okJson({ ...userSkillDetail("Original source"), userStoreRevision: "body-is-not-a-header" });
+        laterReads++;
+        return userStoreSnapshot(userSkillDetail("Replacement source"), "replacement-store");
+      } },
+      { match: path + "/document", response: () => { write(); return { ok: true }; } },
+    ]);
+    renderApp(`/skills?project=${project.id}&projectHarness=claude`);
+    fireEvent.click(await screen.findByRole("button", { name: "Open User demo" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Raw YAML" }));
+    const yaml = screen.getByRole("textbox", { name: "Raw frontmatter YAML" });
+    const draft = "name: demo\ndescription: Unreviewed draft";
+    fireEvent.change(yaml, { target: { value: draft } });
+    hasRevision = true;
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/The User store revision is unavailable.*reopen this User detail/)).toBeVisible();
+    expect(laterReads).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(laterReads).toBeGreaterThan(1));
+    expect(await screen.findByText(/The User store revision is unavailable/)).toBeVisible();
+    expect(yaml).toHaveValue(draft);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("starts a fresh User skill draft after switching scope and relocating through Settings", async () => {
+    const project = projectFixtures.registry.projects[0];
+    const path = "/api/skills/shared%3Ademo";
+    let storeRevision = "original-store";
+    let content = "Original store skill";
+    const write = vi.fn();
+    stubSkillWorkspace([
+      { match: (url) => url === path + "?snapshot=true", response: () => userStoreSnapshot(userSkillDetail(content), storeRevision) },
+      { match: path + "/document", response: (_url: string, _input: RequestInfo | URL, init?: RequestInit) => {
+        content = JSON.parse(String(init?.body)).body;
+        write(new Headers(init?.headers).get("X-HAM-User-Store-Revision"), content);
+        return okJson({ ok: true });
+      } },
+      { match: "/api/settings/store", response: () => {
+        storeRevision = "replacement-store";
+        content = "Replacement store skill";
+        return okJson({ mode: "use", storeDir: "/replacement", bootstrapLinkableCount: 0 });
+      } },
+    ]);
+    renderApp(`/skills?project=${project.id}&projectHarness=claude`);
+    const scope = await screen.findByRole("group", { name: "Asset scope" });
+    const projectOnly = within(scope).getByRole("button", { name: "Project" });
+    fireEvent.click(await screen.findByRole("button", { name: "Open User demo" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "Body (SKILL.md)" }), { target: { value: "Old store draft" } });
+    fireEvent.click(projectOnly);
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Body (SKILL.md)" })).not.toBeInTheDocument());
+    expect(write).not.toHaveBeenCalled();
+    const settings = screen.getByRole("link", { name: "Settings" });
+    expect(settings).toHaveAttribute("href", `/settings?project=${project.id}`);
+    fireEvent.click(settings);
+    fireEvent.click(await screen.findByRole("button", { name: "Change location" }));
+    fireEvent.click(screen.getByRole("radio", { name: /Switch to an existing store/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Store directory" }), { target: { value: "/replacement" } });
+    fireEvent.click(screen.getByRole("button", { name: "Switch store" }));
+    expect(await screen.findByText("Switched store to /replacement.")).toBeVisible();
+
+    const skillsLink = screen.getAllByRole("link", { name: /^Skills/ })
+      .find((link) => link.getAttribute("href") === `/skills?project=${project.id}`);
+    expect(skillsLink).toBeDefined();
+    fireEvent.click(skillsLink!);
+    fireEvent.click(await screen.findByRole("button", { name: "Open User demo" }));
+    const reopened = await screen.findByRole("textbox", { name: "Body (SKILL.md)" });
+    await waitFor(() => expect(reopened).toHaveValue("Replacement store skill"));
+    fireEvent.change(reopened, { target: { value: "Replacement store draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(write.mock.calls).toEqual([["replacement-store", "Replacement store draft"]]));
   });
 
   it("writes only reviewed allowlisted Project preferences and binds creation to the checkout revision", async () => {
