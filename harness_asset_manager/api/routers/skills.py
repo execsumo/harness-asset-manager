@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from harness_asset_manager.api.deps import get_container, get_user_read_container
+from harness_asset_manager.api.deps import (
+    GuardedUserWrite,
+    get_container,
+    get_user_read_container,
+)
 from harness_asset_manager.api.schemas import (
     AttachAgentsRequest,
     AttachAgentsResponse,
@@ -87,7 +91,7 @@ def set_skill_tags(
 def update_skill_document(
     skill_ref: str,
     body: UpdateSkillDocumentRequest,
-    container: BackendContainer = Depends(get_container),
+    container: GuardedUserWrite,
 ) -> dict[str, bool]:
     metadata_entries: list[dict[str, str]] | None = None
     if body.metadata is not None:
