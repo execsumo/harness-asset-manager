@@ -26,6 +26,7 @@ import {
 } from "../../../../components/detail/editing/FrontmatterChoiceSelect";
 import {
   useAdoptAgentMutation,
+  useAgentMcpOptionsQuery,
   useDeleteAgentMutation,
   useHermesOptionsQuery,
   useSetAgentTagsMutation,
@@ -35,7 +36,6 @@ import {
 } from "../../api/queries";
 import { AdoptConflictDialog } from "../AdoptConflictDialog";
 import { useSkillsListQuery } from "../../../skills/public";
-import { useMcpInventoryQuery } from "../../../mcp/public";
 import {
   AGENT_CONTRACT_KEYS,
   EFFORT_VALUES,
@@ -103,7 +103,7 @@ export function AgentDetailContent({
   const adoptMutation = useAdoptAgentMutation();
   const unmanageMutation = useUnmanageAgentMutation();
   const skillsListQuery = useSkillsListQuery();
-  const mcpInventoryQuery = useMcpInventoryQuery();
+  const mcpInventoryQuery = useAgentMcpOptionsQuery();
   const hermesOptionsQuery = useHermesOptionsQuery();
 
   const [conflict, setConflict] = useState<AgentAdoptConflict | null>(null);

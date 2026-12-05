@@ -3,15 +3,22 @@ import { useUserSnapshot } from "../../projects/workspace";
 import { optimisticTags } from "../../../components/tags/optimistic-tags";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { settleInvalidate } from "../../../lib/query";
+import { useMcpInventoryQuery } from "../../mcp/public";
 import { invalidateSkillsQueries } from "../../skills/public";
 import { fetchAgentsInventory, fetchAgentDetail, fetchHermesOptions, createAgent, updateAgent, adoptAgent, adoptAllAgents, deleteAgent, enableAgent, disableAgent, setAgentTags, unmanageAgent, setAgentArchived } from "./client";
 import { invalidateAgentsQueries } from "./invalidation";
 import { AGENTS_LIST_REFETCH_INTERVAL_MS, agentsKeys } from "./keys";
 
+export function useAgentMcpOptionsQuery() {
+  const snapshot = useUserSnapshot();
+  return useMcpInventoryQuery(false, true, { snapshot });
+}
+
 export function useHermesOptionsQuery() {
+  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: agentsKeys.hermesOptions(),
-    queryFn: fetchHermesOptions,
+    queryKey: userReadKey(agentsKeys.hermesOptions(), snapshot),
+    queryFn: ({ signal }) => fetchHermesOptions(snapshot, signal),
     staleTime: 60_000,
   });
 }

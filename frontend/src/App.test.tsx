@@ -166,6 +166,47 @@ describe("App shell", () => {
     }
   });
 
+  it.each(["Create Agent", "User agent detail"])("uses auxiliary snapshots only after opening %s in Project Agents", async (editor) => {
+    const project = projectFixtures.registry.projects[0];
+    const agent = { ref: "reviewer", name: "Reviewer", description: "Reviews changes" };
+    const inventoryPath = `/api/projects/${project.id}/inventory/claude/agents`;
+    const optionPaths = ["/api/mcp/servers", "/api/agents/hermes-options"];
+    const optionRequests = () => fetchMock.mock.calls
+      .map(([url]) => String(url))
+      .filter((url) => optionPaths.some((path) => url.split("?")[0] === path));
+    stubSkillWorkspace([
+      { match: inventoryPath, response: { ...projectFixtures.pinnedInventory, family: "agents", items: [] } },
+      { match: /^\/api\/agents\?(?:include_archived=true&)?snapshot=true$/, response: {
+        columns: [], issues: [], entries: [{
+          ...agent, kind: "managed", harnessPath: null, bindings: [], actions: { canAdopt: false, canDelete: true },
+        }],
+      } },
+      { match: "/api/agents/reviewer?snapshot=true", response: {
+        ...agent, prompt: "Review changes", tools: [], document: "---\nname: Reviewer\n---\nReview changes",
+        storePath: "/tmp/store/agents/reviewer.md", harnesses: [], configuration: [], canDelete: true, canEdit: true,
+      } },
+      { match: /^\/api\/mcp\/servers(?:\?snapshot=true)?$/, response: mcpInventoryPayload() },
+      { match: /^\/api\/agents\/hermes-options(?:\?snapshot=true)?$/, response: { providers: [] } },
+    ]);
+    renderApp(`/agents?project=${project.id}&scope=project`);
+    const scopes = await screen.findByRole("group", { name: "Asset scope" });
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === inventoryPath)).toBe(true));
+    expect(within(scopes).getByRole("button", { name: "Project" })).toHaveAttribute("aria-pressed", "true");
+    expect(optionRequests()).toEqual([]);
+
+    fireEvent.click(within(scopes).getByRole("button", { name: "All" }));
+    const openDetail = await screen.findByRole("button", { name: "Open User Reviewer" });
+    expect(optionRequests()).toEqual([]);
+    fireEvent.click(editor === "Create Agent" ? screen.getByRole("button", { name: "Add Agent" }) : openDetail);
+    const snapshotPaths = optionPaths.map((path) => `${path}?snapshot=true`);
+    await waitFor(() => expect(optionRequests().sort()).toEqual([...snapshotPaths].sort()));
+
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Workspace" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Agent" }));
+    await waitFor(() => expect(optionRequests().sort()).toEqual([...snapshotPaths, ...optionPaths].sort()));
+  });
+
   it("edits same-slug User and Project skills with their own destinations and payloads", async () => {
     const { locator, pin } = projectFixtures.pinnedInventory.items[0];
     const editPath = `/api/projects/${locator.scope.projectId}/edit/claude/skills/demo`;

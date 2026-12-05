@@ -19,8 +19,8 @@ import type {
   HermesOptionsDto,
 } from "./types";
 
-export async function fetchHermesOptions(): Promise<HermesOptionsDto> {
-  return fetchJson<HermesOptionsDto>("/agents/hermes-options");
+export async function fetchHermesOptions(snapshot = false, signal?: AbortSignal): Promise<HermesOptionsDto> {
+  return fetchJson<HermesOptionsDto>(userReadPath("/agents/hermes-options", snapshot), { signal });
 }
 
 export async function fetchAgentsInventory(includeArchived = false, snapshot = false, signal?: AbortSignal): Promise<AgentInventoryDto> {
