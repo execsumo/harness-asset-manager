@@ -5,13 +5,13 @@ import { ErrorBanner } from "../../../components/ErrorBanner";
 import { LoadingSpinner } from "../../../components/LoadingSpinner";
 import { PageHeader } from "../../../components/PageHeader";
 import { ToggleSwitch } from "../../../components/ToggleSwitch";
-import { ManageProjectsLink } from "../../projects/navigation";
 import { useFormatPath } from "../../../lib/paths";
 import { ChangeStoreLocationDialog } from "../components/ChangeStoreLocationDialog";
 import { SettingsHarnessMaintenanceMatrix } from "../components/SettingsHarnessMaintenanceMatrix";
 import { useSettingsCopy } from "../i18n";
 import { useSettingsPageController } from "../model/use-settings-page-controller";
 import { useDisplayPreferenceMutation, useDisplayPreferences } from "../queries";
+import { ProjectsSettingsSection } from "../../projects/public";
 
 export default function SettingsPage() {
   const copy = useSettingsCopy();
@@ -33,7 +33,6 @@ export default function SettingsPage() {
         <PageHeader
           title={copy.title}
           subtitle={copy.subtitle}
-          actions={<ManageProjectsLink />}
         />
       </div>
 
@@ -42,13 +41,20 @@ export default function SettingsPage() {
       ) : null}
 
       {controller.isPending ? (
-        <div className="panel-state">
-          <LoadingSpinner label={copy.loading} />
-        </div>
+        <>
+          <div className="panel-state">
+            <LoadingSpinner label={copy.loading} />
+          </div>
+          {/* Projects read their own registry, so they never wait on /settings. */}
+          <ProjectsSettingsSection />
+        </>
       ) : !controller.data ? (
-        <div className="panel-state">
-          <p className="muted-text">{copy.errors.unableToLoad}</p>
-        </div>
+        <>
+          <div className="panel-state">
+            <p className="muted-text">{copy.errors.unableToLoad}</p>
+          </div>
+          <ProjectsSettingsSection />
+        </>
       ) : (
         <>
           <section className="settings-section">
@@ -133,6 +139,8 @@ export default function SettingsPage() {
               />
             </div>
           </section>
+
+          <ProjectsSettingsSection />
 
           <section className="settings-section">
             <h2 className="settings-section__heading">{copy.harnesses.heading}</h2>

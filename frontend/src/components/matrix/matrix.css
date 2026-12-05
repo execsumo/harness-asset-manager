@@ -311,10 +311,10 @@
   font-weight: var(--weight-bold);
 }
 
+/* Every empty cell — User harness, project column, or project-only row — draws
+   the same "—" as an unavailable User harness cell: inherited colour and size. */
 .matrix-harness-target[data-state="empty"] {
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
+  color: var(--color-text);
 }
 
 .matrix-harness-target[data-state="disabled"] .matrix-harness-target__logo {

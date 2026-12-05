@@ -100,6 +100,7 @@ class SkillTableRowResponse(BaseModel):
     archived: bool = False
     skillRef: str
     name: str
+    slug: str | None = None
     description: str
     displayStatus: SkillStatus
     tags: list[str] = Field(default_factory=list)

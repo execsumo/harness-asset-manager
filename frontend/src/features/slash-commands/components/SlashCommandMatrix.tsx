@@ -1,6 +1,3 @@
-import { UserAssetName } from "../../projects/UserAssetName";
-import { UserScopeBadge } from "../../projects/UserScopeBadge";
-import { ProjectTableRows, type ProjectTableEntry } from "../../projects/ProjectWorkspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useMemo, useState } from "react";
 import { Loader2, Star } from "lucide-react";
@@ -18,6 +15,10 @@ import { UiTooltip } from "../../../components/ui/UiTooltip";
 import type { SlashCommandDto, SlashCommandReviewDto, SlashTargetDto } from "../api/types";
 import { useSlashCommandsCopy } from "../i18n";
 import {
+  arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, ProjectColumnCells, ProjectColumnHeaders, ProjectOnlyMatrixRow,
+  type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey,
+} from "../../projects/public";
+import {
   enabledTargetsForCommand,
   primaryReviewAction,
   reviewKey,
@@ -29,7 +30,8 @@ import {
 } from "../model/selectors";
 
 interface SlashCommandMatrixProps {
-  projectRows?: ProjectTableEntry[];
+  projectColumns?: ProjectColumnsModel;
+  projectOnly?: readonly ProjectOnlyEntry[];
   entries: SlashCommandInventoryEntry[];
   targets: SlashTargetDto[];
   pendingName: string | null;
@@ -46,10 +48,22 @@ interface SlashCommandMatrixProps {
   onToggleStarredFilter?: () => void;
 }
 
-const INITIAL_SORT: SlashMatrixSortState = { key: "name", direction: "asc" };
+type MatrixSortState = { key: SlashMatrixSortState["key"] | ProjectSortKey; direction: SlashMatrixSortState["direction"] };
+
+const INITIAL_SORT: MatrixSortState = { key: "name", direction: "asc" };
+
+const NO_PROJECT_ROWS: readonly ProjectOnlyEntry[] = [];
+
+function matrixKeysEqual(left: MatrixSortState["key"], right: MatrixSortState["key"]): boolean {
+  if (isProjectSortKey(left) || isProjectSortKey(right)) {
+    return isProjectSortKey(left) && isProjectSortKey(right) && left.project === right.project;
+  }
+  return slashSortKeysEqual(left, right);
+}
 
 export function SlashCommandMatrix({
-  projectRows = [],
+  projectColumns,
+  projectOnly = NO_PROJECT_ROWS,
   entries,
   targets,
   pendingName,
@@ -65,8 +79,14 @@ export function SlashCommandMatrix({
   starredFilterActive = false,
   onToggleStarredFilter,
 }: SlashCommandMatrixProps) {
-  const [sort, setSort] = useState<SlashMatrixSortState>(INITIAL_SORT);
-  const sortedEntries = useMemo(() => sortEntries(entries, sort), [entries, sort]);
+  const [sort, setSort] = useState<MatrixSortState>(INITIAL_SORT);
+  const sortedEntries = useMemo(
+    () => (isProjectSortKey(sort.key) ? entries : sortEntries(entries, { key: sort.key, direction: sort.direction })),
+    [entries, sort],
+  );
+  const arranged = projectColumns
+    ? arrangeMatrixRows(sortedEntries, entryName, entryName, projectOnly, sort, projectColumns)
+    : sortedEntries.map((entry) => ({ kind: "user" as const, entry, name: entryName(entry), slug: entryName(entry) }));
   // Review rows are selectable too; bulk actions partition them by the
   // capability they support instead of excluding them from select-all.
   const selectableEntries = sortedEntries.filter((entry) => {
@@ -83,9 +103,9 @@ export function SlashCommandMatrix({
     }
   };
 
-  function requestSort(key: SlashMatrixSortKey): void {
+  function requestSort(key: SlashMatrixSortKey | ProjectSortKey): void {
     setSort((current) => {
-      if (slashSortKeysEqual(current.key, key)) {
+      if (matrixKeysEqual(current.key, key)) {
         return { key, direction: current.direction === "asc" ? "desc" : "asc" };
       }
       return { key, direction: "asc" };
@@ -95,9 +115,10 @@ export function SlashCommandMatrix({
   return (
     <MatrixTable
       ariaLabel="Slash commands target matrix"
+      minWidth={projectMatrixMinWidth(projectColumns, targets.length, 148)}
       harnessColumnWidth="52px"
       compactColumnWidth="140px"
-      coverageColumnWidth="96px"
+      coverageColumnWidth="148px"
     >
       <thead className="matrix-table__head">
         <tr>
@@ -112,7 +133,7 @@ export function SlashCommandMatrix({
           <MatrixSortableHeader
             label="Slash Command"
             align="identity"
-            active={slashSortKeysEqual(sort.key, "name")}
+            active={matrixKeysEqual(sort.key, "name")}
             direction={sort.direction}
             onClick={() => requestSort("name")}
           />
@@ -137,7 +158,7 @@ export function SlashCommandMatrix({
                 key={target.id}
                 label={target.label}
                 align="harness"
-                active={slashSortKeysEqual(sort.key, key)}
+                active={matrixKeysEqual(sort.key, key)}
                 direction={sort.direction}
                 logoOnly
                 leading={
@@ -152,28 +173,35 @@ export function SlashCommandMatrix({
               />
             );
           })}
+          {projectColumns ? (
+            <ProjectColumnHeaders model={projectColumns} sortKey={sort.key} direction={sort.direction} onSort={requestSort} />
+          ) : null}
           <th className="matrix-table__th matrix-table__th--compact" aria-label="Targets">
             Targets
           </th>
           <MatrixSortableHeader
             label="Active"
             align="end"
-            active={slashSortKeysEqual(sort.key, "coverage")}
+            active={matrixKeysEqual(sort.key, "coverage")}
             direction={sort.direction}
             onClick={() => requestSort("coverage")}
           />
         </tr>
       </thead>
       <tbody>
-        {sortedEntries.map((entry) => (
+        {arranged.map((item) => item.kind === "project" && projectColumns ? (
+          <ProjectOnlyMatrixRow key={`project:${item.entry.slug}`} model={projectColumns} entry={item.entry}
+            harnessCount={targets.length} />
+        ) : item.kind === "user" ? (
           <SlashCommandMatrixRow
-            key={entry.kind === "managed" ? `managed:${entry.command.name}` : `review:${entry.review.reviewRef}`}
-            entry={entry}
+            key={item.entry.kind === "managed" ? `managed:${item.entry.command.name}` : `review:${item.entry.review.reviewRef}`}
+            entry={item.entry}
             targets={targets}
+            projectColumns={projectColumns}
             pendingName={pendingName}
             pendingTarget={pendingTarget}
             pendingReviewKey={pendingReviewKey}
-            checked={checkedRefs.has(entry.id)}
+            checked={checkedRefs.has(item.entry.id)}
             onOpenManaged={onOpenManaged}
             onOpenReview={onOpenReview}
             onToggleChecked={onToggleChecked}
@@ -181,8 +209,7 @@ export function SlashCommandMatrix({
             onReviewAction={onReviewAction}
             onToggleStar={onToggleStar}
           />
-        ))}
-        <ProjectTableRows rows={projectRows} columns={targets.length + 4} />
+        ) : null)}
       </tbody>
     </MatrixTable>
   );
@@ -191,6 +218,7 @@ export function SlashCommandMatrix({
 function SlashCommandMatrixRow({
   entry,
   targets,
+  projectColumns,
   pendingName,
   pendingTarget,
   pendingReviewKey,
@@ -204,6 +232,7 @@ function SlashCommandMatrixRow({
 }: {
   entry: SlashCommandInventoryEntry;
   targets: SlashTargetDto[];
+  projectColumns?: ProjectColumnsModel;
   pendingName: string | null;
   pendingTarget: string | null;
   pendingReviewKey: string | null;
@@ -235,8 +264,7 @@ function SlashCommandMatrixRow({
         </td>
         <td className="matrix-table__cell matrix-table__cell--identity" onClick={() => onOpenManaged(command)}>
           <div className="matrix-table__name-row slash-matrix-name-row">
-            <UserAssetName name={command.name} onOpen={() => onOpenManaged(command)} />
-              <UserScopeBadge />
+            <OverflowTooltipText as="span" className="matrix-table__name-text">{command.name}</OverflowTooltipText>
             {displayTags.length > 0 ? (
               <div className="matrix-table__tag-pills">
                 {displayTags.slice(0, 2).map((tag) => (
@@ -294,6 +322,7 @@ function SlashCommandMatrixRow({
             </td>
           );
         })}
+        {projectColumns ? <ProjectColumnCells model={projectColumns} slug={command.name} installable={!command.archived} /> : null}
         <td className="matrix-table__cell matrix-table__cell--compact"><SlashMatrixTargetStack command={command} targets={targets} /></td>
         <td className="matrix-table__cell matrix-table__cell--coverage">
           <span className="matrix-table__coverage" aria-label={`Active on ${enabled.size} of ${targets.length} targets`}>
@@ -326,7 +355,6 @@ function SlashCommandMatrixRow({
         <button type="button" className="mcp-matrix__server-button" aria-label={`Open detail for ${review.name}`} onClick={() => onOpenReview(review)}>
           <div className="matrix-table__name-row slash-matrix-name-row">
             <OverflowTooltipText as="span" className="matrix-table__name-text">{review.name}</OverflowTooltipText>
-              <UserScopeBadge />
             {displayTags.length > 0 ? (
               <div className="matrix-table__tag-pills">
                 {displayTags.slice(0, 2).map((tag) => (
@@ -380,6 +408,7 @@ function SlashCommandMatrixRow({
           </td>
         );
       })}
+      {projectColumns ? <ProjectColumnCells model={projectColumns} slug={review.name} installable={false} /> : null}
       <td className="matrix-table__cell matrix-table__cell--compact"><ReviewHarnessStack review={review} /></td>
       <td className="matrix-table__cell matrix-table__cell--coverage">
         <button type="button" className="action-pill action-pill--accent" disabled={isDisabled} title={primaryAction ? copy.review.actionTitle(primaryAction) : review.error ?? copy.review.cannotUpdate} onClick={() => onReviewAction(review)}>

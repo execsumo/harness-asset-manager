@@ -51,11 +51,6 @@ vi.mock("../api/queries", () => ({
   useAgentsInventoryQuery: () => ({
     data: mockInventoryData,
   }),
-  useAgentMcpOptionsQuery: () => ({
-    data: {
-      entries: [{ kind: "managed", name: "dossier", displayName: "Dossier", spec: {} }],
-    },
-  }),
   useHermesOptionsQuery: () => ({
     data: { providers: [{ id: "test-provider", models: ["test/model"] }] },
   }),
@@ -64,6 +59,14 @@ vi.mock("../api/queries", () => ({
 vi.mock("../../settings/public", () => ({
   useSettingsQuery: () => ({
     data: mockSettingsData,
+  }),
+}));
+
+vi.mock("../../mcp/public", () => ({
+  useMcpInventoryQuery: () => ({
+    data: {
+      entries: [{ kind: "managed", name: "dossier", displayName: "Dossier", spec: {} }],
+    },
   }),
 }));
 

@@ -101,6 +101,19 @@ def column_payload(column: InventoryColumn) -> dict[str, object]:
     }
 
 
+def skill_slug(entry: InventoryEntry) -> str | None:
+    """The package folder name, which is how projects name the same skill.
+
+    The display ``name`` comes from frontmatter (or the first heading) and can differ.
+    """
+    if entry.package_dir:
+        return entry.package_dir
+    for sighting in entry.detail_sightings():
+        if sighting.path is not None:
+            return sighting.path.name
+    return None
+
+
 def row_payload(
     entry: InventoryEntry,
     columns: tuple[InventoryColumn, ...],
@@ -110,6 +123,7 @@ def row_payload(
     return {
         "skillRef": entry.skill_ref,
         "name": entry.name,
+        "slug": skill_slug(entry),
         "description": entry.description,
         "displayStatus": display_status(entry),
         "tags": tags or [],

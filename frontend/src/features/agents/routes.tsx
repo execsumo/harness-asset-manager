@@ -1,7 +1,6 @@
 import { lazy, Suspense } from "react";
-import { Route } from "react-router-dom";
+import { Navigate, Route } from "react-router-dom";
 
-import { AssetRouteRedirect } from "../projects/navigation";
 import RouteLoadingPanel from "../../components/RouteLoadingPanel";
 
 const AgentsPage = lazy(() => import("./screens/AgentsInUsePage"));
@@ -18,11 +17,11 @@ export function getAgentsRouteElements() {
         </Suspense>
       }
     />,
-    <Route key="agents-use" path="agents/use" element={<AssetRouteRedirect to="/agents" />} />,
+    <Route key="agents-use" path="agents/use" element={<Navigate to="/agents" replace />} />,
     <Route
       key="agents-review"
       path="agents/review"
-      element={<AssetRouteRedirect to="/agents" status="untracked" />}
+      element={<Navigate to="/agents?status=untracked" replace />}
     />,
   ];
 }

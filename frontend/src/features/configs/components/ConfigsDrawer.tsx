@@ -1,10 +1,7 @@
-import { UserScopeBadge } from "../../projects/UserScopeBadge";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Download, Power, PowerOff, Upload } from "lucide-react";
 
-import { userStoreWriteError } from "../../../api/snapshot";
-import { ConfirmActionDialog } from "../../../components/ConfirmActionDialog";
 import { ErrorBanner } from "../../../components/ErrorBanner";
 import { DetailHeader } from "../../../components/detail/DetailHeader";
 import { DetailNote } from "../../../components/detail/DetailNote";
@@ -12,7 +9,6 @@ import { DetailSection } from "../../../components/detail/DetailSection";
 import { DetailTags } from "../../../components/detail/DetailTags";
 import { HarnessAvatar } from "../../../components/harness/HarnessAvatar";
 import { useFormatPath } from "../../../lib/paths";
-import { useUserSnapshot } from "../../projects/workspace";
 import {
   useCaptureConfigsMutation,
   useConfigDiffMutation,
@@ -74,7 +70,6 @@ function ConfigsDrawerBody({
   onDismissActionError,
 }: { row: ConfigRowData; knownTags: string[]; onClose: () => void } & ConfigsDrawerActions) {
   const copy = useConfigsCopy();
-  const snapshot = useUserSnapshot();
   const formatPath = useFormatPath();
   const diff = useConfigDiffMutation();
   const enable = useEnableConfigMutation();
@@ -82,7 +77,6 @@ function ConfigsDrawerBody({
   const restore = useRestoreConfigMutation();
   const capture = useCaptureConfigsMutation();
   const tagsMutation = useSetConfigTagsMutation();
-  const [restoreRevision, setRestoreRevision] = useState<string | null>(null);
 
   const { harness, managed } = row;
   const { mutate: runDiff } = diff;
@@ -118,23 +112,10 @@ function ConfigsDrawerBody({
     });
   const drift = diff.data;
   const hasDrift = drift?.state === "drifted";
-  const displayedRevision = diff.isSuccess ? drift?.userStoreRevision : null;
-
-  async function confirmRestore(userStoreRevision?: string) {
-    await runAction("restore", copy.errors.restore(row.label), async () => {
-      try {
-        await restore.mutateAsync({ harness, userStoreRevision });
-      } catch (error) {
-        throw new Error(userStoreWriteError(error, ""), { cause: error });
-      }
-    }, true);
-    setRestoreRevision(null);
-  }
 
   return (
     <>
       <DetailHeader
-        utility={<UserScopeBadge destination />}
         closeLabel={copy.detail.close}
         onClose={onClose}
         title={
@@ -238,11 +219,8 @@ function ConfigsDrawerBody({
                 <button
                   type="button"
                   className="action-pill"
-                  onClick={() => {
-                    if (!snapshot) void confirmRestore();
-                    else if (displayedRevision) setRestoreRevision(displayedRevision);
-                  }}
-                  disabled={restore.isPending || (snapshot && !displayedRevision)}
+                  onClick={() => void runAction("restore", copy.errors.restore(row.label), () => restore.mutateAsync(row.harness), true)}
+                  disabled={restore.isPending}
                   data-pending={restore.isPending || undefined}
                   title={copy.detail.restoreHint}
                 >
@@ -262,9 +240,6 @@ function ConfigsDrawerBody({
                 </button>
               </div>
 
-              {snapshot && diff.isSuccess && !displayedRevision ? (
-                <p className="muted-text">{copy.detail.restoreReviewUnavailable}</p>
-              ) : null}
               {diff.isPending ? (
                 <p className="muted-text">{copy.detail.analyzing}</p>
               ) : hasDrift ? (
@@ -295,17 +270,6 @@ function ConfigsDrawerBody({
           </>
         ) : null}
       </div>
-      <ConfirmActionDialog
-        open={restoreRevision !== null}
-        title={copy.detail.restoreConfirmTitle(row.label)}
-        description={copy.detail.restoreConfirmDescription}
-        confirmLabel={copy.actions.restore}
-        pendingLabel={copy.detail.restoring}
-        isPending={restore.isPending}
-        confirmTone="primary"
-        onOpenChange={(open) => { if (!open) setRestoreRevision(null); }}
-        onConfirm={() => { if (restoreRevision) return confirmRestore(restoreRevision); }}
-      />
     </>
   );
 }

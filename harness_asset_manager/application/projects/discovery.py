@@ -41,6 +41,7 @@ _MAX_PACKAGE_ENTRIES = 512
 _MAX_DEPTH = 16
 _MAX_FILE_BYTES = 8 * 1024 * 1024
 _MAX_MARKDOWN_BYTES = 256 * 1024
+_MAX_DESCRIPTION_CHARS = 1024
 _MAX_PACKAGE_BYTES = 16 * 1024 * 1024
 _MAX_INVENTORY_BYTES = 128 * 1024 * 1024
 _MAX_INVENTORY_ENTRIES = 16384
@@ -78,6 +79,7 @@ class DiscoveredAsset:
     pin: AssetPin | None = None
     source: SourceObservation = SourceObservation()
     reason: str | None = None
+    description: str | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +119,7 @@ class _Observation:
     invocation: str | None = None
     status: Literal["missing", "invalid", "collision"] | None = None
     reason: str | None = None
+    description: str | None = None
 
 
 class ProjectAssetDiscovery:
@@ -183,6 +186,7 @@ class ProjectAssetDiscovery:
                 pin=pin,
                 source=sources.get(slug, SourceObservation()),
                 reason=reason,
+                description=observed.description,
             ))
         return DiscoveryResult(tuple(items), tuple(sorted(issues, key=lambda issue: issue.relative_path)))
 
@@ -397,8 +401,8 @@ def _read_asset(
         else:
             file = _read_file(parent_fd, path.name, SINGLE_FILE_NAME, _MAX_MARKDOWN_BYTES, budget)
             document, files = file.content, [file]
-        invocation = _inspect_markdown(document, harness, family)
-        return _Observation(path, revision_digest(files), invocation)
+        invocation, description = _inspect_markdown_metadata(document, harness, family)
+        return _Observation(path, revision_digest(files), invocation, description=description)
     except _InventoryLimit:
         raise
     except MutationError as error:
@@ -474,6 +478,14 @@ def _validate_package_component(name: str) -> None:
 
 
 def _inspect_markdown(document: bytes, harness: ProjectHarness, family: AssetFamily) -> str | None:
+    """Validate project asset Markdown and return its Claude Skill invocation name, if any."""
+    return _inspect_markdown_metadata(document, harness, family)[0]
+
+
+def _inspect_markdown_metadata(
+    document: bytes, harness: ProjectHarness, family: AssetFamily,
+) -> tuple[str | None, str | None]:
+    """Validate project asset Markdown; return its invocation name and frontmatter description."""
     try:
         text = document.decode("utf-8-sig")
     except UnicodeError:
@@ -508,7 +520,10 @@ def _inspect_markdown(document: bytes, harness: ProjectHarness, family: AssetFam
         ):
             raise MutationError("Project asset frontmatter requires nonempty name and description values when applicable.", 422)
     name = metadata.get("name")
-    return name.strip() if harness == "claude" and family == "skills" and isinstance(name, str) else None
+    invocation = name.strip() if harness == "claude" and family == "skills" and isinstance(name, str) else None
+    description = metadata.get("description")
+    summary = " ".join(description.split())[:_MAX_DESCRIPTION_CHARS] if isinstance(description, str) else ""
+    return invocation, summary or None
 
 
 def _invocation_collisions(

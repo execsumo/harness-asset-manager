@@ -1,4 +1,3 @@
-import { UserScopeBadge } from "../../../projects/UserScopeBadge";
 import { tagIdentity } from "../../../../components/tags/tag-identity";
 import { useId, useState } from "react";
 import { AlertTriangle, Loader2, Star } from "lucide-react";
@@ -112,7 +111,6 @@ export function SlashCommandReviewDetailView({
     <>
       <div className="slash-review-detail-shell__chrome">
         <DetailHeader
-          utility={<UserScopeBadge destination />}
           title={<h2 id={headingId}>{row.name}</h2>}
           titleAction={(
             <button

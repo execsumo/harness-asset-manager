@@ -1,5 +1,4 @@
 import { fetchJson, putJson } from "../../../api/http";
-import { userReadPath } from "../../../api/snapshot";
 import type {
   RelocateStoreRequest,
   RelocateStoreResponse,
@@ -7,8 +6,8 @@ import type {
   SettingsData,
 } from "./types";
 
-export async function fetchSettings(snapshot = false): Promise<SettingsData> {
-  return fetchJson<SettingsData>(userReadPath("/settings", snapshot));
+export async function fetchSettings(): Promise<SettingsData> {
+  return fetchJson<SettingsData>("/settings");
 }
 
 export async function updateHarnessSupport(harness: string, enabled: boolean): Promise<{ ok: boolean; enabled: boolean }> {

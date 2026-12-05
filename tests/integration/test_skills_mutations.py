@@ -408,6 +408,13 @@ class SkillsMutationTests(unittest.TestCase):
             self.assertTrue(disabled_again["ok"])
             self.assertFalse((harness.spec.agy_root / "shared-audit").exists())
 
+    def test_rows_report_the_package_folder_slug_separately_from_the_display_name(self) -> None:
+        with AppTestHarness(fixture_factory=seed_shared_only_fixture) as harness:
+            rows = harness.get_json("/api/skills")["rows"]
+            shared_entry = next(row for row in rows if row["name"] == "Shared Audit")
+            self.assertEqual(shared_entry["slug"], "shared-audit")
+            self.assertTrue(all(row["slug"] for row in rows))
+
     def test_toggle_handles_binding_name_different_from_package_dir(self) -> None:
         with AppTestHarness(fixture_factory=seed_alias_bound_fixture) as harness:
             skills = harness.get_json("/api/skills")

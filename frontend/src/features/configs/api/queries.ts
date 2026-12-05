@@ -1,5 +1,3 @@
-import { fetchUserStoreRead, userReadKey, userReadPath, userStoreWriteOptions } from "../../../api/snapshot";
-import { useUserSnapshot } from "../../projects/workspace";
 import { optimisticTags } from "../../../components/tags/optimistic-tags";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { settleInvalidate } from "../../../lib/query";
@@ -14,10 +12,9 @@ export const CONFIGS_KEYS = {
 export const CONFIGS_REFETCH_INTERVAL_MS = 5_000;
 
 export function useConfigsListQuery() {
-  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: userReadKey(CONFIGS_KEYS.list(), snapshot),
-    queryFn: ({ signal }) => fetchJson<ConfigsPayload>(userReadPath("/configs/", snapshot), { signal }),
+    queryKey: CONFIGS_KEYS.list(),
+    queryFn: ({ signal }) => fetchJson<ConfigsPayload>("/configs/", { signal }),
     refetchInterval: CONFIGS_REFETCH_INTERVAL_MS,
   });
 }
@@ -27,10 +24,8 @@ export async function invalidateConfigsQueries(queryClient: QueryClient): Promis
 }
 
 export function useConfigDiffMutation() {
-  const snapshot = useUserSnapshot();
   return useMutation({
-    mutationFn: (harness: string) =>
-      fetchUserStoreRead<ConfigDiff>(`/configs/${encodeURIComponent(harness)}/diff`, { snapshot }),
+    mutationFn: async (harness: string) => fetchJson<ConfigDiff>(`/configs/${encodeURIComponent(harness)}/diff`),
   });
 }
 
@@ -51,15 +46,9 @@ export function useDisableConfigMutation() {
 }
 
 export function useRestoreConfigMutation() {
-  const snapshot = useUserSnapshot();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ harness, userStoreRevision }: { harness: string; userStoreRevision?: string | null }) =>
-      postJson(
-        `/configs/${encodeURIComponent(harness)}/restore`,
-        undefined,
-        userStoreWriteOptions(snapshot ? userStoreRevision ?? null : undefined),
-      ),
+    mutationFn: async (harness: string) => postJson(`/configs/${encodeURIComponent(harness)}/restore`),
     onSettled: settleInvalidate(queryClient, invalidateConfigsQueries),
   });
 }

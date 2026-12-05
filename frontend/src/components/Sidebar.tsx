@@ -26,8 +26,6 @@ import {
 import { Link, NavLink, useLocation } from "react-router-dom";
 
 import { useSidebarModel, type SidebarIconKey } from "../app/capability-registry";
-import { ProjectScopeSwitcher, withProject } from "../features/projects/navigation";
-import { useProjectContext } from "../features/projects/workspace";
 import { AppBrand } from "./AppBrand";
 import { LoadingSpinner } from "./LoadingSpinner";
 import { useCommonCopy } from "../i18n";
@@ -39,21 +37,62 @@ interface SidebarProps {
 }
 
 export function Sidebar({ onRefresh, refreshPending }: SidebarProps) {
+  const model = useSidebarModel();
   const common = useCommonCopy();
-  const projectId = useProjectContext();
   const { theme, toggleTheme } = useTheme();
 
   return (
     <aside className="sidebar ui-scrollbar--thin" aria-label={common.nav.primary}>
       <div className="sidebar__brand">
-        <Link to={withProject("/overview", projectId)} className="sidebar__brand-name" aria-label="HarnessAM — overview">
+        <Link to="/overview" className="sidebar__brand-name" aria-label="HarnessAM — overview">
           <AppBrand />
         </Link>
       </div>
 
       <nav className="sidebar__nav">
-        <ProjectScopeSwitcher />
-        <UserSidebarNavigation />
+        {model.topLinks.map((link) => (
+          <SidebarTopLink
+            key={link.key}
+            to={link.to}
+            label={link.label}
+            icon={sidebarIcon(link.iconKey)}
+            count={link.count}
+          />
+        ))}
+
+        {model.groups.map((group) => {
+          // Families converged to a single unified page: the heading itself links
+          // there instead of expanding to a nested child entry.
+          if (group.links.length === 1) {
+            const link = group.links[0];
+            return (
+              <SidebarTopLink
+                key={group.key}
+                to={link.to}
+                label={group.label}
+                icon={sidebarIcon(group.iconKey)}
+                count={group.count}
+              />
+            );
+          }
+          return (
+            <NavGroup
+              key={group.key}
+              label={group.label}
+              icon={sidebarIcon(group.iconKey)}
+              count={group.count}
+            >
+              {group.links.map((link) => (
+                <SidebarLink
+                  key={link.key}
+                  to={link.to}
+                  label={link.label}
+                  count={link.count}
+                />
+              ))}
+            </NavGroup>
+          );
+        })}
       </nav>
 
       <div className="sidebar__footer">
@@ -77,7 +116,7 @@ export function Sidebar({ onRefresh, refreshPending }: SidebarProps) {
           <span>{theme === "light" ? common.nav.dark : common.nav.light}</span>
         </button>
         <NavLink
-          to={withProject("/settings", projectId)}
+          to="/settings"
           className={({ isActive }) => `sidebar-footer-btn${isActive ? " is-active" : ""}`}
         >
           <Settings size={16} />
@@ -85,58 +124,6 @@ export function Sidebar({ onRefresh, refreshPending }: SidebarProps) {
         </NavLink>
       </div>
     </aside>
-  );
-}
-
-function UserSidebarNavigation() {
-  const model = useSidebarModel();
-  const projectId = useProjectContext();
-  return (
-    <>
-      {model.topLinks.map((link) => (
-        <SidebarTopLink
-          key={link.key}
-          to={withProject(link.to, projectId)}
-          label={link.label}
-          icon={sidebarIcon(link.iconKey)}
-          count={link.count}
-        />
-      ))}
-
-      {model.groups.map((group) => {
-        // Families converged to a single unified page: the heading itself links
-        // there instead of expanding to a nested child entry.
-        if (group.links.length === 1) {
-          const link = group.links[0];
-          return (
-            <SidebarTopLink
-              key={group.key}
-              to={withProject(link.to, projectId)}
-              label={group.label}
-              icon={sidebarIcon(group.iconKey)}
-              count={group.count}
-            />
-          );
-        }
-        return (
-          <NavGroup
-            key={group.key}
-            label={group.label}
-            icon={sidebarIcon(group.iconKey)}
-            count={group.count}
-          >
-            {group.links.map((link) => (
-              <SidebarLink
-                key={link.key}
-                to={withProject(link.to, projectId)}
-                label={link.label}
-                count={link.count}
-              />
-            ))}
-          </NavGroup>
-        );
-      })}
-    </>
   );
 }
 
