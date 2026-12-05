@@ -253,6 +253,29 @@ All CLI commands accept `--json` for script integration:
 ham skills list --json | jq -r '.rows[] | select(.displayStatus=="Unmanaged") | .skillRef'
 ```
 
+### Project and User assets
+
+On the machine running HAM, choose **Add project** in the sidebar or in **Settings → Projects**. Enter the absolute path to an existing local Git checkout and select its harnesses. Open the project and use the **All**, **User**, or **Project** filters on the same **Skills**, **Agents**, **Slash Commands**, and **Configs** pages. Assets with the same name appear in separate rows. Check the **Destination** label before saving to see whether you're editing a User asset or a file in the checkout.
+
+| Harness | Supported Project assets |
+| --- | --- |
+| Claude Code | Skills in `.claude/skills/`, Agents in `.claude/agents/`, Slash Commands in `.claude/commands/`, and the Boolean preferences `showTurnDuration` and `spinnerTipsEnabled` in shared `.claude/settings.json` |
+| Codex CLI | Skills in `.agents/skills/` |
+
+Project write capabilities are local and off by default. Run `ham project-writes` to see the saved settings. Pass the relevant flag to that command to change a setting on this device.
+
+| Capability | Enable | Disable |
+| --- | --- | --- |
+| Create, edit, install, update, and resync Project asset files | `--enable-project-transfers` | `--disable-project-transfers` |
+| Import a Project asset into the User library | `--enable-project-user-imports` | `--disable-project-user-imports` |
+| Edit the supported Project preferences or copy them between supported scopes | `--enable-project-preference-copies` | `--disable-project-preference-copies` |
+
+Saved settings take effect on a fresh launch. If the background instance is already running, use `ham stop && ham start`. **Settings → Projects → Project write settings** shows when a restart is required.
+
+To install into a project, open the destination project, select an eligible User or Project source, and capture the revision. For installs, preference copies, and imports, review the preview and verify the destination before selecting **Apply change**. **Import to User** requires an unused slug. Enable the imported asset on a harness separately.
+
+If a registered checkout moves, use **Relink** in **Settings → Projects** and enter the new path to the original checkout. Use **Add project** for a different clone or worktree. For an interrupted Project write, open **Settings → Projects → Manage → Project recovery** to review the affected paths and confirm recovery when offered. The panel provides guidance when manual recovery is required.
+
 ---
 
 ## Product Tour
@@ -820,6 +843,8 @@ Every asset family the Web UI manages is also available as a CLI command. Nothin
 ### Command Reference
 
 Every command takes `--json`, `--state-dir`, and `--store-dir`. `--harness` names a harness id (`claude`, `codex`, `agy`, `cursor`, `opencode`, `hermes`, `droid`), and `set-harnesses --target enabled|disabled` applies one state to every interactive cell in that row. Run `ham <group> <verb> --help` for the full flag list (`harnessam` and `harness-asset-manager` remain available as aliases).
+
+**`project-writes`** shows or changes the device-local write settings. See [Project and User assets](#project-and-user-assets) for flags and activation.
 
 **`skills`** — Skills inventory and the skills marketplace.
 
