@@ -5,7 +5,7 @@ from typing import Any, cast
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from harness_asset_manager.api.deps import get_container
+from harness_asset_manager.api.deps import get_container, get_user_read_container
 from harness_asset_manager.application import BackendContainer
 from harness_asset_manager.application.asset_tags import (
     normalize_and_dedupe_tags,
@@ -23,7 +23,7 @@ SKILLS_VOCABULARY_MAX_AGE_SECONDS = 60.0
 
 
 @router.get("/")
-def list_asset_tags(container: BackendContainer = Depends(get_container)) -> dict[str, list[str]]:
+def list_asset_tags(container: BackendContainer = Depends(get_user_read_container)) -> dict[str, list[str]]:
     def skill_tags() -> Iterable[str]:
         tags_by_ref = container.asset_tags.get_tags_for_family("skills")
         inventory = container.skills_queries._inventory_snapshot(

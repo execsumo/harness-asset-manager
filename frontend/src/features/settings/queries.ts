@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
+import { userReadKey } from "../../api/snapshot";
 import { queryPolicy, settleInvalidate } from "../../lib/query";
 import { invalidateAgentsQueries } from "../agents/public";
 import { BOOTSTRAP_PLAN_QUERY_KEY } from "../bootstrap";
@@ -7,6 +8,7 @@ import { invalidateConfigsQueries } from "../configs/public";
 import { invalidateHooksQueries } from "../hooks/public";
 import { invalidateMcpQueries } from "../mcp/public";
 import { invalidatePermissionsQueries } from "../permissions/public";
+import { useUserSnapshot } from "../projects/workspace";
 import { invalidateSkillsQueries } from "../skills/public";
 import { invalidateSlashCommandQueries } from "../slash-commands/public";
 import {
@@ -24,13 +26,14 @@ const SETTINGS_GC_TIME_MS = 15 * 60_000;
 
 export const settingsKeys = {
   all: ["settings"] as const,
-  detail: () => ["settings", "detail"] as const,
+  detail: (snapshot = false) => userReadKey(["settings", "detail"] as const, snapshot),
 };
 
 export function useSettingsQuery() {
+  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: settingsKeys.detail(),
-    queryFn: fetchSettings,
+    queryKey: settingsKeys.detail(snapshot),
+    queryFn: () => fetchSettings(snapshot),
     ...queryPolicy(SETTINGS_STALE_TIME_MS, SETTINGS_GC_TIME_MS),
   });
 }
@@ -58,15 +61,16 @@ const settleAllFamilies = (queryClient: QueryClient) =>
 
 export function useHarnessSupportMutation() {
   const queryClient = useQueryClient();
+  const queryKey = settingsKeys.detail(useUserSnapshot());
 
   return useMutation({
     mutationFn: ({ harness, enabled }: { harness: string; enabled: boolean }) =>
       updateHarnessSupport(harness, enabled),
     onMutate: async ({ harness, enabled }) => {
-      await queryClient.cancelQueries({ queryKey: settingsKeys.detail() });
-      const previousSettings = queryClient.getQueryData<SettingsData>(settingsKeys.detail());
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      const previousSettings = queryClient.getQueryData<SettingsData>(queryKey);
       if (previousSettings) {
-        queryClient.setQueryData<SettingsData>(settingsKeys.detail(), {
+        queryClient.setQueryData<SettingsData>(queryKey, {
           ...previousSettings,
           harnesses: previousSettings.harnesses.map((item) =>
             item.harness === harness
@@ -78,11 +82,11 @@ export function useHarnessSupportMutation() {
           ),
         });
       }
-      return { previousSettings };
+      return { queryKey, previousSettings };
     },
     onError: (_error, _variables, context) => {
       if (context?.previousSettings) {
-        queryClient.setQueryData(settingsKeys.detail(), context.previousSettings);
+        queryClient.setQueryData(context.queryKey, context.previousSettings);
       }
     },
     onSettled: settleAllFamilies(queryClient),
@@ -91,15 +95,16 @@ export function useHarnessSupportMutation() {
 
 export function useAutoAdoptMutation() {
   const queryClient = useQueryClient();
+  const queryKey = settingsKeys.detail(useUserSnapshot());
 
   return useMutation({
     mutationFn: ({ family, enabled }: { family: string; enabled: boolean }) =>
       updateAutoAdopt(family, enabled),
     onMutate: async ({ family, enabled }) => {
-      await queryClient.cancelQueries({ queryKey: settingsKeys.detail() });
-      const previousSettings = queryClient.getQueryData<SettingsData>(settingsKeys.detail());
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      const previousSettings = queryClient.getQueryData<SettingsData>(queryKey);
       if (previousSettings) {
-        queryClient.setQueryData<SettingsData>(settingsKeys.detail(), {
+        queryClient.setQueryData<SettingsData>(queryKey, {
           ...previousSettings,
           autoAdopt: {
             ...previousSettings.autoAdopt,
@@ -107,11 +112,11 @@ export function useAutoAdoptMutation() {
           },
         });
       }
-      return { previousSettings };
+      return { queryKey, previousSettings };
     },
     onError: (_error, _variables, context) => {
       if (context?.previousSettings) {
-        queryClient.setQueryData(settingsKeys.detail(), context.previousSettings);
+        queryClient.setQueryData(context.queryKey, context.previousSettings);
       }
     },
     onSettled: settleAllFamilies(queryClient),
@@ -120,15 +125,16 @@ export function useAutoAdoptMutation() {
 
 export function useAutoAdoptHarnessesMutation() {
   const queryClient = useQueryClient();
+  const queryKey = settingsKeys.detail(useUserSnapshot());
 
   return useMutation({
     mutationFn: ({ family, harnesses }: { family: string; harnesses: string[] }) =>
       updateAutoAdoptHarnesses(family, harnesses),
     onMutate: async ({ family, harnesses }) => {
-      await queryClient.cancelQueries({ queryKey: settingsKeys.detail() });
-      const previousSettings = queryClient.getQueryData<SettingsData>(settingsKeys.detail());
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      const previousSettings = queryClient.getQueryData<SettingsData>(queryKey);
       if (previousSettings) {
-        queryClient.setQueryData<SettingsData>(settingsKeys.detail(), {
+        queryClient.setQueryData<SettingsData>(queryKey, {
           ...previousSettings,
           autoAdoptHarnesses: {
             ...previousSettings.autoAdoptHarnesses,
@@ -136,11 +142,11 @@ export function useAutoAdoptHarnessesMutation() {
           },
         });
       }
-      return { previousSettings };
+      return { queryKey, previousSettings };
     },
     onError: (_error, _variables, context) => {
       if (context?.previousSettings) {
-        queryClient.setQueryData(settingsKeys.detail(), context.previousSettings);
+        queryClient.setQueryData(context.queryKey, context.previousSettings);
       }
     },
     onSettled: settleInvalidate(queryClient, invalidateSettingsQueries),
@@ -159,24 +165,25 @@ export function useDisplayPreferences(): Record<DisplayPreferenceKey, boolean> {
 
 export function useDisplayPreferenceMutation() {
   const queryClient = useQueryClient();
+  const queryKey = settingsKeys.detail(useUserSnapshot());
 
   return useMutation({
     mutationFn: ({ key, value }: { key: DisplayPreferenceKey; value: boolean }) =>
       updateDisplayPreference(key, value),
     onMutate: async ({ key, value }) => {
-      await queryClient.cancelQueries({ queryKey: settingsKeys.detail() });
-      const previousSettings = queryClient.getQueryData<SettingsData>(settingsKeys.detail());
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      const previousSettings = queryClient.getQueryData<SettingsData>(queryKey);
       if (previousSettings) {
-        queryClient.setQueryData<SettingsData>(settingsKeys.detail(), {
+        queryClient.setQueryData<SettingsData>(queryKey, {
           ...previousSettings,
           display: { ...DISPLAY_DEFAULTS, ...(previousSettings.display ?? {}), [key]: value },
         });
       }
-      return { previousSettings };
+      return { queryKey, previousSettings };
     },
     onError: (_error, _variables, context) => {
       if (context?.previousSettings) {
-        queryClient.setQueryData(settingsKeys.detail(), context.previousSettings);
+        queryClient.setQueryData(context.queryKey, context.previousSettings);
       }
     },
     onSettled: settleInvalidate(queryClient, invalidateSettingsQueries),

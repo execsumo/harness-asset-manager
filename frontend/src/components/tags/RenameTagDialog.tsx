@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { errorMessage, fetchJson, postJson } from "../../api/http";
+import { userReadPath } from "../../api/snapshot";
+import { useUserSnapshot } from "../../features/projects/workspace";
 import { useToast } from "../Toast";
 import { tagIdentity } from "./tag-identity";
 
@@ -28,14 +30,15 @@ export function RenameTagDialog({ source, onClose }: { source: string; onClose: 
   const [pending, setPending] = useState(false);
   const [params, setParams] = useSearchParams();
   const client = useQueryClient();
+  const snapshot = useUserSnapshot();
   const { toast } = useToast();
   useEffect(() => {
     let active = true;
-    fetchJson<{ tags: string[] }>("/asset-tags/").then((result) => {
+    fetchJson<{ tags: string[] }>(userReadPath("/asset-tags/", snapshot)).then((result) => {
       if (active) setVocabulary(result.tags);
     }).catch(() => { if (active) setError("Could not load tags. Try again."); });
     return () => { active = false; };
-  }, []);
+  }, [snapshot]);
   const trimmed = target.trim();
   const merge = tagIdentity(trimmed) !== tagIdentity(source) &&
     (vocabulary ?? []).some((tag) => tagIdentity(tag) === tagIdentity(trimmed));
