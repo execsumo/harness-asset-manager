@@ -308,6 +308,43 @@ describe("SlashCommandsPage", () => {
     expect(screen.getByLabelText("Description")).toHaveValue("Review code carefully");
   });
 
+  it("confirms the canonical save and names only outputs with sync warnings", async () => {
+    const path = "/api/slash-commands/code-review";
+    let command = {
+      name: "code-review", description: "Review code", prompt: "Old prompt", syncTargets: [],
+    };
+    const sync = [
+      { target: "claude", path: "/user/claude/code-review.md", status: "blocked_modified_file" },
+      { target: "codex", path: "/user/codex/code-review.md", status: "failed" },
+      { target: "cursor", path: "/user/cursor/code-review.md", status: "synced" },
+    ];
+    fetchMock.mockImplementation(createRouteFetchMock([
+      {
+        match: (url, _input, init) => url === path && init?.method === "PUT",
+        response: (_url: string, _input: RequestInfo | URL, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body));
+          expect(body.preserveTargets).toBe(true);
+          command = { ...command, prompt: body.prompt };
+          return okJson({ ok: false, command, sync });
+        },
+      },
+      { match: "/api/slash-commands", response: () => slashCommandsPayload({ commands: [command] }) },
+    ]));
+
+    renderWithAppProviders(<SlashCommandsPage />);
+    fireEvent.click(await screen.findByText(command.name));
+    fireEvent.change(screen.getByLabelText("Prompt Body"), { target: { value: "New draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const warning = await screen.findByText(/Saved code-review to Harness Asset Manager/);
+    expect(warning).toHaveTextContent("Claude Code was left unchanged.");
+    expect(warning).toHaveTextContent("Codex failed to sync.");
+    expect(warning).not.toHaveTextContent(/cursor/i);
+    expect(screen.queryByText("Successfully updated code-review")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Prompt Body")).toHaveValue("New draft");
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  });
+
   it("keeps all sync targets unchecked when an existing command is disabled everywhere", async () => {
     fetchMock.mockImplementation(
       createRouteFetchMock([

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -20,6 +21,7 @@ from harness_asset_manager.application.settings.store_location import (
 )
 from harness_asset_manager.application.skills.mutations import SkillsMutationService
 from harness_asset_manager.application.skills.store import SkillStore
+from harness_asset_manager.application.slash_commands.store import SlashCommandStore
 from harness_asset_manager.atomic_files import file_lock
 from harness_asset_manager.env_names import STORE_DIR_ENV
 from harness_asset_manager.paths import APP_NAME
@@ -148,6 +150,61 @@ class StoreLocationApiTests(unittest.TestCase):
             )
             self.assertEqual(rejected["code"], "stale_preview")
             self.assertEqual([file.read_bytes() for file in (store_document, ledger, codex, claude)], before)
+
+    def test_concurrent_command_get_preserves_guarded_draft_and_external_edit(self) -> None:
+        with AppTestHarness() as harness, ThreadPoolExecutor(max_workers=2) as callers:
+            path = "/api/slash-commands/demo"
+            harness.post_json("/api/slash-commands", {
+                "name": "demo", "description": "Command", "prompt": "Old", "targets": ["claude"],
+            })
+            revision = _revision_headers(harness.base_url, path)
+            harness.put_json("/api/settings/auto-adopt/slash_commands", {"enabled": True})
+            ledger = harness.container.slash_command_sync_state
+            record = ledger.load()["demo"]["claude"]
+            external = b"---\ndescription: Command\n---\n\nExternal edit\n"
+            record.path.write_bytes(external)
+            save_locked, repair_waiting, release_save = Event(), Event(), Event()
+            update = SlashCommandStore.update_command
+
+            def pause_save(store, name, **kwargs):
+                if kwargs["prompt"] == "New draft":
+                    save_locked.set()
+                    self.assertTrue(release_save.wait(5))
+                return update(store, name, **kwargs)
+
+            @contextmanager
+            def observe_repair_lock(lock_path):
+                self.assertEqual(lock_path, ledger.publication_lock_path)
+                repair_waiting.set()
+                with file_lock(lock_path):
+                    yield
+
+            with (
+                patch.object(SlashCommandStore, "update_command", pause_save),
+                patch(
+                    "harness_asset_manager.application.slash_commands.review_resolver.file_lock", observe_repair_lock,
+                ),
+            ):
+                save = callers.submit(harness.put_json, path, {
+                    "description": "Command", "prompt": "New draft", "preserveTargets": True,
+                }, headers=revision)
+                try:
+                    self.assertTrue(save_locked.wait(5))
+                    read = callers.submit(harness.get_json, path)
+                    self.assertTrue(repair_waiting.wait(5))
+                finally:
+                    release_save.set()
+                saved = save.result(timeout=5)
+                command = read.result(timeout=5)
+
+            self.assertFalse(saved["ok"])
+            self.assertEqual(saved["sync"][0]["status"], "blocked_modified_file")
+            self.assertEqual(saved["command"]["prompt"], "New draft")
+            self.assertEqual(command["prompt"], "New draft")
+            self.assertEqual(harness.container.slash_command_store.require_command("demo").prompt, "New draft")
+            self.assertEqual(record.path.read_bytes(), external)
+            self.assertEqual(ledger.load()["demo"]["claude"], record)
+            self.assertNotIn("auto_repair", {event["operation"] for event in harness.container.mutation_audit.read_recent()})
 
     def test_guarded_save_refuses_replaced_store_root_and_server_restart(self) -> None:
         with AppTestHarness() as harness:

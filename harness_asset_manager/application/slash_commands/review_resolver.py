@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from harness_asset_manager.application.auto_adopt import record_auto_repair
+from harness_asset_manager.application.drift import classify_drift
+from harness_asset_manager.application.mutation_audit import MutationAuditJournal
 from harness_asset_manager.atomic_files import atomic_write_text, file_lock
 from harness_asset_manager.errors import MutationError
+from harness_asset_manager.hashing import hash_text
 
 from .codecs import parse_slash_command_document, render_slash_command
 from .models import SlashCommandSyncEntry, SlashReviewAction, SlashTarget
@@ -80,6 +84,51 @@ class SlashCommandReviewResolver:
             else:
                 raise MutationError(f"unknown slash command review action: {action}", status=400)
         return self._mutation_payload(name, entry)
+
+    def repair_drift(self, *, target: SlashTarget, name: str, journal: MutationAuditJournal) -> None:
+        """Revalidate automatic repairs against the same lock used by saves and sync."""
+        with file_lock(self.sync_state.publication_lock_path):
+            command = self.store.get_command(name)
+            record = self.sync_state.load().get(name, {}).get(target.id)
+            if command is None or record is None or not record.content_hash:
+                return
+            try:
+                path = self.path_policy.tracked_path(target, record.path)
+                if not path.is_file():
+                    return
+                harness_sha256 = hash_file(path)
+            except (OSError, MutationError):
+                return
+            if harness_sha256 == record.content_hash:
+                return
+            kind = classify_drift(
+                baseline_sha256=record.content_hash,
+                harness_sha256=harness_sha256,
+                store_sha256=hash_text(render_slash_command(command, target.render_format)),
+            )
+            if kind == "clobber_clean":
+                action = "restore_managed"
+                apply = self._restore_managed
+            elif kind == "clobber_one_sided":
+                action = "adopt_target"
+                apply = self._adopt_target
+            else:
+                return
+            error_type = None
+            try:
+                apply(target, name)
+            except Exception as error:  # noqa: BLE001 — leave the row for manual review
+                error_type = type(error).__name__
+
+        record_auto_repair(
+            journal,
+            family="slash_commands",
+            ref=name,
+            action=action,
+            target_paths=(str(path),),
+            outcome="failed" if error_type else "succeeded",
+            error_type=error_type,
+        )
 
     def _restore_managed(self, target: SlashTarget, name: str) -> SlashCommandSyncEntry:
         command = self.store.require_command(name)
