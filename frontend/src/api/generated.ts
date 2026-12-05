@@ -6331,7 +6331,9 @@ export interface operations {
     };
     list_asset_tags_api_asset_tags__get: {
         parameters: {
-            query?: never;
+            query?: {
+                snapshot?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7337,7 +7339,9 @@ export interface operations {
     };
     health_api_health_get: {
         parameters: {
-            query?: never;
+            query?: {
+                snapshot?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -13253,7 +13257,9 @@ export interface operations {
     };
     settings_api_settings_get: {
         parameters: {
-            query?: never;
+            query?: {
+                snapshot?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
