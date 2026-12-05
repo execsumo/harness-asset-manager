@@ -16,7 +16,12 @@ from .config_choice import recommended_observed_harness
 from .contracts import McpHarnessScan, McpInventory, McpInventoryIssue
 from .enrichment import McpEnrichmentService
 from .inventory import build_inventory
-from .managed_state import detail_extras_payload, entry_payload, inventory_payload
+from .managed_state import (
+    InstallDetailLookup,
+    detail_extras_payload,
+    entry_payload,
+    inventory_payload,
+)
 from .marketplace.catalog import McpMarketplaceCatalog
 from .planner import McpAdoptionPlanner
 from .read_models import McpReadModelService
@@ -76,9 +81,11 @@ class McpQueryService:
             if scan.installed or scan.config_present
         )
 
-    def list_servers(self, *, include_archived: bool = False) -> dict[str, object]:
-        self._reconcile_once()
-        payload = self._list_snapshot()
+    def list_servers(self, *, include_archived: bool = False, snapshot: bool = False) -> dict[str, object]:
+        if not snapshot:
+            self._reconcile_once()
+        # Registry enrichment can fetch and populate a disk cache.
+        payload = self._list_snapshot(install_detail_lookup=None if snapshot else self._marketplace_install_detail)
         entries = payload["entries"]
         assert isinstance(entries, list)
         archived = self.archive.load() if self.archive else set()
@@ -89,7 +96,7 @@ class McpQueryService:
         payload["entries"] = [entry for entry in entries if include_archived or not entry["archived"]]
         return payload
 
-    def _list_snapshot(self) -> dict[str, object]:
+    def _list_snapshot(self, *, install_detail_lookup: InstallDetailLookup | None = None) -> dict[str, object]:
         snapshot = self.read_models.snapshot()
         active_scans = self._active_scans(snapshot)
         inventory = self._inventory(active_scans)
@@ -98,7 +105,7 @@ class McpQueryService:
             active_scans,
             records=self._records_by_name(),
             availability_cache=self._availability_cache,
-            install_detail_lookup=self._marketplace_install_detail,
+            install_detail_lookup=install_detail_lookup,
         )
 
     def get_server(self, name: str) -> dict[str, object]:

@@ -1,31 +1,42 @@
+import { userReadKey } from "../../../api/snapshot";
+import { useUserSnapshot } from "../../projects/workspace";
 import { optimisticTags } from "../../../components/tags/optimistic-tags";
 import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { settleInvalidate } from "../../../lib/query";
+import { useMcpInventoryQuery } from "../../mcp/public";
 import { invalidateSkillsQueries } from "../../skills/public";
 import { fetchAgentsInventory, fetchAgentDetail, fetchHermesOptions, createAgent, updateAgent, adoptAgent, adoptAllAgents, deleteAgent, enableAgent, disableAgent, setAgentTags, unmanageAgent, setAgentArchived } from "./client";
 import { invalidateAgentsQueries } from "./invalidation";
 import { AGENTS_LIST_REFETCH_INTERVAL_MS, agentsKeys } from "./keys";
 
+export function useAgentMcpOptionsQuery() {
+  const snapshot = useUserSnapshot();
+  return useMcpInventoryQuery(false, true, { snapshot });
+}
+
 export function useHermesOptionsQuery() {
+  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: agentsKeys.hermesOptions(),
-    queryFn: fetchHermesOptions,
+    queryKey: userReadKey(agentsKeys.hermesOptions(), snapshot),
+    queryFn: ({ signal }) => fetchHermesOptions(snapshot, signal),
     staleTime: 60_000,
   });
 }
 
 export function useAgentsInventoryQuery(includeArchived = false) {
+  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: [...agentsKeys.list(), includeArchived],
-    queryFn: () => fetchAgentsInventory(includeArchived),
+    queryKey: userReadKey([...agentsKeys.list(), includeArchived], snapshot),
+    queryFn: ({ signal }) => fetchAgentsInventory(includeArchived, snapshot, signal),
     refetchInterval: AGENTS_LIST_REFETCH_INTERVAL_MS,
   });
 }
 
 export function useAgentDetailQuery(ref: string) {
+  const snapshot = useUserSnapshot();
   return useQuery({
-    queryKey: agentsKeys.detail(ref),
-    queryFn: () => fetchAgentDetail(ref),
+    queryKey: userReadKey(agentsKeys.detail(ref), snapshot),
+    queryFn: ({ signal }) => fetchAgentDetail(ref, snapshot, signal),
   });
 }
 
@@ -94,9 +105,11 @@ export function useDeleteAgentMutation() {
 }
 
 export function useUpdateAgentMutation() {
+  const snapshot = useUserSnapshot();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ ref, request }: Parameters<typeof updateAgent>[0] & { ref: string }) => updateAgent({ ref, request }),
+    mutationFn: ({ ref, request, userStoreRevision }: Parameters<typeof updateAgent>[0]) =>
+      updateAgent({ ref, request, userStoreRevision: snapshot ? userStoreRevision ?? null : undefined }),
     onSettled: settleAgentsAndSkills(queryClient),
   });
 }

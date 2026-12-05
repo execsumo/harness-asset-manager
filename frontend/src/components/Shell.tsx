@@ -8,16 +8,15 @@ interface ShellProps {
   children: ReactNode;
   onRefresh: () => void | Promise<void>;
   refreshPending: boolean;
-  inProjectArea?: boolean;
 }
 
-export function Shell({ children, onRefresh, refreshPending, inProjectArea = false }: ShellProps) {
+export function Shell({ children, onRefresh, refreshPending }: ShellProps) {
   return (
     <div className="app-shell">
-      <Sidebar onRefresh={onRefresh} refreshPending={refreshPending} inProjectArea={inProjectArea} />
+      <Sidebar onRefresh={onRefresh} refreshPending={refreshPending} />
       <main className="app-main ui-scrollbar">
         <div className="page-shell">
-          {!inProjectArea ? <BootstrapBanner /> : null}
+          <BootstrapBanner />
           <RouteErrorBoundary>{children}</RouteErrorBoundary>
         </div>
       </main>

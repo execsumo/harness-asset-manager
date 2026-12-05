@@ -4,7 +4,8 @@ import os
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from time import monotonic, sleep
+from typing import Callable, Iterator
 
 if os.name == "nt":
     import msvcrt
@@ -47,24 +48,48 @@ def atomic_write_text(path: Path, content: str, *, follow_symlinks: bool = False
         raise
 
 
+def _bounded_lock(attempt: Callable[[], None], timeout: float) -> None:
+    deadline = monotonic() + timeout
+    while True:
+        try:
+            attempt()
+            return
+        except (BlockingIOError, PermissionError):
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Timed out waiting for a file lock.") from None
+            sleep(min(0.05, remaining))
+
+
 @contextmanager
-def file_lock(lock_path: Path) -> Iterator[None]:
+def file_lock(
+    lock_path: Path, *, shared: bool = False, timeout: float | None = None,
+) -> Iterator[None]:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
+        if shared:
+            raise OSError("Shared file locks are unavailable on this platform.")
         with open(lock_path, "a+b") as lock_fd:
             lock_fd.seek(0)
             lock_fd.write(b"\0")
             lock_fd.flush()
             lock_fd.seek(0)
-            msvcrt.locking(lock_fd.fileno(), msvcrt.LK_LOCK, 1)
+            if timeout is None:
+                msvcrt.locking(lock_fd.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                _bounded_lock(lambda: msvcrt.locking(lock_fd.fileno(), msvcrt.LK_NBLCK, 1), timeout)
             try:
                 yield
             finally:
                 lock_fd.seek(0)
                 msvcrt.locking(lock_fd.fileno(), msvcrt.LK_UNLCK, 1)
     else:
-        with open(lock_path, "w") as lock_fd:
-            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
+        with open(lock_path, "a+b") as lock_fd:
+            mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+            if timeout is None:
+                fcntl.flock(lock_fd.fileno(), mode)
+            else:
+                _bounded_lock(lambda: fcntl.flock(lock_fd.fileno(), mode | fcntl.LOCK_NB), timeout)
             try:
                 yield
             finally:

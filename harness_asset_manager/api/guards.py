@@ -39,6 +39,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 _MUTATION_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _LOOPBACK_HOSTNAMES = frozenset({"localhost", "localhost."})
 _MAX_PROJECT_EFFECT_BODY = 8 * 1024
+# A UTF-8 byte may use six bytes when expressed as a JSON escape.
+_MAX_PROJECT_ASSET_EDIT_BODY = 6 * 256 * 1024 + 4096
 
 
 def _extract_hostname(host: str) -> str:
@@ -242,19 +244,25 @@ class ProjectLocalOnlyMiddleware:
             scope["method"] == "POST" and len(parts) == 6
             and parts[4] in {"import-to-user", "copy-preferences"} and parts[5] in {"preview", "apply"}
         ):
-            await _bounded_project_effect(self.app, scope, receive, send)
+            await _bounded_project_effect(self.app, scope, receive, send, limit=_MAX_PROJECT_EFFECT_BODY)
+            return
+        if scope["method"] == "PUT" and len(parts) in {7, 8} and parts[4] == "edit":
+            limit = _MAX_PROJECT_ASSET_EDIT_BODY if len(parts) == 8 else _MAX_PROJECT_EFFECT_BODY
+            await _bounded_project_effect(self.app, scope, receive, send, limit=limit)
             return
         await self.app(scope, receive, send)
 
 
-async def _bounded_project_effect(app: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+async def _bounded_project_effect(
+    app: ASGIApp, scope: Scope, receive: Receive, send: Send, *, limit: int,
+) -> None:
     body = bytearray()
     while True:
         message = await receive()
         if message["type"] == "http.disconnect":
             return
         chunk = message.get("body", b"")
-        if len(body) + len(chunk) > _MAX_PROJECT_EFFECT_BODY:
+        if len(body) + len(chunk) > limit:
             response = JSONResponse(
                 {"code": "request_too_large", "error": "Project request exceeds the size limit."}, status_code=413,
             )

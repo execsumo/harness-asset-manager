@@ -12,7 +12,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic.json_schema import models_json_schema
 
-from harness_asset_manager.api.deps import store_config_stamp
+from harness_asset_manager.api.deps import ContainerGeneration, store_config_stamp
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import FUTURE_PROJECT_MODELS
 from harness_asset_manager.application import BackendContainer
@@ -24,6 +24,9 @@ from harness_asset_manager.application.projects.transfers import (
     CanonicalUserSources,
     ProjectTransfers,
     build_project_transfers,
+)
+from harness_asset_manager.application.projects.write_settings import (
+    ProjectWriteOptions,
 )
 
 from .errors import install_error_handlers
@@ -48,6 +51,7 @@ from .routers import (
     marketplace,
     mcp,
     permissions,
+    project_editing,
     project_effects,
     project_transfers,
     projects,
@@ -178,9 +182,12 @@ def create_app(
     app.openapi = lambda: custom_openapi(app)
     app.state.container = container
     app.state.container_reload_lock = threading.RLock()
-    app.state.container_holder = (store_config_stamp(container), container)
+    app.state.container_holder = ContainerGeneration.capture(store_config_stamp(container), container)
     app.state.frontend_dist = frontend_dist if frontend_dist is not None and frontend_dist.exists() else None
     app.state.api_token = resolved_token
+    app.state.project_write_options = ProjectWriteOptions(
+        enable_project_transfers, enable_project_user_imports, enable_project_preference_copies,
+    )
 
     app.add_middleware(
         ApiTokenMiddleware,
@@ -197,12 +204,13 @@ def create_app(
     app.include_router(health.router)
     app.include_router(configs.router)
     app.include_router(projects.router)
-    if enable_project_transfers or enable_project_user_imports or enable_project_preference_copies:
-        app.state.project_store_lock_workers = CapacityLimiter(1)
+    app.include_router(project_editing.read_router)
+    app.state.project_store_lock_workers = CapacityLimiter(1)
     if enable_project_transfers:
         app.state.get_project_transfers = _project_transfer_provider()
         app.state.get_project_transfers(container)
         app.include_router(project_transfers.router)
+        app.include_router(project_editing.asset_write_router)
     if enable_project_user_imports or enable_project_preference_copies:
         app.state.get_project_effects = _project_effect_provider(
             imports_enabled=enable_project_user_imports, preferences_enabled=enable_project_preference_copies,
@@ -212,6 +220,7 @@ def create_app(
             app.include_router(project_effects.import_router)
         if enable_project_preference_copies:
             app.include_router(project_effects.preference_router)
+            app.include_router(project_editing.preference_write_router)
     app.include_router(settings.router)
     app.include_router(skills.router)
     app.include_router(slash_commands.router)

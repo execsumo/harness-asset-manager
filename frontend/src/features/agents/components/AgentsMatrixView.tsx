@@ -1,3 +1,6 @@
+import { UserAssetName } from "../../projects/UserAssetName";
+import { UserScopeBadge } from "../../projects/UserScopeBadge";
+import { ProjectTableRows, type ProjectTableEntry } from "../../projects/ProjectWorkspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useMemo, useState } from "react";
 import { AlertTriangle, Loader2, Star } from "lucide-react";
@@ -23,6 +26,7 @@ import {
 import { AgentsHarnessLogoStack } from "./AgentsHarnessLogoStack";
 
 interface AgentsMatrixViewProps {
+  projectRows?: ProjectTableEntry[];
   entries: AgentInventoryEntryDto[];
   columns: AgentInventoryDto["columns"];
   pendingAgentKeys: ReadonlySet<string>;
@@ -41,6 +45,7 @@ interface AgentsMatrixViewProps {
 const INITIAL_SORT: AgentSortState = { key: "name", direction: "asc" };
 
 export function AgentsMatrixView({
+  projectRows = [],
   entries,
   columns,
   pendingAgentKeys,
@@ -167,6 +172,7 @@ export function AgentsMatrixView({
             onToggleStar={onToggleStar}
           />
         ))}
+        <ProjectTableRows rows={projectRows} columns={columns.length + 4} />
       </tbody>
     </MatrixTable>
   );
@@ -217,9 +223,8 @@ function AgentsMatrixRow({
         onClick={() => onOpenDetail(entry.ref)}
       >
         <div className="matrix-table__name-row">
-          <OverflowTooltipText as="span" className="matrix-table__name-text">
-            {entry.name}
-          </OverflowTooltipText>
+          <UserAssetName name={entry.name} onOpen={() => onOpenDetail(entry.ref)} />
+              <UserScopeBadge />
           {displayTags.length > 0 ? (
             <div className="matrix-table__tag-pills">
               {displayTags.slice(0, 2).map((tag) => (

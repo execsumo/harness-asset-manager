@@ -4,7 +4,11 @@ from contextlib import nullcontext
 
 from fastapi import APIRouter, Depends, Request
 
-from harness_asset_manager.api.deps import get_container, reload_app_container
+from harness_asset_manager.api.deps import (
+    get_container,
+    get_user_read_container,
+    reload_app_container,
+)
 from harness_asset_manager.api.schemas import (
     FailedSymlinkDto,
     RelocateStoreRequest,
@@ -23,7 +27,7 @@ router = APIRouter(prefix="/api/settings")
 
 
 @router.get("", response_model=SettingsResponse)
-def settings(container: BackendContainer = Depends(get_container)) -> dict[str, object]:
+def settings(container: BackendContainer = Depends(get_user_read_container)) -> dict[str, object]:
     return container.settings_queries.get_settings()
 
 

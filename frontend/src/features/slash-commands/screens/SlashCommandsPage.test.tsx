@@ -1,8 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createRouteFetchMock, errorJson, okJson } from "../../../test/fetch";
+import { createRouteFetchMock, errorJson, okJson, staleUserStore, userStoreSnapshot } from "../../../test/fetch";
 import { renderWithAppProviders } from "../../../test/render";
+import { ProjectContext } from "../../projects/workspace";
+import { slashCommandKeys } from "../api/keys";
 import SlashCommandsPage from "./SlashCommandsPage";
 
 const fetchMock = vi.fn();
@@ -16,6 +18,79 @@ describe("SlashCommandsPage", () => {
   afterEach(() => {
     fetchMock.mockReset();
     vi.unstubAllGlobals();
+  });
+
+  it("saves a dirty User command after a harness toggle and retains the reviewed store revision", async () => {
+    const command = {
+      name: "code-review", description: "Review code", prompt: "$ARGUMENTS",
+      syncTargets: [{ target: "claude", path: "/user/claude/code-review.md", status: "synced" }],
+    };
+    let liveCommand = command;
+    let revision = "original-command-store";
+    const writes = vi.fn();
+    const toggle = vi.fn();
+    fetchMock.mockImplementation(createRouteFetchMock([
+      { match: (url, _input, init) => url === "/api/slash-commands/code-review/sync" && init?.method === "POST",
+        response: (_url: string, _input: RequestInfo | URL, init?: RequestInit) => {
+          toggle(JSON.parse(String(init?.body)));
+          liveCommand = {
+            ...liveCommand,
+            syncTargets: [...command.syncTargets, {
+              target: "codex", path: "/user/codex/code-review.md", status: "synced",
+            }],
+          };
+          return okJson({ ok: true, command: liveCommand, sync: [] });
+        } },
+      { match: (url, _input, init) => url === "/api/slash-commands/code-review" && init?.method === "PUT",
+        response: (_url: string, _input: RequestInfo | URL, init?: RequestInit) => {
+          const reviewed = new Headers(init?.headers).get("X-HAM-User-Store-Revision");
+          const body = JSON.parse(String(init?.body));
+          writes(reviewed, body);
+          if (reviewed !== revision) return staleUserStore();
+          liveCommand = { ...liveCommand, prompt: body.prompt };
+          return okJson({ ok: true, command: liveCommand, sync: [] });
+        } },
+      { match: (url) => url === "/api/slash-commands?include_archived=true&snapshot=true",
+        response: () => userStoreSnapshot(slashCommandsPayload({ commands: [liveCommand] }), revision) },
+      { match: (url) => url === "/api/projects", response: { projects: [], targets: [] } },
+    ], () => okJson({})));
+    const { queryClient } = renderWithAppProviders(
+      <ProjectContext.Provider value="project-a"><SlashCommandsPage /></ProjectContext.Provider>,
+      { route: "/slash-commands?project=project-a" },
+    );
+    fireEvent.click(await screen.findByText(command.name));
+    const prompt = screen.getByRole("textbox", { name: "Prompt Body" });
+    expect(screen.getByText("Destination: User")).toBeVisible();
+    fireEvent.change(prompt, { target: { value: "Reviewed prompt edit" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enable Codex for code-review" }));
+    expect(await screen.findByRole("button", { name: "Disable Codex for code-review" })).toBeVisible();
+    expect(toggle).toHaveBeenCalledWith({ targets: ["claude", "codex"] });
+    expect(prompt).toHaveValue("Reviewed prompt edit");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes).toHaveBeenNthCalledWith(1, "original-command-store", {
+      description: "Review code", prompt: "Reviewed prompt edit", preserveTargets: true, metadata: [],
+    }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument());
+
+    fireEvent.change(prompt, { target: { value: "Old-store draft" } });
+    revision = "replacement-command-store";
+    liveCommand = { ...command, prompt: "Replacement prompt", syncTargets: [] };
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: slashCommandKeys.all }); });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/The User store changed.*reopen this User detail/)).toBeVisible();
+    expect(writes).toHaveBeenNthCalledWith(2, "original-command-store", {
+      description: "Review code", prompt: "Old-store draft", preserveTargets: true, metadata: [],
+    });
+    expect(prompt).toHaveValue("Old-store draft");
+    expect(liveCommand.prompt).toBe("Replacement prompt");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(prompt).toHaveValue("Replacement prompt");
+    fireEvent.change(prompt, { target: { value: "Reviewed replacement prompt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(writes).toHaveBeenNthCalledWith(3, "replacement-command-store", {
+      description: "Review code", prompt: "Reviewed replacement prompt", preserveTargets: true, metadata: [],
+    }));
   });
 
   it("creates a command with selected targets", async () => {
@@ -190,9 +265,11 @@ describe("SlashCommandsPage", () => {
     expect(requests[0].body).toEqual({
       description: "Review code carefully",
       prompt: "Review this diff carefully.",
-      targets: ["claude"],
+      preserveTargets: true,
       metadata: [],
     });
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(new Headers(put?.[1]?.headers).get("X-HAM-User-Store-Revision")).toBeNull();
 
     expect(screen.getByLabelText("Description")).toHaveValue("Review code carefully");
     expect(screen.getByLabelText("Prompt Body")).toHaveValue("Review this diff carefully.");
@@ -229,6 +306,43 @@ describe("SlashCommandsPage", () => {
 
     await waitFor(() => expect(screen.getByText("Unable to save slash command.")).toBeInTheDocument());
     expect(screen.getByLabelText("Description")).toHaveValue("Review code carefully");
+  });
+
+  it("confirms the canonical save and names only outputs with sync warnings", async () => {
+    const path = "/api/slash-commands/code-review";
+    let command = {
+      name: "code-review", description: "Review code", prompt: "Old prompt", syncTargets: [],
+    };
+    const sync = [
+      { target: "claude", path: "/user/claude/code-review.md", status: "blocked_modified_file" },
+      { target: "codex", path: "/user/codex/code-review.md", status: "failed" },
+      { target: "cursor", path: "/user/cursor/code-review.md", status: "synced" },
+    ];
+    fetchMock.mockImplementation(createRouteFetchMock([
+      {
+        match: (url, _input, init) => url === path && init?.method === "PUT",
+        response: (_url: string, _input: RequestInfo | URL, init?: RequestInit) => {
+          const body = JSON.parse(String(init?.body));
+          expect(body.preserveTargets).toBe(true);
+          command = { ...command, prompt: body.prompt };
+          return okJson({ ok: false, command, sync });
+        },
+      },
+      { match: "/api/slash-commands", response: () => slashCommandsPayload({ commands: [command] }) },
+    ]));
+
+    renderWithAppProviders(<SlashCommandsPage />);
+    fireEvent.click(await screen.findByText(command.name));
+    fireEvent.change(screen.getByLabelText("Prompt Body"), { target: { value: "New draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const warning = await screen.findByText(/Saved code-review to Harness Asset Manager/);
+    expect(warning).toHaveTextContent("Claude Code was left unchanged.");
+    expect(warning).toHaveTextContent("Codex failed to sync.");
+    expect(warning).not.toHaveTextContent(/cursor/i);
+    expect(screen.queryByText("Successfully updated code-review")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Prompt Body")).toHaveValue("New draft");
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
   });
 
   it("keeps all sync targets unchecked when an existing command is disabled everywhere", async () => {

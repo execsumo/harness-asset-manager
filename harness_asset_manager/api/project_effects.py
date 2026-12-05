@@ -14,7 +14,6 @@ from uuid import UUID
 
 from fastapi import Request
 
-from harness_asset_manager.api.deps import get_container
 from harness_asset_manager.application import BackendContainer
 from harness_asset_manager.application.projects.filesystem import _NativeRename
 from harness_asset_manager.application.projects.preference_transactions import (
@@ -46,12 +45,12 @@ class ProjectEffects:
     preferences: ProjectPreferencesService | None
 
 
-def project_effects_for(request: Request, container: BackendContainer | None = None) -> ProjectEffects | None:
+def project_effects_for(request: Request, container: BackendContainer) -> ProjectEffects | None:
     provider = cast(
         Callable[[BackendContainer], ProjectEffects | None] | None,
         getattr(request.app.state, "get_project_effects", None),
     )
-    return provider(container or get_container(request)) if provider is not None else None
+    return provider(container) if provider is not None else None
 
 
 def native_publication_available() -> bool:

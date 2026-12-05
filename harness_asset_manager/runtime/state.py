@@ -1,12 +1,46 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from pydantic import TypeAdapter
+
+from harness_asset_manager.application.projects.write_settings import (
+    ProjectWriteOptions,
+)
+from harness_asset_manager.atomic_files import atomic_write_text
 from harness_asset_manager.paths import resolve_app_paths
+
+MANAGED_PROJECT_WRITES_ENV = "_HARNESSAM_MANAGED_PROJECT_WRITES"
+
+
+@dataclass(frozen=True)
+class RuntimeLaunchOptions:
+    project_writes: ProjectWriteOptions
+    allow_remote: bool
+    trusted_hosts: tuple[str, ...]
+    frontend_dist: str | None
+    store_dir: str | None
+    tailnet: bool
+    tailnet_port: int
+    hermes_compat: bool
+
+    def arguments(self, *, include_disabled: bool = True) -> list[str]:
+        return [
+            *(["--allow-remote"] if self.allow_remote else []),
+            *[part for host in self.trusted_hosts for part in ("--trusted-host", host)],
+            *(["--frontend-dist", self.frontend_dist] if self.frontend_dist is not None else []),
+            *(["--store-dir", self.store_dir] if self.store_dir is not None else []),
+            "--tailnet" if self.tailnet else "--no-tailnet",
+            "--tailnet-port", str(self.tailnet_port),
+            "--hermes-compat" if self.hermes_compat else "--no-hermes-compat",
+            *self.project_writes.arguments(include_disabled=include_disabled),
+        ]
+
+
+_LAUNCH_OPTIONS = TypeAdapter(RuntimeLaunchOptions)
 
 
 @dataclass(frozen=True)
@@ -18,6 +52,7 @@ class RuntimeState:
     version: str
     executable: str
     started_at: float
+    launch: RuntimeLaunchOptions | None = None
 
 
 def runtime_state_path(env: dict[str, str] | None = None) -> Path:
@@ -33,9 +68,15 @@ def load_runtime_state(env: dict[str, str] | None = None) -> RuntimeState | None
     if not path.is_file():
         return None
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_bytes())
         if not isinstance(payload, dict):
             return None
+        launch = None
+        if payload.get("launch") is not None:
+            try:
+                launch = _LAUNCH_OPTIONS.validate_json(json.dumps(payload["launch"]), strict=True)
+            except ValueError:
+                pass  # Retain process ownership and use legacy safe launch defaults.
         return RuntimeState(
             pid=int(payload["pid"]),
             host=str(payload["host"]),
@@ -44,6 +85,7 @@ def load_runtime_state(env: dict[str, str] | None = None) -> RuntimeState | None
             version=str(payload["version"]),
             executable=str(payload["executable"]),
             started_at=float(payload.get("started_at", time.time())),
+            launch=launch,
         )
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -51,17 +93,7 @@ def load_runtime_state(env: dict[str, str] | None = None) -> RuntimeState | None
 
 def write_runtime_state(state: RuntimeState, env: dict[str, str] | None = None) -> Path:
     path = runtime_state_path(env)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload_bytes = (json.dumps(asdict(state), indent=2, sort_keys=True) + "\n").encode("utf-8")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    fd = os.open(str(path), flags, 0o600)
-    try:
-        with open(fd, "wb", closefd=False) as f:
-            f.write(payload_bytes)
-            f.flush()
-    finally:
-        os.close(fd)
-    path.chmod(0o600)
+    atomic_write_text(path, json.dumps(asdict(state), indent=2, sort_keys=True) + "\n")
     return path
 
 

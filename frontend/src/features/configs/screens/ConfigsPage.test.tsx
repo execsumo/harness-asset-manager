@@ -1,8 +1,9 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { errorJson, okJson } from "../../../test/fetch";
+import { createRouteFetchMock, errorJson, okJson, staleUserStore, userStoreSnapshot } from "../../../test/fetch";
 import { renderWithAppProviders } from "../../../test/render";
+import { ProjectContext } from "../../projects/workspace";
 import ConfigsPage from "./ConfigsPage";
 
 const fetchMock = vi.fn();
@@ -198,6 +199,52 @@ describe("ConfigsPage", () => {
 
     // An empty bucket must not render an empty "Extra in file" row.
     expect(screen.queryByText("Extra in file")).toBeNull();
+  });
+
+  it("only restores combined User configs from a reviewed diff snapshot", async () => {
+    const drift = { state: "drifted", missing: ["theme"], extra: [], changed: ["model"] };
+    let activeRevision = "old-config-store";
+    let respondWithRevision = false;
+    const writes = vi.fn();
+    fetchMock.mockImplementation(createRouteFetchMock([
+      { match: (url) => url === "/api/configs/?snapshot=true", response: CONFIGS },
+      { match: (url) => url === "/api/configs/claude/diff?snapshot=true",
+        response: () => respondWithRevision ? userStoreSnapshot(drift, activeRevision) : okJson(drift) },
+      { match: (url, _input, init) => url === "/api/configs/claude/restore" && init?.method === "POST",
+        response: (_url: string, _input: RequestInfo | URL, init?: RequestInit) => {
+          const revision = new Headers(init?.headers).get("X-HAM-User-Store-Revision");
+          writes(revision);
+          return revision === activeRevision ? okJson({ status: "ok" }) : staleUserStore();
+        } },
+      { match: (url) => url === "/api/projects", response: { projects: [], targets: [] } },
+    ], (url) => respond(url) ?? okJson({})));
+    renderWithAppProviders(
+      <ProjectContext.Provider value="project-a"><ConfigsPage /></ProjectContext.Provider>,
+      { route: "/configs?project=project-a" },
+    );
+    fireEvent.click(await screen.findByText("Claude"));
+    expect(await screen.findByText(/User store revision is unavailable/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Restore" })).toBeDisabled();
+    expect(writes).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close config details" }));
+
+    respondWithRevision = true;
+    fireEvent.click(await screen.findByText("Claude"));
+    await screen.findByText("Drift detected");
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    const confirmation = screen.getByRole("dialog", { name: "Restore Claude config?" });
+    expect(writes).not.toHaveBeenCalled();
+    activeRevision = "replacement-config-store";
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Restore" }));
+    expect(await screen.findByText(/The User store changed.*reopen this User detail/)).toBeVisible();
+    expect(writes.mock.calls).toEqual([["old-config-store"]]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close config details" }));
+    fireEvent.click(await screen.findByText("Claude"));
+    await screen.findByText("Drift detected");
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Restore Claude config?" })).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(writes.mock.calls).toEqual([["old-config-store"], ["replacement-config-store"]]));
   });
 
   it("offers to stop managing a managed harness, and posts to disable", async () => {

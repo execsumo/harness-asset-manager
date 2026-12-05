@@ -83,7 +83,7 @@ class ProjectEffectRoutesTests(unittest.IsolatedAsyncioTestCase):
             body=json.dumps(body) if body is not None else None, client=client,
         )
         self.assertEqual(actual, status, raw)
-        return json.loads(raw)
+        return json.loads(raw) if raw else {}
 
     @staticmethod
     def scope(project: str | None) -> dict:
@@ -114,6 +114,35 @@ class ProjectEffectRoutesTests(unittest.IsolatedAsyncioTestCase):
             "source": self.settings(source, keys),
             "destination": self.settings(destination, keys),
         }
+
+    async def test_relink_invalidates_import_and_preference_reviews_even_after_move_back(self) -> None:
+        self.put(self.root_a / ".claude/agents/test.md", _AGENT)
+        self.put(self.root_a / ".claude/settings.json", _SETTINGS)
+        self.put(self.user_settings, b'{"showTurnDuration":false}\n')
+        calls = (
+            ("import-to-user", self.import_body()),
+            ("copy-preferences", self.preference_body(self.project_a, None, keys=("showTurnDuration",))),
+            ("copy-preferences", self.preference_body(None, self.project_a, keys=("showTurnDuration",))),
+        )
+        reviewed = [await self.request(f"{action}/preview", body) for action, body in calls]
+        moved = self.root_a.with_name("moved-checkout")
+        self.root_a.rename(moved)
+        moved_response = await self.request("relink", {"root": str(moved)})
+        self.assertEqual((moved_response["id"], moved_response["locationRevision"]), (self.project_a, 1))
+        moved.rename(self.root_a)
+        back_response = await self.request("relink", {"root": str(self.root_a)})
+        self.assertEqual(back_response["locationRevision"], 2)
+
+        for (action, body), preview in zip(calls, reviewed, strict=True):
+            with self.subTest(operation=action, source=body["source"]):
+                refused = await self.request(f"{action}/apply", self.apply_body(body, preview), status=409)
+                self.assertEqual(refused["code"], "stale_preview")
+        self.assertFalse(self.container.agents_store.path_for("test").exists())
+        self.assertEqual(self.user_settings.read_bytes(), b'{"showTurnDuration":false}\n')
+        self.assertEqual((self.root_a / ".claude/settings.json").read_bytes(), _SETTINGS)
+        for action, body in calls[:2]:
+            fresh = await self.request(f"{action}/preview", body)
+            await self.request(f"{action}/apply", self.apply_body(body, fresh))
 
     @staticmethod
     def apply_body(body: dict, reviewed: dict) -> dict:

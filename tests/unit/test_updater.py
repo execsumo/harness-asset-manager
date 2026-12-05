@@ -16,14 +16,22 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from harness_asset_manager import __version__
+from harness_asset_manager.application.projects.write_settings import (
+    ProjectWriteOptions,
+)
 from harness_asset_manager.cli.main import main
 from harness_asset_manager.env_names import (
     RELEASE_BASE_URL_ENV,
     UPDATE_API_URL_ENV,
 )
-from harness_asset_manager.runtime.state import RuntimeState
+from harness_asset_manager.runtime.state import (
+    MANAGED_PROJECT_WRITES_ENV,
+    RuntimeLaunchOptions,
+    RuntimeState,
+)
 from harness_asset_manager.runtime.updater import (
     UpdateError,
+    _restart_daemon_if_running,
     _safe_extract_tar_gz,
     detect_install_channel,
     normalize_version,
@@ -403,6 +411,39 @@ class UpdaterTests(unittest.TestCase):
                 self.assertIn("smoke check", str(ctx.exception))
                 self.assertEqual((bin_dir / "ham").resolve(), existing_target.resolve())
                 self.assertEqual(list(install_root.iterdir()), [])
+
+    def test_daemon_restart_preserves_effective_binding_and_project_write_flags(self) -> None:
+        state = RuntimeState(
+            pid=424242, host="0.0.0.0", port=8123, base_url="http://0.0.0.0:8123",
+            version="0.6.1", executable="/bin/ham", started_at=1.0,
+            launch=RuntimeLaunchOptions(
+                project_writes=ProjectWriteOptions(enable_project_user_imports=True),
+                allow_remote=True, trusted_hosts=("machine.example.test",),
+                frontend_dist="/fixture/dist", store_dir="/fixture/store",
+                tailnet=False, tailnet_port=8124, hermes_compat=False,
+            ),
+        )
+        with (
+            mock.patch("harness_asset_manager.runtime.updater.load_runtime_state", return_value=state),
+            mock.patch("harness_asset_manager.runtime.updater.is_owned_runtime_process", return_value=True),
+            mock.patch("harness_asset_manager.runtime.updater.terminate_process"),
+            mock.patch("harness_asset_manager.runtime.updater.clear_runtime_state"),
+            mock.patch("harness_asset_manager.runtime.updater.subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run,
+        ):
+            self.assertEqual(_restart_daemon_if_running(
+                env={}, restart_executable="/updated/ham", state_dir=None,
+            ), (True, None))
+        self.assertEqual(run.call_args.args[0], [
+            "/updated/ham", "start", "--host", "0.0.0.0", "--port", "8123", "--no-open-browser",
+            "--allow-remote", "--trusted-host", "machine.example.test", "--frontend-dist", "/fixture/dist",
+            "--store-dir", "/fixture/store", "--no-tailnet", "--tailnet-port", "8124", "--no-hermes-compat",
+            "--enable-project-user-imports",
+        ])
+        self.assertEqual(json.loads(run.call_args.kwargs["env"][MANAGED_PROJECT_WRITES_ENV]), {
+            "enable_project_transfers": False,
+            "enable_project_user_imports": True,
+            "enable_project_preference_copies": False,
+        })
 
     def test_daemon_restart_and_other_channels_and_cli_update(self) -> None:
         target = resolve_release_target()

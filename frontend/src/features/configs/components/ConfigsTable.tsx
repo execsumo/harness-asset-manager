@@ -1,3 +1,5 @@
+import { UserScopeBadge } from "../../projects/UserScopeBadge";
+import { ProjectTableRows, type ProjectTableEntry } from "../../projects/ProjectWorkspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { Star } from "lucide-react";
 
@@ -23,13 +25,14 @@ const STATUS_TONE: Record<ConfigStatus, string> = {
 };
 
 interface ConfigsTableProps {
+  projectRows?: ProjectTableEntry[];
   rows: ConfigRowData[];
   selectedHarness: string | null;
   onSelect: (harness: string | null) => void;
   onActionError: (message: string) => void;
 }
 
-export function ConfigsTable({ rows, selectedHarness, onSelect, onActionError }: ConfigsTableProps) {
+export function ConfigsTable({ rows, projectRows = [], selectedHarness, onSelect, onActionError }: ConfigsTableProps) {
   const copy = useConfigsCopy();
   const common = useCommonCopy();
   const formatPath = useFormatPath();
@@ -93,6 +96,7 @@ export function ConfigsTable({ rows, selectedHarness, onSelect, onActionError }:
                   />
                   <div className="configs-table__identity-copy">
                     <span className="matrix-table__name-text">{row.label}</span>
+                    <UserScopeBadge />
                     <OverflowTooltipText className="configs-table__path">
                       {formatPath(row.sourceFile)}
                     </OverflowTooltipText>
@@ -184,6 +188,7 @@ export function ConfigsTable({ rows, selectedHarness, onSelect, onActionError }:
             </tr>
           );
         })}
+        <ProjectTableRows rows={projectRows} columns={6} selectable={false} />
       </tbody>
     </MatrixTable>
   );

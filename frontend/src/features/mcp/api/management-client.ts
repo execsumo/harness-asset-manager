@@ -1,4 +1,5 @@
 import { deleteJson, fetchJson, postJson, putJson } from "../../../api/http";
+import { userReadPath } from "../../../api/snapshot";
 
 import type {
   McpApplyConfigResponseDto,
@@ -11,8 +12,8 @@ import type {
 } from "./management-types";
 import type { McpInstallConfigValues } from "../model/install-config";
 
-export async function fetchMcpInventory(includeArchived = false): Promise<McpInventoryDto> {
-  return fetchJson<McpInventoryDto>(includeArchived ? "/mcp/servers?include_archived=true" : "/mcp/servers");
+export async function fetchMcpInventory(includeArchived = false, snapshot = false, signal?: AbortSignal): Promise<McpInventoryDto> {
+  return fetchJson<McpInventoryDto>(userReadPath("/mcp/servers", snapshot, includeArchived), { signal });
 }
 
 export async function enableMcpServer(args: {

@@ -7,10 +7,20 @@ import socket
 import subprocess
 import sys
 import time
+from dataclasses import asdict, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from harness_asset_manager import __version__
+from harness_asset_manager.application.projects.write_settings import (
+    PROJECT_WRITE_FLAGS,
+    ProjectWriteOptions,
+    read_project_write_settings,
+    update_project_write_settings,
+)
 from harness_asset_manager.env_names import STORE_DIR_ENV, legacy_name
+from harness_asset_manager.errors import MutationError
+from harness_asset_manager.paths import resolve_app_paths
 from harness_asset_manager.platform_context import _isolate_state_dir_environment
 from harness_asset_manager.runtime.browser import maybe_open_browser
 from harness_asset_manager.runtime.process import (
@@ -22,6 +32,8 @@ from harness_asset_manager.runtime.startup import (
     wait_for_health,
 )
 from harness_asset_manager.runtime.state import (
+    MANAGED_PROJECT_WRITES_ENV,
+    RuntimeLaunchOptions,
     RuntimeState,
     clear_runtime_state,
     load_runtime_state,
@@ -39,7 +51,7 @@ AssetHandler = Callable[["BackendContainer", argparse.Namespace], int]
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
-RUNTIME_COMMANDS = {"serve", "start", "stop", "status", "token", "update"}
+RUNTIME_COMMANDS = {"serve", "start", "stop", "status", "token", "update", "project-writes"}
 COMMANDS = RUNTIME_COMMANDS | commands.GROUP_NAMES
 
 
@@ -59,6 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     start_parser = subparsers.add_parser("start", help="Launch one managed background app instance.")
     add_server_options(start_parser)
+
+    writes_parser = subparsers.add_parser("project-writes", help="Show or change device-local project write opt-ins.")
+    writes_parser.add_argument("--state-dir", help="Use the settings for an isolated app instance.")
+    writes_parser.add_argument("--store-dir", help="Check separation from this portable store directory.")
+    add_project_write_options(writes_parser)
 
     stop_parser = subparsers.add_parser("stop", help="Stop the managed background app instance.")
     stop_parser.add_argument("--state-dir", help="Isolate this run in one directory (config, data, state) so nothing else is touched.")
@@ -156,18 +173,7 @@ def add_server_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--state-dir", help="Isolate this run in one directory (config, data, state) so nothing else is touched.")
     parser.add_argument("--store-dir", help="Override the portable store directory for this launch.")
-    parser.add_argument(
-        "--enable-project-transfers", action="store_true",
-        help="Enable local project asset install, update, and resync for this server launch.",
-    )
-    parser.add_argument(
-        "--enable-project-user-imports", action="store_true",
-        help="Enable local, create-only imports from projects into the User store.",
-    )
-    parser.add_argument(
-        "--enable-project-preference-copies", action="store_true",
-        help="Enable local copies of allowlisted Claude preferences between scopes.",
-    )
+    add_project_write_options(parser)
     parser.add_argument("--socket-fd", type=int, help=argparse.SUPPRESS)
     parser.add_argument(
         "--tailnet",
@@ -191,6 +197,52 @@ def add_server_options(parser: argparse.ArgumentParser) -> None:
         default=True,
         help="Auto-install the Hermes compatibility sidecar on startup (best-effort). Disable with --no-hermes-compat.",
     )
+
+
+def add_project_write_options(parser: argparse.ArgumentParser) -> None:
+    for key, flag in PROJECT_WRITE_FLAGS.items():
+        group = parser.add_mutually_exclusive_group()
+        group.add_argument(f"--enable-{flag}", dest=key, action="store_true", help=f"Opt in to local {flag.replace('-', ' ')}.")
+        group.add_argument(f"--disable-{flag}", dest=key, action="store_false", help=f"Opt out of local {flag.replace('-', ' ')}.")
+        parser.set_defaults(**{key: None})
+
+
+def project_write_overrides(args: argparse.Namespace) -> dict[str, bool]:
+    return {
+        key: value for key in PROJECT_WRITE_FLAGS
+        if (value := getattr(args, key, None)) is not None
+    }
+
+
+def project_writes_command(args: argparse.Namespace) -> int:
+    try:
+        paths = resolve_app_paths(runtime_env(args.state_dir, args.store_dir))
+        overrides = project_write_overrides(args)
+        options = (
+            update_project_write_settings(paths, overrides) if overrides else read_project_write_settings(paths)
+        )
+    except (CliError, MutationError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps(asdict(options), indent=2))
+    if overrides:
+        print("Saved on this device. Changes take effect on the next fresh server launch.", file=sys.stderr)
+    return 0
+
+
+def launch_project_writes(
+    args: argparse.Namespace, env: dict[str, str], prior: ProjectWriteOptions | None = None,
+) -> ProjectWriteOptions:
+    managed_payload = env.pop(MANAGED_PROJECT_WRITES_ENV, None)
+    try:
+        if managed_payload is not None:
+            prior = ProjectWriteOptions.from_payload(json.loads(managed_payload))
+        if prior is None:
+            prior = read_project_write_settings(resolve_app_paths(env))
+    except (MutationError, ValueError) as error:
+        print(f"note: {error} Using disabled project write defaults.", file=sys.stderr)
+        prior = ProjectWriteOptions()
+    return replace(prior, **project_write_overrides(args))
 
 
 def normalize_argv(argv: list[str] | None) -> list[str]:
@@ -218,6 +270,8 @@ def main(argv: list[str] | None = None) -> int:
         return token_command(args)
     if args.command == "update":
         return update_command(args)
+    if args.command == "project-writes":
+        return project_writes_command(args)
     return serve_command(args)
 
 
@@ -293,6 +347,7 @@ def serve_command(args: argparse.Namespace) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
     token = resolve_api_token(container.paths, env)
+    writes = launch_project_writes(args, env)
     prebound_socket = socket.socket(fileno=args.socket_fd) if args.socket_fd is not None else None
     return serve_foreground(
         container,
@@ -307,13 +362,14 @@ def serve_command(args: argparse.Namespace) -> int:
         tailnet=args.tailnet,
         tailnet_port=resolved_tailnet_port(args, env),
         hermes_compat=args.hermes_compat,
-        enable_project_transfers=args.enable_project_transfers,
-        enable_project_user_imports=args.enable_project_user_imports,
-        enable_project_preference_copies=args.enable_project_preference_copies,
+        enable_project_transfers=writes.enable_project_transfers,
+        enable_project_user_imports=writes.enable_project_user_imports,
+        enable_project_preference_copies=writes.enable_project_preference_copies,
     )
 
 
 def start_command(args: argparse.Namespace) -> int:
+    from harness_asset_manager.api.guards import is_loopback_host
     from harness_asset_manager.runtime.server import bind_socket
 
     refusal = guard_remote_host(args)
@@ -325,9 +381,12 @@ def start_command(args: argparse.Namespace) -> int:
     except (CliError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    if existing is not None and is_owned_runtime_process(existing):
+    replacing = existing is not None and is_owned_runtime_process(existing)
+    if existing is not None and replacing:
         if not runtime_executable_changed(existing):
             print(f"harness-asset-manager is already running at {existing.base_url} (pid {existing.pid})")
+            if project_write_overrides(args):
+                print("Project write launch options require a fresh server launch.", file=sys.stderr)
             maybe_open_browser(existing.base_url, enabled=args.open_browser)
             return 0
         print(
@@ -335,34 +394,41 @@ def start_command(args: argparse.Namespace) -> int:
             flush=True,
         )
         terminate_process(existing.pid)
-        clear_runtime_state(env)
     if existing is not None:
         clear_runtime_state(env)
 
-    socket_handle, actual_host, port = bind_socket(args.host, args.port)
+    prior = existing if replacing else None
+    paths = resolve_app_paths(env)
+    launch = prior.launch if prior is not None else None
+    if launch is None:
+        launch = RuntimeLaunchOptions(
+            project_writes=launch_project_writes(args, env, ProjectWriteOptions() if prior else None),
+            allow_remote=not is_loopback_host(prior.host) if prior else args.allow_remote,
+            trusted_hosts=resolved_trusted_hosts(args, env),
+            frontend_dist=str(Path(args.frontend_dist).absolute()) if args.frontend_dist else None,
+            store_dir=str(paths.data_dir) if paths.store_source == "env" else None,
+            tailnet=args.tailnet,
+            tailnet_port=resolved_tailnet_port(args, env),
+            hermes_compat=args.hermes_compat,
+        )
+    else:
+        launch = replace(launch, project_writes=launch_project_writes(args, env, launch.project_writes))
+    host = prior.host if prior else args.host
+    socket_handle, actual_host, port = bind_socket(host, prior.port if prior else args.port)
     url = f"http://{actual_host}:{port}"
     log_path = runtime_log_path(env)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     command = self_command(
         "serve",
         "--host",
-        args.host,
+        host,
         "--port",
         str(port),
         "--socket-fd",
         str(socket_handle.fileno()),
         "--no-open-browser",
-        *(["--allow-remote"] if args.allow_remote else []),
-        *trusted_host_args(getattr(args, "trusted_hosts", None)),
-        *frontend_dist_args(args.frontend_dist),
         *state_dir_args(args.state_dir),
-        *store_dir_args(getattr(args, "store_dir", None)),
-        *(["--tailnet"] if args.tailnet else ["--no-tailnet"]),
-        *tailnet_port_args(args.tailnet_port),
-        *(["--hermes-compat"] if args.hermes_compat else ["--no-hermes-compat"]),
-        *(["--enable-project-transfers"] if args.enable_project_transfers else []),
-        *(["--enable-project-user-imports"] if args.enable_project_user_imports else []),
-        *(["--enable-project-preference-copies"] if args.enable_project_preference_copies else []),
+        *launch.arguments(),
     )
     try:
         with log_path.open("ab") as log_file:
@@ -387,18 +453,24 @@ def start_command(args: argparse.Namespace) -> int:
         )
         return 1
 
-    write_runtime_state(
-        RuntimeState(
-            pid=process.pid,
-            host=args.host,
-            port=port,
-            base_url=url,
-            version=__version__,
-            executable=sys.executable,
-            started_at=time.time(),
-        ),
-        env,
-    )
+    try:
+        write_runtime_state(
+            RuntimeState(
+                pid=process.pid,
+                host=host,
+                port=port,
+                base_url=url,
+                version=__version__,
+                executable=sys.executable,
+                started_at=time.time(),
+                launch=launch,
+            ),
+            env,
+        )
+    except (OSError, ValueError) as error:
+        terminate_process(process.pid)
+        print(f"error: could not record managed launch state: {error}", file=sys.stderr)
+        return 1
     print(f"harness-asset-manager started at {url} (pid {process.pid})")
     maybe_open_browser(url, enabled=args.open_browser)
     return 0
@@ -568,34 +640,7 @@ def resolved_tailnet_port(args: argparse.Namespace, env: dict[str, str]) -> int:
         return 7443
 
 
-def tailnet_port_args(tailnet_port: int | None) -> list[str]:
-    if tailnet_port is None:
-        return []
-    return ["--tailnet-port", str(tailnet_port)]
-
-
-def trusted_host_args(trusted_hosts: list[str] | None) -> list[str]:
-    if not trusted_hosts:
-        return []
-    result: list[str] = []
-    for host in trusted_hosts:
-        result.extend(["--trusted-host", host])
-    return result
-
-
-def frontend_dist_args(frontend_dist: str | None) -> list[str]:
-    if not frontend_dist:
-        return []
-    return ["--frontend-dist", frontend_dist]
-
-
 def state_dir_args(state_dir: str | None) -> list[str]:
     if not state_dir:
         return []
     return ["--state-dir", state_dir]
-
-
-def store_dir_args(store_dir: str | None) -> list[str]:
-    if not store_dir:
-        return []
-    return ["--store-dir", store_dir]

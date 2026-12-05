@@ -26,6 +26,14 @@ class PublicationStorage:
     ) -> JournaledPublisher:
         return self._journal("user" if project_id is None else project_id.hex, root, root_identity)
 
+    @contextmanager
+    def existing_project_journal(
+        self, project_id: UUID, root: Path, root_identity: FileIdentity,
+    ) -> Iterator[JournaledPublisher]:
+        """Open project recovery state without allocating new storage."""
+        with self._open_scope(project_id.hex, root_identity, create=False) as (directory, identity):
+            yield JournaledPublisher(root, root_identity, directory, identity)
+
     def user_import_journal(self, root: Path, root_identity: FileIdentity, *, store_key: str | None = None) -> JournaledPublisher:
         return self._journal(_user_import_scope(store_key), root, root_identity)
 

@@ -51,6 +51,7 @@ async def asgi_request(
             req_headers.append((k.lower().encode("latin-1"), v.encode("latin-1")))
     body_bytes = body.encode("utf-8") if isinstance(body, str) else (body or b"")
 
+    path, _, query = path.partition("?")
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
@@ -58,7 +59,7 @@ async def asgi_request(
         "method": method,
         "path": path,
         "raw_path": path.encode("ascii"),
-        "query_string": b"",
+        "query_string": query.encode("ascii"),
         "headers": req_headers,
         "client": client,
         "server": ("127.0.0.1", 8000),

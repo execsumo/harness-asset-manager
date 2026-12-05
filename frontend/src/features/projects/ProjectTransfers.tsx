@@ -5,12 +5,13 @@ import { errorMessage } from "../../api/http";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { useToast } from "../../components/Toast";
 import { sameLocator, type ProjectActionRequest } from "./actions";
-import { captureProjectRevision, checkProjectUpdates, projectTransferWriter, reconnectProjectSource } from "./api";
+import { captureProjectRevision, checkProjectUpdates, reconnectProjectSource } from "./api";
 import { describeLocator, ProjectActionDialog } from "./ProjectActions";
 import {
   projectSlugPattern, projectFamilies, projectHarnessLabels, projectKeys, readScopedProjectInventory,
   type ProjectAsset, type ProjectAssetsInventory, type ProjectInventoryLocator, type ProjectInventoryReader, type ProjectRegistry,
 } from "./model";
+import { readUserTransferSources, transferReviewWriter } from "./transferApi";
 
 type AssetLocator = ProjectAsset["locator"];
 type TransferRequest = Extract<ProjectActionRequest, { operation: "install" | "update" | "resync" }>;
@@ -64,14 +65,14 @@ export function ProjectInstall({ inventory, registry, readInventory }: SourceCon
 }
 
 const checkLabels = {
-  current: "The mapped source matches the pinned revision.",
-  update_available: "A source update is available.",
-  unavailable: "The mapped source is unavailable.",
-  unmapped: "This pin has no mapped source.",
+  current: "At last check, the mapped source matched the pinned revision.",
+  update_available: "Last check found a source update.",
+  unavailable: "The mapped source was unavailable at last check.",
+  unmapped: "Last check found no local source mapping.",
 } satisfies Record<UpdateCheck["sourceStatus"], string>;
 
 export function ProjectPinnedTransfers({ asset, inventory, registry, readInventory }: SourceContext & { asset: ProjectAsset }) {
-  const [checked, setChecked] = useState<UpdateCheck>();
+  const [latestCheck, setLatestCheck] = useState<{ result: UpdateCheck; pin: NonNullable<ProjectAsset["pin"]> }>();
   const [review, setReview] = useState<TransferRequest>();
   const [reconnecting, setReconnecting] = useState(false);
   const check = useTransferRequest();
@@ -81,18 +82,21 @@ export function ProjectPinnedTransfers({ asset, inventory, registry, readInvento
   if (!pin || asset.localStatus === "invalid" || asset.localStatus === "collision") return null;
 
   const projectId = inventory.scope.projectId;
+  const checked = latestCheck?.pin.sourceId === pin.sourceId && latestCheck.pin.revision === pin.revision
+    && latestCheck.pin.installedDigest === pin.installedDigest ? latestCheck.result : undefined;
   const updateReady = checked?.sourceStatus === "update_available" && checked.selectionToken
     && checked.availableRevision && digestRegex.test(checked.availableRevision) && checked.availableRevision !== pin.revision;
 
   function requestUpdateCheck() {
-    setChecked(undefined);
+    if (!pin) return;
+    setLatestCheck(undefined);
     void check.run((signal) => checkProjectUpdates(projectId, destination, signal), (result) => {
       if (!sameLocator(result.target, destination)) throw new Error("The update check returned a different project asset.");
       if (result.sourceStatus === "update_available" && (!result.selectionToken || !result.availableRevision
-        || !digestRegex.test(result.availableRevision) || result.availableRevision === pin?.revision)) {
+        || !digestRegex.test(result.availableRevision) || result.availableRevision === pin.revision)) {
         throw new Error("The update check did not return a new verified revision.");
       }
-      setChecked(result);
+      setLatestCheck({ result, pin });
     }, "Could not check the mapped source.");
   }
 
@@ -120,9 +124,9 @@ export function ProjectPinnedTransfers({ asset, inventory, registry, readInvento
         ? <> <code className="project-path">{checked.availableRevision}</code></> : null}</p> : null}
       {check.error ? <ErrorBanner message={check.error} /> : null}
       {reconnecting ? <SourceForm inventory={inventory} registry={registry} readInventory={readInventory}
-        reconnect={{ destination, pin, onSuccess: () => setChecked(undefined) }}
+        reconnect={{ destination, pin, onSuccess: () => setLatestCheck(undefined) }}
         onClose={() => { setReconnecting(false); reconnectTrigger.current?.focus(); }} /> : null}
-      {review ? <ProjectActionDialog option={review} inventory={inventory} writer={projectTransferWriter}
+      {review ? <ProjectActionDialog option={review} inventory={inventory} writer={transferReviewWriter}
         projects={registry.projects} expectedSourceId={pin.sourceId} onClose={() => setReview(undefined)}
         restoreFocus={() => actionTrigger.current?.focus()} /> : null}
     </div>
@@ -164,6 +168,12 @@ function SourceForm({ inventory, registry, readInventory, reconnect, onClose }: 
     },
     enabled: Boolean(sourceTarget),
   });
+  const userSources = useQuery({
+    queryKey: ["project", "user-transfer-sources", scope.projectId, harness, family],
+    queryFn: ({ signal }) => readUserTransferSources(scope.projectId, harness, family, signal),
+    enabled: sourceChoice === "user",
+    retry: false,
+  });
   const destination = reconnect?.destination ?? { scope, harness, family, slug: destinationSlug };
   const canLink = !reconnect && inventory.items.some((asset) =>
     sameLocator(asset.locator, destination) && asset.localStatus === "unmanaged" && !asset.pin);
@@ -171,8 +181,8 @@ function SourceForm({ inventory, registry, readInventory, reconnect, onClose }: 
     ? sourceInventory.data.items.filter(({ locator, localStatus }) => !sameLocator(locator, destination)
       && localStatus !== "missing" && localStatus !== "invalid" && localStatus !== "collision") : [];
   const chosenAsset = candidates.find(({ locator }) => locator.slug === sourceSlug);
-  const source: AssetLocator | undefined = sourceChoice === "user" && slugRegex.test(sourceSlug)
-    ? { scope: { kind: "user" }, harness: "claude", family, slug: sourceSlug } : chosenAsset?.locator;
+  const source = chosenAsset?.locator ?? (sourceChoice === "user" && userSources.isSuccess
+    ? userSources.data.find(({ slug }) => slug === sourceSlug) : undefined);
   const canCapture = source && slugRegex.test(destinationSlug) && !sameLocator(source, destination)
     && (chosenAsset?.localStatus !== "modified" || saveAsOrigin);
   const canReconnect = source && confirmed;
@@ -239,14 +249,23 @@ function SourceForm({ inventory, registry, readInventory, reconnect, onClose }: 
             resetSelection();
           }}>
             <option value="">Select a source</option>
-            <option value="user">User canonical store</option>
+            <option value="user">User canonical store / {projectHarnessLabels[harness]}</option>
             {[...projectSources].map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
-        {sourceChoice === "user" ? <label className="project-editor__field">Canonical asset slug
-          <input className="text-input" type="text" value={sourceSlug} maxLength={128} pattern={slugPattern} required
-            onChange={(event) => { setSourceSlug(event.currentTarget.value); resetSelection(); }} />
-        </label> : sourceTarget ? (
+        {sourceChoice === "user" ? (
+          userSources.isPending ? <p role="status">Loading User source assets…</p> : userSources.isError
+            ? <ErrorBanner message={errorMessage(userSources.error, "Could not list User source assets.")} />
+            : userSources.data.length ? <label className="project-editor__field">Source asset
+              <select className="text-input" value={source ? sourceSlug : ""} required onChange={(event) => {
+                setSourceSlug(event.currentTarget.value);
+                resetSelection();
+              }}>
+                <option value="">Select an asset</option>
+                {userSources.data.map(({ slug }) => <option key={slug} value={slug}>{slug}</option>)}
+              </select>
+            </label> : <p role="status">No eligible assets in the User canonical store.</p>
+        ) : sourceTarget ? (
           <>
             {sourceInventory.isPending ? <p role="status">Loading source assets…</p> : sourceInventory.isError
               ? <ErrorBanner message={errorMessage(sourceInventory.error, "Could not list source assets.")} />
@@ -315,7 +334,7 @@ function SourceForm({ inventory, registry, readInventory, reconnect, onClose }: 
         </button> : null}
       </div>
       {review ? <ProjectActionDialog option={review.request} inventory={inventory}
-        writer={projectTransferWriter} projects={registry.projects} expectedSourceId={review.sourceId}
+        writer={transferReviewWriter} projects={registry.projects} expectedSourceId={review.sourceId}
         onClose={() => setReview(undefined)} restoreFocus={() => reviewTrigger.current?.focus()} /> : null}
     </form>
   );

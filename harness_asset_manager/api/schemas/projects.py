@@ -41,12 +41,43 @@ class ProjectUpdate(ProjectModel):
     enabledHarnesses: tuple[ProjectHarness, ...] | None = None
 
 
+class ProjectRelink(ProjectModel):
+    root: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
+
+
 class ProjectRecord(ProjectModel):
     id: UUID
     root: str
     name: str
     enabledHarnesses: tuple[ProjectHarness, ...]
     rootStatus: RootStatus
+    locationRevision: int = Field(default=0, ge=0)
+
+
+class ProjectWriteCapability(ProjectModel):
+    configured: bool
+    available: bool
+    reason: Literal["available", "disabled", "restart_required", "unavailable"]
+
+
+class ProjectWriteSettings(ProjectModel):
+    transfers: ProjectWriteCapability
+    userImports: ProjectWriteCapability
+    preferenceCopies: ProjectWriteCapability
+
+
+class ProjectRecoveryTransaction(ProjectModel):
+    transactionId: UUID
+    purpose: Literal["asset_transfer", "copy_preferences", "project_asset_edit", "unknown"]
+    status: Literal["confirmable", "manual"]
+    relativePaths: list[str]
+    retainedPath: str
+    guidance: str
+
+
+class ProjectRecovery(ProjectModel):
+    transactions: list[ProjectRecoveryTransaction]
+    guidance: str | None = None
 
 
 class ProjectTarget(ProjectModel):
@@ -54,7 +85,9 @@ class ProjectTarget(ProjectModel):
     family: ProjectFamily
     pathTemplate: str
     preferenceKeys: tuple[PreferenceKey, ...]
-    verification: Literal["pending"] = "pending"
+    verification: Literal["pending"] = Field(
+        default="pending", description="Native harness loading evidence, independent of HAM write availability.",
+    )
 
 
 class ProjectRegistryResponse(ProjectModel):
@@ -128,6 +161,7 @@ class ProjectAsset(ProjectModel):
     pin: RevisionPin | None
     localStatus: Literal["unmanaged", "pinned", "modified", "missing", "invalid", "collision"]
     sourceStatus: Literal["unmapped", "unavailable", "current", "update_available"]
+    sourceMapped: StrictBool | None = None
     availableRevision: Digest | None = None
     reason: str | None = None
     resyncAvailable: StrictBool = Field(default_factory=bool)

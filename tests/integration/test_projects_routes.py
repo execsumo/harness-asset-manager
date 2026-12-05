@@ -2,22 +2,31 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import unittest
-from pathlib import Path
-from uuid import uuid4
+from pathlib import Path, PurePosixPath
+from unittest.mock import patch
+from uuid import UUID, uuid4
 
+from harness_asset_manager.application.projects import filesystem
 from harness_asset_manager.application.projects.contracts import (
     RevisionFile,
     revision_digest,
 )
+from harness_asset_manager.application.projects.filesystem import Write
 from harness_asset_manager.application.projects.lockfile import (
     LOCKFILE_NAME,
     InstallPin,
     encode_lockfile,
 )
-from harness_asset_manager.application.projects.registry import Project
+from harness_asset_manager.application.projects.publication_storage import (
+    PublicationStorage,
+)
+from harness_asset_manager.application.projects.registry import Project, registry_path
+from harness_asset_manager.errors import MutationError
 from tests.integration.test_api_token import asgi_request
 from tests.support.app_harness import AppTestHarness
+from tests.unit.test_project_filesystem import identity, stamp
 from tests.unit.test_project_registry import file_snapshot, git
 
 
@@ -78,6 +87,16 @@ class ProjectRoutesTests(unittest.IsolatedAsyncioTestCase):
             alias.symlink_to(root, target_is_directory=True)
             duplicate = await request("POST", "/api/projects", body={**body, "root": str(alias)})
             self.assertEqual((duplicate[0], json.loads(duplicate[2])), (200, project))
+            other = root.with_name("other-checkout")
+            other.mkdir()
+            git(other, "init", "-q")
+            self.assertEqual((await request("POST", detail + "/relink", body={"root": str(other)}))[0], 409)
+            self.assertEqual((await request("POST", "/api/projects", body={**body, "root": str(other)}))[0], 201)
+            alias.unlink()
+            alias.symlink_to(other, target_is_directory=True)
+            denied = await request("POST", detail + "/relink", body={"root": str(alias)})
+            self.assertEqual(denied[0], 409)
+            self.assertIn("another registered project", denied[2])
             status, _, updated = await request("PATCH", detail, body={"name": "Updated", "enabledHarnesses": []})
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(updated), {**project, "name": "Updated", "enabledHarnesses": []})
@@ -147,3 +166,129 @@ class ProjectRoutesTests(unittest.IsolatedAsyncioTestCase):
             app = harness.server.server.config.app
             self.assertEqual((await asgi_request(app, "GET", "/api/projects", **args))[0], 403)
             self.assertEqual((await asgi_request(app, "GET", "/api/settings", **args))[0], 200)
+
+    @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "requires native guarded publication")
+    async def test_recovery_confirms_only_matching_published_journal_and_retains_backups(self) -> None:
+        with AppTestHarness(allow_remote=True, api_token="fixture-token") as harness:
+            app = harness.server.server.config.app
+            root = harness.spec.home / "checkout"
+            root.mkdir()
+            git(root, "init", "-q")
+            project, _ = harness.container.projects.register(str(root), "Checkout", ("claude",))
+            path = f"/api/projects/{project.id}/recovery"
+            paths = harness.container.paths
+            local = registry_path(paths.state_dir, paths.data_dir, paths.default_data_dir)
+            assert local is not None
+            storage = PublicationStorage(local.parent)
+
+            async def request(method, endpoint, body=None, *, remote=False):
+                return await asgi_request(
+                    app, method, endpoint,
+                    headers={"Host": "localhost", "Content-Type": "application/json",
+                             "Authorization": "Bearer fixture-token"},
+                    client=("192.0.2.10" if remote else "127.0.0.1", 50000),
+                    body=json.dumps(body) if body is not None else None,
+                )
+
+            self.assertEqual(json.loads((await request("GET", path))[2])["transactions"], [])
+            self.assertFalse((local.parent / "project-publication").exists())
+            publisher = storage.journal_for(project.id, project.root, project.identity.root)
+            tx_root = local.parent / "project-publication" / project.id.hex
+            relative = PurePosixPath(".claude/settings.json")
+            settings = root / relative
+            write = filesystem._write
+
+            def interrupt_before_complete(fd, name, content, mode=0o600):
+                if name == "complete":
+                    raise OSError("fixture interruption after final rename")
+                write(fd, name, content, mode)
+
+            async def recover_published(changes, expected_paths, expected_backup=None, *, purpose="copy_preferences"):
+                with patch.object(filesystem, "_write", side_effect=interrupt_before_complete):
+                    with self.assertRaises(MutationError) as failure:
+                        publisher.apply(changes, purpose=purpose, before_publish=lambda _: None)
+                self.assertEqual(failure.exception.code, "recovery_required")
+                status, _, raw = await request("GET", path)
+                self.assertEqual(status, 200)
+                (entry,) = json.loads(raw)["transactions"]
+                self.assertEqual((entry["purpose"], entry["status"], entry["relativePaths"]),
+                                 (purpose, "confirmable", expected_paths))
+                self.assertEqual(entry["retainedPath"], f"project-publication/{project.id.hex}/{UUID(entry['transactionId']).hex}")
+                self.assertNotIn("private-fixture", raw)
+                self.assertNotIn(str(tx_root), raw)
+                transaction = tx_root / UUID(entry["transactionId"]).hex
+                confirmation = f"{path}/{entry['transactionId']}/confirm"
+                self.assertEqual((await request("GET", path, remote=True))[0], 403)
+                self.assertEqual((await request("POST", confirmation, {"confirmed": True}, remote=True))[0], 403)
+                self.assertEqual((await request("POST", confirmation, {"confirmed": False}))[0], 422)
+                self.assertFalse((transaction / "complete").exists())
+                before = file_snapshot(transaction)
+                transaction.chmod(0o755)
+                self.assertEqual((await request("POST", confirmation, {"confirmed": True}))[0], 409)
+                self.assertEqual(file_snapshot(transaction), before)
+                transaction.chmod(0o700)
+                self.assertEqual((await request("POST", confirmation, {"confirmed": True}))[0], 204)
+                self.assertEqual((await request("POST", confirmation, {"confirmed": True}))[0], 204)
+                self.assertEqual(file_snapshot(transaction), {**before, "complete": b""})
+                if expected_backup is not None:
+                    self.assertEqual((transaction / "0").read_bytes(), expected_backup)
+                self.assertEqual(json.loads((await request("GET", path))[2])["transactions"], [])
+
+            initial = b'{"showTurnDuration":true,"example":"private-fixture"}'
+            await recover_published((Write(
+                relative.parent, project.identity.root, None, (RevisionFile(relative.name, initial, False),), 0o700,
+            ),), [".claude"])
+            self.assertEqual(settings.read_bytes(), initial)
+            updated = b'{"showTurnDuration":false,"example":"private-fixture"}'
+            await recover_published((Write(
+                relative, identity(settings.parent), stamp(settings), updated, 0o644,
+            ),), [".claude/settings.json"], initial)
+            self.assertEqual(settings.read_bytes(), updated)
+
+            agents = root / ".claude/agents"
+            lockfile = root / LOCKFILE_NAME
+            initial_asset = RevisionFile("installed.md", b"initial asset", False)
+            digest = revision_digest((initial_asset,))
+            pin = InstallPin("claude", "agents", "installed", uuid4(), digest, digest)
+            await recover_published((
+                Write(PurePosixPath(".claude/agents"), identity(agents.parent), None, (initial_asset,)),
+                Write(PurePosixPath(LOCKFILE_NAME), project.identity.root, None, encode_lockfile((pin,))),
+            ), [".claude/agents", LOCKFILE_NAME], purpose="asset_transfer")
+            self.assertEqual((agents / initial_asset.name).read_bytes(), initial_asset.content)
+
+            # A staged lockfile and already-published asset must remain in place.
+            asset_path = PurePosixPath(".claude/agents/demo.md")
+            def fail_lockfile(target):
+                if target.name == LOCKFILE_NAME:
+                    raise OSError("fixture interruption before the lockfile rename")
+
+            with self.assertRaises(MutationError):
+                publisher.apply((
+                    Write(asset_path, identity(agents), None, b"fixture asset"),
+                    Write(PurePosixPath(LOCKFILE_NAME), project.identity.root, stamp(lockfile), encode_lockfile(())),
+                ), purpose="asset_transfer", before_publish=fail_lockfile)
+            (transaction_id,) = publisher.pending()
+            transaction = tx_root / transaction_id.hex
+            confirmation = f"{path}/{transaction_id}/confirm"
+            inventory_status, _, inventory = await request("GET", f"/api/projects/{project.id}/inventory/claude/agents")
+            self.assertEqual(inventory_status, 200, inventory)
+            self.assertTrue(json.loads(inventory)["recoveryRequired"])
+            (entry,) = json.loads((await request("GET", path))[2])["transactions"]
+            self.assertEqual((entry["status"], entry["purpose"]), ("manual", "asset_transfer"))
+            self.assertIn("still staged", entry["guidance"])
+            tracked = (root, transaction)
+            before = [file_snapshot(directory) for directory in tracked]
+            self.assertEqual((await request("POST", confirmation, {"confirmed": True}))[0], 409)
+            self.assertEqual([file_snapshot(directory) for directory in tracked], before)
+
+            # Changed live bytes and a damaged intent each keep the recovery block.
+            (root / asset_path).write_bytes(b"externally edited")
+            (entry,) = json.loads((await request("GET", path))[2])["transactions"]
+            self.assertIn("no longer match", entry["guidance"])
+            intent = next(transaction.glob("intent-*"))
+            intent.write_bytes(intent.read_bytes() + b" ")
+            (entry,) = json.loads((await request("GET", path))[2])["transactions"]
+            self.assertEqual((entry["purpose"], entry["status"], entry["relativePaths"]), ("unknown", "manual", []))
+            before = [file_snapshot(directory) for directory in tracked]
+            self.assertEqual((await request("POST", confirmation, {"confirmed": True}))[0], 409)
+            self.assertEqual([file_snapshot(directory) for directory in tracked], before)

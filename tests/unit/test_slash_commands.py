@@ -3,8 +3,12 @@ from __future__ import annotations
 import json
 import tomllib
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
+from unittest.mock import patch
 
 from harness_asset_manager.application.mutation_audit import MutationAuditJournal
 from harness_asset_manager.application.slash_commands import (
@@ -31,6 +35,7 @@ from harness_asset_manager.application.slash_commands.sync_state import (
     SlashCommandSyncRecord,
     hash_file,
 )
+from harness_asset_manager.atomic_files import file_lock
 from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness import HarnessKernelService, HarnessSupportStore
 from harness_asset_manager.harness.resolution import resolve_context
@@ -419,6 +424,64 @@ class SlashCommandStoreTests(unittest.TestCase):
             )
 
 
+class SlashCommandPublicationTests(unittest.TestCase):
+    def test_document_save_and_explicit_sync_publish_in_lock_order(self) -> None:
+        for sync_first in (True, False):
+            with self.subTest(sync_first=sync_first), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _, _, _, ledger, _, mutations = _services(root / "home", root)
+                mutations.create_command(name="demo", description="Demo", prompt="Old", targets=["claude"])
+                claude = ledger.load()["demo"]["claude"].path
+                first_planned = Event()
+                second_waiting = Event()
+                release = Event()
+                plan_sync = mutations.planner.plan_sync
+
+                def pause_first_plan(*args, **kwargs):
+                    if not first_planned.is_set():
+                        first_planned.set()
+                        self.assertTrue(release.wait(5))
+                    return plan_sync(*args, **kwargs)
+
+                @contextmanager
+                def observe_lock(path):
+                    if first_planned.is_set():
+                        second_waiting.set()
+                    with file_lock(path):
+                        yield
+
+                def save():
+                    return mutations.update_command("demo", description="Demo", prompt="New", preserve_targets=True)
+
+                def sync():
+                    return mutations.sync_command("demo", targets=["codex"])
+
+                first, second = (sync, save) if sync_first else (save, sync)
+                with (
+                    patch.object(mutations.planner, "plan_sync", side_effect=pause_first_plan),
+                    patch("harness_asset_manager.application.slash_commands.mutations.file_lock", observe_lock),
+                    ThreadPoolExecutor(max_workers=2) as pool,
+                ):
+                    running_first = pool.submit(first)
+                    try:
+                        self.assertTrue(first_planned.wait(5))
+                        running_second = pool.submit(second)
+                        self.assertTrue(second_waiting.wait(5))
+                    finally:
+                        release.set()
+                    first_result = running_first.result(timeout=5)
+                    second_result = running_second.result(timeout=5)
+                self.assertTrue(first_result["ok"])
+                self.assertTrue(second_result["ok"])
+                save_result = second_result if sync_first else first_result
+                self.assertEqual([row["target"] for row in save_result["sync"]], ["codex" if sync_first else "claude"])
+                records = ledger.load()["demo"]
+                self.assertEqual(set(records), {"codex"})
+                self.assertIn(b"New", records["codex"].path.read_bytes())
+                self.assertEqual(records["codex"].content_hash, hash_file(records["codex"].path))
+                self.assertFalse(claude.exists())
+
+
 class SlashCommandDriftAutoRepairTests(unittest.TestCase):
     """Stage 4 of plan-auto-adoption.md: repair already-managed, drifted files.
 
@@ -521,14 +584,7 @@ class SlashCommandDriftAutoRepairTests(unittest.TestCase):
             self.assertEqual(sync_state.load()["code-review"]["codex"].content_hash, before)
 
     def test_repair_does_not_reenter_reconcile_per_repaired_command(self) -> None:
-        """Regression: one top-level reconcile must stay one reconcile pass.
-
-        The repair path builds its mutation payloads via ``queries.get_command``,
-        which triggers the wired reconcile again. Without the query service's
-        reentrancy guard each repaired command caused a full nested reconcile
-        pass (O(N^2) scans and N-deep recursion; unbounded if drift persists
-        across passes, e.g. under a concurrent external writer).
-        """
+        """Automatic repair can run directly without querying a mutation payload."""
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             home = root / "home"
@@ -541,17 +597,9 @@ class SlashCommandDriftAutoRepairTests(unittest.TestCase):
                     "---\ndescription: Edited\n---\n\nEdited prompt\n", encoding="utf-8"
                 )
 
-            calls = {"n": 0}
-            real_reconcile = auto_adopt.reconcile
-
-            def counting_reconcile() -> None:
-                calls["n"] += 1
-                real_reconcile()
-
-            mutations.queries.set_reconcile(counting_reconcile)
-            real_reconcile()
-
-            self.assertEqual(calls["n"], 1)
+            with patch.object(mutations.queries, "get_command") as get_command:
+                auto_adopt.reconcile()
+            get_command.assert_not_called()
             for name in ("cmd-a", "cmd-b", "cmd-c"):
                 self.assertEqual(store.require_command(name).description, "Edited")
 
@@ -560,7 +608,7 @@ class SlashCommandDriftAutoRepairTests(unittest.TestCase):
             root = Path(tmp)
             home = root / "home"
             (home / ".codex").mkdir(parents=True)
-            store, sync_state, mutations, auto_adopt, _journal = self._auto_adopt(root, home)
+            store, sync_state, mutations, auto_adopt, journal = self._auto_adopt(root, home)
             store.create_command(SlashCommand(name="code-review", description="d", prompt="$ARGUMENTS"))
             mutations.sync_command("code-review", targets=["codex"])
             output = home / ".codex" / "prompts" / "code-review.md"
@@ -572,6 +620,10 @@ class SlashCommandDriftAutoRepairTests(unittest.TestCase):
             record_after_second = sync_state.load()["code-review"]["codex"]
 
             self.assertEqual(record_after_first, record_after_second)
+            repairs = [event for event in journal.read_recent() if event["operation"] == "auto_repair"]
+            self.assertEqual(len(repairs), 1)
+            self.assertEqual(repairs[0]["outcome"], "succeeded")
+            self.assertEqual(repairs[0]["targetPaths"], [str(output.resolve())])
 
     def test_sync_state_truncated_or_corrupt_reads_as_empty(self) -> None:
         with TemporaryDirectory() as tmp:

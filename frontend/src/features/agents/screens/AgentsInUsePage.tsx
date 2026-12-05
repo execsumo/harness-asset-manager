@@ -1,3 +1,5 @@
+import { useProjectFamilyView } from "../../projects/ProjectWorkspace";
+import { useAssetWorkspace, useFamilySearch } from "../../projects/workspace";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import "../agents.css";
@@ -59,6 +61,12 @@ function statusLabel(status: AgentsStatusFilter): string {
 
 /** Unified Agents inventory. The status filter is URL-backed for deep links. */
 export default function AgentsInUsePage() {
+  const { projectId } = useAssetWorkspace();
+  return <AgentsInUsePageContent key={projectId ?? "user"} />;
+}
+
+function AgentsInUsePageContent() {
+  const { scope } = useAssetWorkspace();
   const {
     status,
     inventory,
@@ -73,7 +81,7 @@ export default function AgentsInUsePage() {
     deleteMutation,
   } = useAgentsController();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useFamilySearch();
   const archiveMutation = useSetAgentArchivedMutation();
   const [selectedRefs, setSelectedRefs] = useState<ReadonlySet<string>>(() => new Set());
   const [adoptingSelected, setAdoptingSelected] = useState(false);
@@ -86,6 +94,10 @@ export default function AgentsInUsePage() {
   const [adoptionSkips, setAdoptionSkips] = useState<AdoptAllResponse["skipped"]>([]);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [detailRef, setDetailRef] = useState<string | null>(null);
+  useEffect(() => {
+    setDetailRef(null);
+    setDetailNotice(null);
+  }, [scope]);
   const common = useCommonCopy();
   const { toast } = useToast();
   const setTagsMutation = useSetAgentTagsMutation();
@@ -319,8 +331,8 @@ export default function AgentsInUsePage() {
   }, [adoptMutation, conflict]);
 
   const clearFilters = useCallback(() => {
-    setSearch("");
     const params = new URLSearchParams(searchParams);
+    params.delete("q");
     params.delete("status");
     params.delete("harness");
     params.delete("tag");
@@ -388,17 +400,19 @@ export default function AgentsInUsePage() {
     [entries, handleToggleHarness, inventory?.columns, selectedRefs],
   );
 
+  const projectView = useProjectFamilyView("agents", { search, status: statusFilter, harness: harnessParam, hasUserMetadataFilter: selectedTags.length > 0, onClearFilters: clearFilters });
+
   return (
     <>
       <div className="page-chrome">
         <PageHeader
           title="Agents"
-          subtitle={isReviewView
+          subtitle={!projectView.showUser ? undefined : isReviewView
             ? "Agents found in your harness configs that harness-asset-manager does not yet track."
             : totalManaged > 0
               ? `Managing ${totalManaged} agent${totalManaged === 1 ? "" : "s"}`
               : "Browse, enable, and adopt agents across your harnesses."}
-          actions={
+          actions={projectView.showUser ? (
             <>
               {isReviewView ? (
                 <button
@@ -421,9 +435,10 @@ export default function AgentsInUsePage() {
                 </button>
               )}
             </>
-          }
+          ) : undefined}
         />
-        {hasData ? (
+        {projectView.controls}
+        {hasData || projectView.projectId ? (
           <>
             <FilterBar
               searchPlaceholder="Search agents by name or description..."
@@ -461,11 +476,11 @@ export default function AgentsInUsePage() {
         />
       </div>
 
-      {actionErrorMessage ? <ErrorBanner message={actionErrorMessage} onDismiss={clearActionError} /> : null}
-      {errorMessage ? <ErrorBanner message={errorMessage} onDismiss={() => setErrorMessage("")} /> : null}
-      {!isReviewView && inventoryIssueMessage ? <ErrorBanner message={inventoryIssueMessage} /> : null}
+      {projectView.showUser && actionErrorMessage ? <ErrorBanner message={actionErrorMessage} onDismiss={clearActionError} /> : null}
+      {projectView.showUser && errorMessage ? <ErrorBanner message={errorMessage} onDismiss={() => setErrorMessage("")} /> : null}
+      {projectView.showUser && !isReviewView && inventoryIssueMessage ? <ErrorBanner message={inventoryIssueMessage} /> : null}
 
-      {adoptionSkips.length > 0 ? (
+      {projectView.showUser && adoptionSkips.length > 0 ? (
         <div className="agent-issues agent-adoption-skips">
           <details open>
             <summary className="agent-issues__title">
@@ -483,7 +498,7 @@ export default function AgentsInUsePage() {
         </div>
       ) : null}
 
-      {isReviewView && inventory?.issues?.length ? (
+      {projectView.showUser && isReviewView && inventory?.issues?.length ? (
         <div className="agent-issues">
           <h3 className="agent-issues__title">Bindings that need attention</h3>
           <ul className="agent-issues__list">
@@ -497,7 +512,7 @@ export default function AgentsInUsePage() {
         </div>
       ) : null}
 
-      {isReviewView && inventory?.recentRepairs?.length ? (
+      {projectView.showUser && isReviewView && inventory?.recentRepairs?.length ? (
         <div className="agent-issues agent-repairs">
           <h3 className="agent-issues__title">Recent automatic repairs</h3>
           <ul className="agent-issues__list">
@@ -516,28 +531,31 @@ export default function AgentsInUsePage() {
         </div>
       ) : null}
 
-      {isInitialLoading ? (
+      {projectView.projectChrome}
+      {projectView.showUser && isInitialLoading ? (
         <div className="panel-state"><LoadingSpinner size="md" label="Loading agents" /></div>
-      ) : status === "error" ? (
+      ) : projectView.showUser && status === "error" ? (
         <div className="panel-state">{queryErrorMessage || "Unable to load agents"}</div>
-      ) : isReady && inventory ? (
-        entries.length > 0 ? (
-          <AgentsMatrixView
-            entries={entries}
-            columns={inventory.columns}
-            pendingAgentKeys={new Set(pendingRef ? [pendingRef] : [])}
-            pendingPerHarnessKeys={pendingPerHarnessKeys}
-            checkedRefs={selectedRefs}
-            onOpenDetail={setDetailRef}
-            onToggleChecked={toggleSelected}
-            onEnableHarness={(ref, harness) => void handleToggleHarness(ref, harness, false)}
-            onDisableHarness={(ref, harness) => void handleToggleHarness(ref, harness, true)}
-            onAdopt={(ref) => void handleAdopt(ref)}
-            onToggleStar={handleToggleStar}
-            starredFilterActive={starredFilterActive}
-            onToggleStarredFilter={onToggleStarredFilter}
-          />
-        ) : hasData ? (
+      ) : null}
+      {projectView.rows.length > 0 || (projectView.showUser && isReady && entries.length > 0) ? (
+        <AgentsMatrixView
+          entries={projectView.showUser ? entries : []}
+          projectRows={projectView.rows}
+          columns={inventory?.columns ?? []}
+          pendingAgentKeys={new Set(pendingRef ? [pendingRef] : [])}
+          pendingPerHarnessKeys={pendingPerHarnessKeys}
+          checkedRefs={selectedRefs}
+          onOpenDetail={setDetailRef}
+          onToggleChecked={toggleSelected}
+          onEnableHarness={(ref, harness) => void handleToggleHarness(ref, harness, false)}
+          onDisableHarness={(ref, harness) => void handleToggleHarness(ref, harness, true)}
+          onAdopt={(ref) => void handleAdopt(ref)}
+          onToggleStar={handleToggleStar}
+          starredFilterActive={starredFilterActive}
+          onToggleStarredFilter={onToggleStarredFilter}
+        />
+      ) : projectView.showUser && isReady ? (
+        hasData ? (
           <div className="empty-panel">
             <h3 className="empty-panel__title">{isReviewView ? "No agents need review" : common.status.noMatches}</h3>
             <p className="empty-panel__body">
@@ -564,9 +582,11 @@ export default function AgentsInUsePage() {
         )
       ) : null}
 
-      <CreateAgentDialog open={createDialogOpen} onOpenChange={setCreateDialogOpen} />
+      {projectView.empty}
+      {projectView.projectDetail}
+      <CreateAgentDialog open={projectView.showUser && createDialogOpen} onOpenChange={setCreateDialogOpen} />
       <AgentDetailModal
-        open={Boolean(detailRef)}
+        open={projectView.showUser && !projectView.projectDetail && Boolean(detailRef)}
         agentRef={detailRef}
         notice={detailNotice}
         onDismissNotice={() => setDetailNotice(null)}
@@ -581,7 +601,7 @@ export default function AgentsInUsePage() {
         }}
       />
 
-      {selectedCount > 0 ? (
+      {projectView.showUser && selectedCount > 0 ? (
         <BulkActionBar
           selectedCount={selectedCount}
           pending={pendingSelectedAction}
