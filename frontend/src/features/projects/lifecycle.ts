@@ -92,11 +92,11 @@ function checkedWriteSettings(settings: ProjectWriteSettings) {
   return settings;
 }
 
-export function useSetProjectUserImports() {
+export function useSetProjectWriteCapability() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async (enabled: boolean) => checkedWriteSettings(
-      await putJson<ProjectWriteSettings>("/projects/write-settings/user-imports", { enabled }),
+    mutationFn: async ({ capability, enabled }: { capability: "user-imports" | "asset-changes"; enabled: boolean }) => (
+      checkedWriteSettings(await putJson<ProjectWriteSettings>(`/projects/write-settings/${capability}`, { enabled }))
     ),
     onSuccess: async (settings) => {
       await client.cancelQueries({ queryKey: writeSettingsKey });

@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, Folder, Plus } from "lucide-react";
+import { ChevronDown, ChevronUp, Folder, Plus, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -237,7 +237,7 @@ export function useProjectColumns(
     });
 
   const overlayViews = overlay && overlay.kind !== "copy" ? writableViews(overlay.project.id) : null;
-  const staleOverlay = overlayViews !== null && (!registry || overlayViews.length === 0);
+  const staleOverlay = overlayViews !== null && (!transfersEnabled || overlayViews.length === 0);
   // An install or create sheet whose project lost every usable inventory closes instead of
   // waiting invisibly and reappearing on a later refetch.
   useEffect(() => {
@@ -254,7 +254,7 @@ export function useProjectColumns(
         copy={current} registry={registry} reader={reader} startImport={overlay.startImport}
         onClose={close} restoreFocus={restoreFocus} />
     );
-  } else if (overlay?.kind === "install" && registry) {
+  } else if (overlay?.kind === "install" && registry && transfersEnabled) {
     const views = writableViews(overlay.project.id);
     if (views.length) {
       overlayNode = (
@@ -262,7 +262,7 @@ export function useProjectColumns(
           views={views} registry={registry} reader={reader} onClose={close} restoreFocus={restoreFocus} />
       );
     }
-  } else if (overlay?.kind === "create" && registry) {
+  } else if (overlay?.kind === "create" && registry && transfersEnabled) {
     const views = writableViews(overlay.project.id);
     if (views.length) {
       overlayNode = (
@@ -331,6 +331,9 @@ function ProjectCopyDetail({ copy, registry, reader, startImport, onClose, resto
       {asset.pin && registry.transferWritesAvailable && writable ? (
         <ProjectPinnedTransfers key={JSON.stringify([asset.pin, asset.resyncAvailable, asset.localStatus])}
           asset={asset} inventory={inventory} registry={registry} readInventory={reader} />
+      ) : null}
+      {!registry.transferWritesAvailable && writable ? (
+        <p className="settings-row__sub">{text.assetReadOnly} <Link to={PROJECT_SETTINGS_PATH}>{text.assetSettings}</Link></p>
       ) : null}
       {canImportCopy(copy) ? registry.userImportWritesAvailable ? (
         <ProjectUserImport asset={asset} inventory={inventory} registry={registry} initiallyOpen={startImport} />
@@ -410,7 +413,7 @@ export function ProjectColumnHeaders({ model, sortKey, direction, onSort }: {
   onSort: (key: ProjectSortKey) => void;
 }) {
   const copy = useProjectsCopy();
-  return model.columns.map(({ project }, position) => {
+  return model.columns.map(({ project, targets }, position) => {
     const active = isProjectSortKey(sortKey) && sortKey.project === project.id;
     return (
       <th key={project.id} className="matrix-table__th matrix-table__th--project"
@@ -424,6 +427,12 @@ export function ProjectColumnHeaders({ model, sortKey, direction, onSort }: {
             {active ? direction === "asc" ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" /> : null}
           </button>
         </UiTooltip>
+        {!model.transfersEnabled && targets.length > 0 && project.rootStatus === "available" ? (
+          <UiTooltip content={copy.columns.assetSettings}>
+            <Link className="matrix-project-header__add" to={PROJECT_SETTINGS_PATH}
+              aria-label={copy.columns.assetSettingsFor(project.name)}><Settings size={12} aria-hidden="true" /></Link>
+          </UiTooltip>
+        ) : null}
         {model.canCreate(project.id) ? (
           <UiTooltip content={copy.create.title(model.family)}>
             <button type="button" className="matrix-project-header__add" aria-label={copy.create.label(model.family, project.name)}

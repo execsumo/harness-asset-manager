@@ -218,7 +218,7 @@ describe("project columns in a family matrix", () => {
   it("renders non-actionable empty cells as plain text with one label while project writes are off", async () => {
     const { fetchMock } = renderSkills({ rows: [userRow("alpha")] });
     const cell = await screen.findByRole("img", {
-      name: "alpha is not in Project A. Project writes are off — enable in Settings → Projects",
+      name: "alpha is not in Project A. Allow project asset changes in Settings to install here.",
     });
     expect(cell.tagName).toBe("SPAN");
     expect(cell).not.toHaveAttribute("tabindex");

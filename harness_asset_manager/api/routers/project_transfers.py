@@ -51,23 +51,29 @@ from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness.catalog import ProjectHarness
 
 
-def optional_project_transfers(request: Request, container: BackendContainer) -> ProjectTransfers | None:
-    get_transfers = cast(
-        Callable[[BackendContainer], ProjectTransfers | None] | None,
-        getattr(request.app.state, "get_project_transfers", None),
-    )
-    return get_transfers(container) if get_transfers is not None else None
-
-
-def _transfers(request: Request, container: StableProjectStore) -> ProjectTransfers:
+def project_transfer_service(request: Request, container: BackendContainer) -> ProjectTransfers | None:
     get_transfers = cast(Callable[[BackendContainer], ProjectTransfers | None], request.app.state.get_project_transfers)
-    transfers = get_transfers(container)
+    return get_transfers(container)
+
+
+def project_asset_changes_enabled(request: Request) -> bool:
+    return request.app.state.project_write_options.enable_project_transfers is True
+
+
+def optional_project_transfers(request: Request, container: BackendContainer) -> ProjectTransfers | None:
+    return project_transfer_service(request, container) if project_asset_changes_enabled(request) else None
+
+
+def require_project_transfers(request: Request, container: StableProjectStore) -> ProjectTransfers:
+    if not project_asset_changes_enabled(request):
+        raise MutationError("Project asset changes are turned off in Settings.", 404, code="capability_disabled")
+    transfers = project_transfer_service(request, container)
     if transfers is None:
-        raise MutationError("Project transfers are unavailable.", 503)
+        raise MutationError("Project asset changes are unavailable in this configuration.", 503, code="capability_unavailable")
     return transfers
 
 
-Transfers = Annotated[ProjectTransfers, Depends(_transfers)]
+Transfers = Annotated[ProjectTransfers, Depends(require_project_transfers)]
 
 
 router = APIRouter(
@@ -139,9 +145,11 @@ def _diff_text(changes: list[ProjectFileChange], *, text_diffs: dict[str, str] |
 def user_sources(
     project_id: UUID, harness: ProjectHarness, family: AssetFamily, request: Request, container: ProjectSnapshotContainer,
 ) -> list[AssetLocator]:
-    transfers = optional_project_transfers(request, container)
+    if not project_asset_changes_enabled(request):
+        raise MutationError("Project asset changes are turned off in Settings.", 404, code="capability_disabled")
+    transfers = project_transfer_service(request, container)
     if transfers is None:
-        raise MutationError("Project transfers are unavailable.", 503)
+        raise MutationError("Project asset changes are unavailable in this configuration.", 503, code="capability_unavailable")
     scope = UserScope(kind="user")
     return [
         AssetLocator(scope=scope, harness=harness, family=family, slug=source.slug)

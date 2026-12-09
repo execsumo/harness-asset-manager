@@ -677,6 +677,12 @@ class ProjectTransfers:
         self._selections: dict[UUID, tuple[float, _Selection]] = {}
         self._previews: dict[UUID, tuple[float, _Transfer | _Reconnect]] = {}
 
+    def clear_reviews(self) -> None:
+        """Discard captured selections and previews when project asset changes are turned off."""
+        with self._mutex:
+            self._selections.clear()
+            self._previews.clear()
+
     def list_user_sources(self, project_id: UUID, harness: ProjectHarness, family: AssetFamily) -> tuple[UserAsset, ...]:
         if self._list_user is None:
             raise MutationError("User transfer sources are unavailable.", 503)

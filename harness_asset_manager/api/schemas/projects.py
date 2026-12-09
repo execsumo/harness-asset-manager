@@ -70,6 +70,10 @@ class ProjectUserImportsSetting(ProjectModel):
     enabled: StrictBool
 
 
+class ProjectAssetChangesSetting(ProjectModel):
+    enabled: StrictBool
+
+
 class ProjectRecoveryTransaction(ProjectModel):
     transactionId: UUID
     purpose: Literal["asset_transfer", "copy_preferences", "project_asset_edit", "unknown"]

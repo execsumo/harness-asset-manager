@@ -206,11 +206,11 @@ def create_app(
     app.include_router(projects.router)
     app.include_router(project_editing.read_router)
     app.state.project_store_lock_workers = CapacityLimiter(1)
+    app.state.get_project_transfers = _project_transfer_provider()
     if enable_project_transfers:
-        app.state.get_project_transfers = _project_transfer_provider()
         app.state.get_project_transfers(container)
-        app.include_router(project_transfers.router)
-        app.include_router(project_editing.asset_write_router)
+    app.include_router(project_transfers.router)
+    app.include_router(project_editing.asset_write_router)
     app.state.get_project_effects = _project_effect_provider(preferences_enabled=enable_project_preference_copies)
     if enable_project_user_imports or enable_project_preference_copies:
         app.state.get_project_effects(container)

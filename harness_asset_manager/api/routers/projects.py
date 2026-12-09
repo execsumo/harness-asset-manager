@@ -16,6 +16,7 @@ from harness_asset_manager.api.deps import (
 from harness_asset_manager.api.project_effects import project_effects_for
 from harness_asset_manager.api.routers.project_transfers import (
     optional_project_transfers,
+    project_transfer_service,
 )
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import (
@@ -23,6 +24,7 @@ from harness_asset_manager.api.schemas.projects import (
     ConfirmedProjectEffect,
     PreferenceValues,
     ProjectAsset,
+    ProjectAssetChangesSetting,
     ProjectAssetsInventory,
     ProjectCreate,
     ProjectInventoryIssue,
@@ -124,16 +126,35 @@ def set_project_user_imports(
     return _project_write_settings(request, container, configured)
 
 
+@router.put("/write-settings/asset-changes", response_model=ProjectWriteSettings)
+def set_project_asset_changes(
+    request: Request, change: ProjectAssetChangesSetting, container: StableProjectStore,
+) -> ProjectWriteSettings:
+    transfers = project_transfer_service(request, container)
+    if change.enabled and transfers is None:
+        raise MutationError("Project asset changes are unavailable in this configuration.", 503, code="capability_unavailable")
+    configured = update_project_write_settings(container.paths, {"enable_project_transfers": change.enabled})
+    active = cast(ProjectWriteOptions, request.app.state.project_write_options)
+    if not change.enabled and transfers is not None:
+        transfers.clear_reviews()
+    # Serialize with transfer and project asset writes via StableProjectStore.
+    request.app.state.project_write_options = replace(active, enable_project_transfers=change.enabled)
+    return _project_write_settings(request, container, configured)
+
+
 def _project_write_settings(
     request: Request, container: BackendContainer, configured: ProjectWriteOptions,
 ) -> ProjectWriteSettings:
     active = cast(ProjectWriteOptions, request.app.state.project_write_options)
     effects = project_effects_for(request, container)
     imports_supported = effects is not None and effects.imports is not None
+    transfers_supported = project_transfer_service(request, container) is not None
     return ProjectWriteSettings(
         transfers=_write_capability(
             configured.enable_project_transfers, active.enable_project_transfers,
-            optional_project_transfers(request, container) is not None,
+            active.enable_project_transfers and transfers_supported,
+        ) if transfers_supported else ProjectWriteCapability(
+            configured=configured.enable_project_transfers, available=False, reason="unavailable",
         ),
         userImports=_write_capability(
             configured.enable_project_user_imports, active.enable_project_user_imports,
