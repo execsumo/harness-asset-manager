@@ -543,13 +543,6 @@ export function ProjectOnlyMatrixRow({ model, entry, harnessCount }: {
             <button type="button" className="project-asset-link matrix-table__name-text"
               onClick={(event) => model.openCopy(first, event.currentTarget)}>{entry.slug}</button>
           ) : <span className="matrix-table__name-text">{entry.slug}</span>}
-          {source ? model.registry?.userImportWritesAvailable ? (
-            <button type="button" className="action-pill"
-              aria-label={copy.columns.importFrom(entry.slug, source.project.name, projectHarnessLabels[source.target.harness])}
-              onClick={(event) => model.openCopy(source, event.currentTarget, true)}>{copy.columns.importToUser}</button>
-          ) : (
-            <Link className="action-pill" to={PROJECT_SETTINGS_PATH}>{copy.columns.importSettings}</Link>
-          ) : null}
         </div>
         <OverflowTooltipText as="p" className="matrix-table__description">
           {entry.description ?? copy.columns.projectOnlyDescription(entry.projects.map(({ name }) => name))}
@@ -564,7 +557,16 @@ export function ProjectOnlyMatrixRow({ model, entry, harnessCount }: {
       <ProjectColumnCells model={model} slug={entry.slug} installable={false} />
       <td className="matrix-table__cell matrix-table__cell--compact" />
       <td className="matrix-table__cell matrix-table__cell--coverage">
-        <span className="matrix-project-only">{copy.columns.projectOnly}</span>
+        <div className="matrix-project-only-actions">
+          <span className="matrix-project-only">{copy.columns.projectOnly}</span>
+          {source ? model.registry?.userImportWritesAvailable ? (
+            <button type="button" className="action-pill action-pill--accent permission-adopt-btn"
+              aria-label={copy.columns.adoptFrom(entry.slug, source.project.name, projectHarnessLabels[source.target.harness])}
+              onClick={(event) => model.openCopy(source, event.currentTarget, true)}>{copy.columns.adopt}</button>
+          ) : (
+            <Link className="project-notice__action" to={PROJECT_SETTINGS_PATH}>{copy.columns.importSettings}</Link>
+          ) : null}
+        </div>
       </td>
     </tr>
   );

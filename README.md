@@ -272,7 +272,7 @@ Project write capabilities are local and off by default. Run `ham project-writes
 
 CLI changes take effect on a fresh launch. If the background instance is already running, use `ham stop && ham start`. In the local Web UI, **Settings → Projects → Project writes** has two switches that take effect immediately: **Allow project asset changes** and **Imports to User**. They save the same device-local settings as their corresponding CLI flags. Supported preference editing and copying remain available from **Configs** when opted in via the CLI.
 
-On **Skills**, **Agents**, or **Slash Commands**, select **Import to User** on a **Project only** row. To import from a specific project or harness instead, open that copy's cell and select **Import to User** there. Choose an unused User slug, review the preview and destination, and select **Apply change**. HAM copies the asset into your User library without changing the project or enabling the asset on a harness.
+On **Skills**, **Agents**, or **Slash Commands**, select **Adopt** in the **Active** column of a **Project only** row. To import from a specific project or harness instead, open that copy's cell and select **Import to User** there. Choose an unused User slug, review the preview and destination, and select **Apply change**. HAM copies the asset into your User library without changing the project or enabling the asset on a harness.
 
 To install a User asset into a project, select the empty cell in that asset's row and project column. The install form starts with the User copy selected, and you can switch to another project as the source. Capture the revision, then review the preview and destination before selecting **Apply change**. Review the preview and destination for preference copies, too.
 

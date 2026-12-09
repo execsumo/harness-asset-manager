@@ -177,7 +177,8 @@ describe("project columns in a family matrix", () => {
     const projectOnly = (await screen.findByText("Project only")).closest("tr") as HTMLElement;
     expect(within(projectOnly).getByText("demo")).toBeVisible();
     expect(within(projectOnly).getByText("In Project A, Project B")).toBeVisible();
-    expect(within(projectOnly).getByRole("link", { name: "Import settings" })).toHaveAttribute("href", "/settings#projects");
+    expect(within(within(projectOnly).getAllByRole("cell").at(-1)!).getByRole("link", { name: "Import settings" }))
+      .toHaveAttribute("href", "/settings#projects");
     expect(within(projectOnly).queryByRole("checkbox")).not.toBeInTheDocument();
     expect(within(projectOnly).queryByRole("button", { name: /^Star/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: /visible skills/ }));
@@ -486,7 +487,11 @@ describe("project column writes", () => {
       handle: async (input, init) => init?.method === "POST" ? writes(input, init) : undefined,
     });
     const row = (await screen.findByText("Project only")).closest("tr") as HTMLElement;
-    const action = within(row).getByRole("button", { name: "Import to User: demo from Project A (Claude Code)" });
+    const active = within(row).getAllByRole("cell").at(-1)!;
+    const action = within(active).getByRole("button", { name: "Adopt demo from Project A (Claude Code) into the User library" });
+    expect(action).toHaveTextContent(/^Adopt$/);
+    expect(action).toHaveClass("action-pill--accent");
+    expect(within(row).queryByRole("checkbox")).not.toBeInTheDocument();
     fireEvent.click(action);
     fireEvent.change(screen.getByRole("textbox", { name: "User slug" }), { target: { value: "project-demo" } });
     fireEvent.click(screen.getByRole("button", { name: "Review import" }));
