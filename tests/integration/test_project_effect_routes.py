@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import sys
 import tomllib
@@ -26,12 +27,19 @@ from harness_asset_manager.application.projects import (
 from harness_asset_manager.application.projects.registry import registry_path
 from harness_asset_manager.application.projects.transfers import UserAsset
 from harness_asset_manager.application.projects.write_settings import (
+    ProjectWriteOptions,
     read_project_write_settings,
     update_project_write_settings,
 )
 from harness_asset_manager.application.skills.marketplace import MarketplaceCatalog
 from harness_asset_manager.atomic_files import file_lock
 from harness_asset_manager.errors import MutationError
+from harness_asset_manager.runtime.state import (
+    RuntimeLaunchOptions,
+    RuntimeState,
+    load_runtime_state,
+    write_runtime_state,
+)
 from tests.integration.test_api_token import asgi_request
 from tests.support.fake_home import create_fake_home_spec
 from tests.unit.test_project_registry import file_snapshot, git
@@ -293,6 +301,35 @@ class ProjectEffectRoutesTests(unittest.IsolatedAsyncioTestCase):
         unsupported = self.make_app()
         listing = await self.request("", project="", method="GET", app=unsupported)
         self.assertFalse(listing["userImportWritesAvailable"])
+
+    async def test_live_switches_update_the_managed_daemon_restart_snapshot(self) -> None:
+        env = self.spec.env()
+        state = RuntimeState(
+            pid=os.getpid(), host="127.0.0.1", port=8000, base_url="http://127.0.0.1:8000",
+            version="fixture", executable="/fixture/ham", started_at=0,
+            launch=RuntimeLaunchOptions(
+                project_writes=ProjectWriteOptions(True, True, True), allow_remote=False,
+                trusted_hosts=(), frontend_dist=None, store_dir=None, tailnet=False,
+                tailnet_port=7443, hermes_compat=False,
+            ),
+        )
+        write_runtime_state(state, env)
+        app = self.make_app(transfers=True)
+        for capability in ("user-imports", "asset-changes"):
+            await self.request(capability, {"enabled": False}, project="write-settings", method="PUT", app=app)
+        updated = load_runtime_state(env)
+        assert updated is not None and updated.launch is not None
+        self.assertEqual(updated.launch.project_writes, ProjectWriteOptions(False, False, True))
+        self.assertEqual(updated.pid, state.pid)
+
+    async def test_import_refreshes_an_already_cached_skills_inventory(self) -> None:
+        self.container.skills_read_models.snapshot_ttl_seconds = 60.0
+        self.assertNotIn("test", self.container.skills_queries.managed_skill_names())
+        self.put(self.root_a / ".claude/skills/test/SKILL.md", _SKILL)
+        body = self.import_body(family="skills")
+        reviewed = await self.request("import-to-user/preview", body)
+        await self.request("import-to-user/apply", self.apply_body(body, reviewed))
+        self.assertIn("test", self.container.skills_queries.managed_skill_names())
 
     async def test_all_import_families_publish_canonical_only(self) -> None:
         self.put(self.spec.home / ".claude/agents/unrelated.md", _AGENT)

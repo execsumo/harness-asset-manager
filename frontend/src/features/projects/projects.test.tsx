@@ -480,7 +480,7 @@ describe("project column writes", () => {
     ]);
   });
 
-  it.each([false, true])("renews only an unchanged stale bulk preview (changed: %s)", async (changed) => {
+  it("takes a new explicit review and confirmation when bulk approvals become stale", async () => {
     const demo = fixture.pinnedInventory.items[0];
     const second = { ...demo, locator: { ...demo.locator, slug: "second" }, relativePath: ".claude/skills/second" };
     const alternative = { ...demo, locator: { ...demo.locator, scope: { kind: "project", projectId: projectB.id } } };
@@ -489,18 +489,17 @@ describe("project column writes", () => {
     let sawStale = false;
     const writes = vi.fn<FetchHandler>(async (input, init) => {
       const path = String(input);
-      const { source, destination, revision, token: applyToken } = JSON.parse(String(init?.body));
+      const { source, destination, token: applyToken } = JSON.parse(String(init?.body));
       if (path.endsWith("/preview") && source.slug === "second") return errorJson("Destination already occupied", { status: 409 });
       const renewing = source.slug === "third" && sawStale;
       if (path.endsWith("/preview")) return okJson({ ...fixture.installPreview,
         token: renewing ? "renewed-token" : token,
         operation: "import_to_user", effect: "create", destination, destinationPath: `/example/user/skills/${destination.slug}`,
-        pin: renewing && changed ? { ...demo.pin, installedDigest: "sha256:changed" } : demo.pin });
+        pin: demo.pin });
       if (source.slug === "third" && applyToken === token) {
         sawStale = true;
         return okJson({ error: "Shared parent changed", code: "stale_preview" }, { ok: false, status: 409 });
       }
-      if (source.slug === "third") expect(revision).toBeUndefined();
       if (path.endsWith("/apply")) return okJson({ affected: [{ locator: destination, resultingDigest: demo.pin.installedDigest }] });
       throw new Error(`Unexpected request ${path}`);
     });
@@ -528,16 +527,39 @@ describe("project column writes", () => {
       `/api/projects/${projectA.id}/import-to-user/preview`,
     ]);
     fireEvent.click(dialog.getByRole("button", { name: "Adopt 2 assets" }));
-    expect(await dialog.findByText(changed ? "Adopted 1 asset into your User library." : "Adopted 2 assets into your User library.")).toBeVisible();
-    expect(writes).toHaveBeenCalledTimes(changed ? 6 : 7);
-    expect(JSON.parse(String(writes.mock.calls[5][1]?.body)).revision).toBe(demo.pin.revision);
-    if (changed) expect(dialog.getByText(/The reviewed import changed/)).toBeVisible();
-    expect(JSON.parse(String(writes.mock.calls[3][1]?.body))).toEqual({ token, confirmed: true, source: alternative.locator,
-      destination: { ...alternative.locator, scope: { kind: "user" }, slug: "chosen" } });
+    expect(await dialog.findByText("Adopted 1 asset into your User library.")).toBeVisible();
+    expect(writes).toHaveBeenCalledTimes(5);
+    expect(dialog.getByText(/Shared parent changed/)).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Review remaining" }));
+    expect(writes).toHaveBeenCalledTimes(5);
+    fireEvent.click(dialog.getByRole("button", { name: "Review 2 assets" }));
+    const confirm = await dialog.findByRole("button", { name: "Adopt 1 asset" });
+    expect(writes).toHaveBeenCalledTimes(7);
+    fireEvent.click(confirm);
+    expect(await dialog.findByText("Adopted 1 asset into your User library.")).toBeVisible();
+    expect(writes).toHaveBeenCalledTimes(8);
     fireEvent.click(dialog.getByRole("button", { name: "Done" }));
     expect(checkbox).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Select project asset third" })).toHaveAttribute("aria-checked", String(changed));
+    expect(screen.getByRole("checkbox", { name: "Select project asset third" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select project asset second" })).toBeChecked();
+  });
+
+  it("restores focus to the matrix when the last selected project asset is adopted", async () => {
+    const asset = fixture.pinnedInventory.items[0];
+    const destination = { ...asset.locator, scope: { kind: "user" } };
+    renderSkills({ rows: [], projects: { userImportWritesAvailable: true }, handle: async (input) => {
+      const path = String(input);
+      if (path.endsWith("/import-to-user/preview")) return okJson({ ...fixture.installPreview, destination,
+        operation: "import_to_user", effect: "create", pin: asset.pin });
+      if (path.endsWith("/import-to-user/apply")) return okJson({ affected: [{ locator: destination, resultingDigest: asset.pin.installedDigest }] });
+    } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select project asset demo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Adopt project assets (1)" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Adopt project assets" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Review 1 asset" }));
+    fireEvent.click(await dialog.findByRole("button", { name: "Adopt 1 asset" }));
+    fireEvent.click(await dialog.findByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select all visible skills" })).toHaveFocus());
   });
 
   it("imports a clean project copy into the User library only after review", async () => {

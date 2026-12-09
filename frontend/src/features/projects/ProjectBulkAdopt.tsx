@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { ApiError, errorMessage } from "../../api/http";
+import { errorMessage } from "../../api/http";
 import { BulkActionBar } from "../../components/BulkActionBar";
 import { invalidateAgentsQueries } from "../agents/public";
 import { invalidateSkillsQueries } from "../skills/public";
@@ -53,18 +53,23 @@ export function ProjectBulkActions({ bulk, enabled, userCount, clearUsers }: {
 }) {
   const [review, setReview] = useState<Candidate[]>();
   const trigger = useRef<HTMLButtonElement>(null);
+  const focusFallback = useRef<HTMLElement | null>(null);
   return <>
     {bulk.chosen.length > 0 ? <BulkActionBar selectedCount={bulk.chosen.length + userCount} pending={null}
       onClear={() => { bulk.clear(); clearUsers(); }} showHarnessActions={false} showDestructiveAction={false}
       onDelete={async () => {}} destructive={{ actionLabel: "", confirmTitle: "", confirmDescription: "" }}
       extraActions={<>
         {enabled ? <button ref={trigger} type="button" className="bulk-bar__action"
-          onClick={() => setReview(bulk.chosen)}>Adopt project assets ({bulk.chosen.length})</button>
+          onClick={(event) => {
+            focusFallback.current = event.currentTarget.closest("main")?.querySelector<HTMLElement>(".matrix-table thead [role=checkbox]")
+              ?? document.querySelector<HTMLElement>(".matrix-table thead [role=checkbox]");
+            setReview(bulk.chosen);
+          }}>Adopt project assets ({bulk.chosen.length})</button>
           : <Link to={PROJECT_SETTINGS_PATH}>Turn on Imports to User</Link>}
         {userCount > 0 ? <span>Only project rows are included. Deselect them to use User actions.</span> : null}
       </>} /> : null}
     {review && <BulkAdoptDialog candidates={review} enabled={enabled} onApplied={bulk.remove}
-      onClose={() => setReview(undefined)} restoreFocus={() => trigger.current?.focus()} />}
+      onClose={() => setReview(undefined)} restoreFocus={() => (trigger.current ?? focusFallback.current)?.focus()} />}
   </>;
 }
 
@@ -78,6 +83,7 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
   const [reviews, setReviews] = useState<Review[]>([]);
   const [issues, setIssues] = useState<Outcome[]>([]);
   const [appliedCount, setAppliedCount] = useState(0);
+  const [remaining, setRemaining] = useState<string[]>([]);
   const running = useRef<AbortController>(null);
   const applying = useRef(false);
   const stepMessage = useRef<HTMLParagraphElement>(null);
@@ -142,22 +148,7 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
         if (controller.signal.aborted) break;
         try {
           if (!(Date.parse(preview.expiresAt) > Date.now())) throw new Error("The preview expired. Review this asset again.");
-          const result = await projectEffectWriter.apply(projectId, { token: preview.token }, request).catch(async (error: unknown) => {
-            // The first successful import can create a shared destination or receipt directory,
-            // invalidating sibling previews. Renew only the exact change already reviewed.
-            if (!applied.length || controller.signal.aborted || !(error instanceof ApiError) || error.code !== "stale_preview") throw error;
-            const bound = { ...request, revision: preview.pin.revision };
-            const fresh = await projectEffectWriter.preview(projectId, bound, controller.signal);
-            if (fresh.operation !== "import_to_user" || fresh.effect !== "create" || !sameLocator(fresh.destination, preview.destination)
-              || fresh.destinationPath !== preview.destinationPath || fresh.pin.revision !== preview.pin.revision
-              || fresh.pin.installedDigest !== preview.pin.installedDigest || fresh.rendererVersion !== preview.rendererVersion
-              || (request.revision && fresh.pin.sourceId !== preview.pin.sourceId)
-              || !fresh.token || !(Date.parse(fresh.expiresAt) > Date.now())) {
-              throw new Error("The reviewed import changed. Review this asset again.");
-            }
-            if (controller.signal.aborted) throw error;
-            return projectEffectWriter.apply(projectId, { token: fresh.token }, bound);
-          });
+          const result = await projectEffectWriter.apply(projectId, { token: preview.token }, request);
           if (!result.affected.some(({ locator, resultingDigest }) => sameLocator(locator, preview.destination)
             && resultingDigest === preview.pin.installedDigest)) {
             throw new Error("HAM could not verify the result. Check the User library before retrying.");
@@ -169,8 +160,10 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
       }
       if (!controller.signal.aborted) {
         onApplied(applied);
+        const notAdopted = [...issues, ...failures];
         setAppliedCount(applied.length);
-        setIssues((previous) => [...previous, ...failures]);
+        setRemaining(notAdopted.map(({ slug }) => slug));
+        setIssues(notAdopted);
         setStep("done");
       }
     } finally {
@@ -236,10 +229,20 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
         </div>}
         {step === "done" && <>
           <p ref={stepMessage} tabIndex={-1} role="status">Adopted {appliedCount} {appliedCount === 1 ? "asset" : "assets"} into your User library.</p>
-          <Dialog.Close asChild><button className="btn btn-primary" type="button">Done</button></Dialog.Close>
+          <div className="dialog-actions">
+            <Dialog.Close asChild><button className="btn btn-secondary" type="button">Done</button></Dialog.Close>
+            {remaining.length > 0 && <button className="btn btn-primary" type="button" disabled={!enabled} onClick={() => {
+              const pending = new Set(remaining);
+              setDrafts(current.filter(({ slug }) => pending.has(slug)));
+              setBatch(0);
+              setIssues([]);
+              setStep("choose");
+            }}>Review remaining</button>}
+          </div>
         </>}
         {issues.length > 0 && <section aria-label="Not adopted" className="section-stack">
           <p>Not adopted ({issues.length})</p>
+          {step === "done" && <p>Review any remaining assets again before adopting them.</p>}
           <ul>{issues.map(({ slug, message }) => <li key={slug}><strong>{slug}</strong>: {message}</li>)}</ul>
         </section>}
       </Dialog.Content>

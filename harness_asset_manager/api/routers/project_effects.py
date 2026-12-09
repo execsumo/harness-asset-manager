@@ -141,6 +141,8 @@ def apply_user_import(
     source, destination = _import_pair(project_id, request.source, request.destination)
     _import_ready(container, storage, source)
     result = imports.apply(destination, request.token, source=source)
+    if destination.family == "skills":
+        container.skills_read_models.invalidate()
     return ApplyResult(affected=[
         AffectedTarget(locator=request.destination, resultingDigest=result.receipt.canonical_digest),
     ])

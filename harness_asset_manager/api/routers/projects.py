@@ -76,6 +76,7 @@ from harness_asset_manager.harness.catalog import (
     ProjectFamily,
     ProjectHarness,
 )
+from harness_asset_manager.runtime.state import record_live_project_writes
 
 _MAX_LOCKFILE_BYTES = 1024 * 1024
 _RETAIN_FILES = "Preserve the live files and the retained transaction directory for manual review."
@@ -122,7 +123,9 @@ def set_project_user_imports(
     if not change.enabled and imports is not None:
         imports.clear_previews()
     # The stable project store lock also covers import preview and apply.
-    request.app.state.project_write_options = replace(active, enable_project_user_imports=change.enabled)
+    next_active = replace(active, enable_project_user_imports=change.enabled)
+    record_live_project_writes(container.paths, next_active)
+    request.app.state.project_write_options = next_active
     return _project_write_settings(request, container, configured)
 
 
@@ -138,7 +141,9 @@ def set_project_asset_changes(
     if not change.enabled and transfers is not None:
         transfers.clear_reviews()
     # Serialize with transfer and project asset writes via StableProjectStore.
-    request.app.state.project_write_options = replace(active, enable_project_transfers=change.enabled)
+    next_active = replace(active, enable_project_transfers=change.enabled)
+    record_live_project_writes(container.paths, next_active)
+    request.app.state.project_write_options = next_active
     return _project_write_settings(request, container, configured)
 
 
