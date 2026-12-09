@@ -261,6 +261,39 @@ class ProjectEffectRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(source.read_bytes(), _AGENT)
         self.assertFalse((self.spec.home / ".claude/agents/test.md").exists())
 
+    async def test_git_backed_user_library_allows_imports_but_nested_repositories_do_not(self) -> None:
+        data = self.container.paths.data_dir
+        git(data, "init", "-q")
+        source = self.put(self.root_a / ".claude/agents/test.md", _AGENT)
+        app = self.make_app(imports=False)
+        enabled = await self.request("user-imports", {"enabled": True}, project="write-settings", method="PUT", app=app)
+        self.assertTrue(enabled["userImports"]["available"])
+
+        body = self.import_body()
+        reviewed = await self.request("import-to-user/preview", body, app=app)
+        await self.request("import-to-user/apply", self.apply_body(body, reviewed), app=app)
+        canonical = self.container.agents_store.path_for("test")
+        self.assertEqual(canonical.read_bytes(), source.read_bytes())
+        self.assertTrue((self.local / "user-import-receipts/agents/test.json").is_file())
+        self.assertFalse((data / "user-import-receipts").exists())
+
+        next_body = self.import_body(slug="next")
+        next_review = await self.request("import-to-user/preview", next_body, app=app)
+        git(canonical.parent, "init", "-q")
+        await self.request("import-to-user/apply", self.apply_body(next_body, next_review), app=app, status=422)
+        refused = await self.request("import-to-user/preview", next_body, app=app, status=503)
+        self.assertEqual(refused["code"], "unsafe_storage")
+        self.assertFalse(self.container.agents_store.path_for("next").exists())
+
+        await self.request("", {"root": str(data), "name": "User store", "enabledHarnesses": ["claude"]},
+                           app=app, project="", status=201)
+        await self.request("import-to-user/preview", next_body, app=app, status=422)
+
+        git(self.local, "init", "-q")
+        unsupported = self.make_app()
+        listing = await self.request("", project="", method="GET", app=unsupported)
+        self.assertFalse(listing["userImportWritesAvailable"])
+
     async def test_all_import_families_publish_canonical_only(self) -> None:
         self.put(self.spec.home / ".claude/agents/unrelated.md", _AGENT)
         self.put(self.spec.home / ".claude/commands/unrelated.md", _COMMAND)

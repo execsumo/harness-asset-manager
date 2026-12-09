@@ -129,7 +129,10 @@ def _identity(fd: int) -> FileIdentity:
     return FileIdentity.from_stat(os.fstat(fd))
 
 
-def _walk(fd: int, parts: tuple[str, ...], stack: ExitStack, *, checkout: bool, canonical: bool = False) -> int:
+def _walk(
+    fd: int, parts: tuple[str, ...], stack: ExitStack, *, checkout: bool, canonical: bool = False,
+    user_store: tuple[tuple[str, ...], FileIdentity] | None = None,
+) -> int:
     device = os.fstat(fd).st_dev
     chain: list[tuple[int, str, int]] = []
     for part in parts:
@@ -137,14 +140,16 @@ def _walk(fd: int, parts: tuple[str, ...], stack: ExitStack, *, checkout: bool, 
         stack.callback(os.close, child)
         chain.append((fd, part, child))
         fd = child
-    for parent, part, child in reversed(chain):
+    for depth in range(len(chain), 0, -1):
+        parent, part, child = chain[depth - 1]
         if canonical:
             _check_spelling(parent, part)
         info = _entry(parent, part)
         identity = _identity(child)
         if info is None or FileIdentity.from_stat(info) != identity:
             raise _recovery()
-        if checkout and (identity.device != device or _marker(child) is not None):
+        nested_checkout = checkout and _marker(child) is not None and user_store != (parts[:depth], identity)
+        if checkout and (identity.device != device or nested_checkout):
             raise MutationError("Publication cannot cross filesystems or nested checkouts.", 422)
     return fd
 
@@ -213,9 +218,12 @@ def _check_paths(paths: tuple[PurePosixPath, ...]) -> None:
 
 
 @contextmanager
-def _parent(root_fd: int, path: PurePosixPath, *, canonical: bool = False) -> Iterator[int]:
+def _parent(
+    root_fd: int, path: PurePosixPath, *, canonical: bool = False,
+    user_store: tuple[tuple[str, ...], FileIdentity] | None = None,
+) -> Iterator[int]:
     with ExitStack() as stack:
-        yield _walk(root_fd, _path_parts(path)[:-1], stack, checkout=True, canonical=canonical)
+        yield _walk(root_fd, _path_parts(path)[:-1], stack, checkout=True, canonical=canonical, user_store=user_store)
 
 
 def _read_stamp(entry: os.stat_result) -> tuple[int, ...]:
@@ -476,7 +484,10 @@ class JournaledPublisher:
     authorized paths; this module does not validate registration or previews.
     """
 
-    def __init__(self, root: Path, root_identity: FileIdentity, storage: Path, storage_identity: FileIdentity) -> None:
+    def __init__(
+        self, root: Path, root_identity: FileIdentity, storage: Path, storage_identity: FileIdentity, *,
+        user_store: tuple[Path, FileIdentity] | None = None,
+    ) -> None:
         root_key = _portable(root.parts)
         storage_key = _portable(storage.parts)
         if (
@@ -492,6 +503,7 @@ class JournaledPublisher:
         self._storage = storage
         self._storage_identity = storage_identity
         self._reserved = storage_key[len(root_key):] if storage_key[:len(root_key)] == root_key else ()
+        self._user_store = (user_store[0].relative_to(root).parts, user_store[1]) if user_store else None
 
     def _check_targets(self, paths: tuple[PurePosixPath, ...]) -> None:
         _check_paths(paths)
@@ -527,7 +539,7 @@ class JournaledPublisher:
                 if complete and not confirm:
                     return PublicationReview(intent.purpose, reported, "complete")
                 try:
-                    parents = tuple(stack.enter_context(_parent(root, path)) for path in paths)
+                    parents = tuple(stack.enter_context(_parent(root, path, user_store=self._user_store)) for path in paths)
                     self._reachable(storage, root, tx, transaction_id, intent, parents)
                     count = self._prefix(tx, intent, parents)
                 except (OSError, ValueError, MutationError):
@@ -592,7 +604,7 @@ class JournaledPublisher:
             originals: list[_Object | None] = []
             for write in writes:
                 try:
-                    parent = stack.enter_context(_parent(root, write.path))
+                    parent = stack.enter_context(_parent(root, write.path, user_store=self._user_store))
                 except OSError:
                     raise _stale() from None
                 if _identity(parent) != write.parent:
@@ -673,7 +685,8 @@ class JournaledPublisher:
                 if self._complete(tx):
                     return
                 parents = tuple(
-                    stack.enter_context(_parent(root, PurePosixPath(step.path))) for step in intent.steps
+                    stack.enter_context(_parent(root, PurePosixPath(step.path), user_store=self._user_store))
+                    for step in intent.steps
                 )
                 # Verify the entire state before creating probes or publishing.
                 self._reachable(storage, root, tx, transaction_id, intent, parents)
@@ -817,7 +830,7 @@ class JournaledPublisher:
             for step, parent in zip(intent.steps, parents, strict=True):
                 path = PurePosixPath(step.path)
                 canonical = intent.purpose == "project_asset_edit"
-                with _parent(current_root, path, canonical=canonical) as current:
+                with _parent(current_root, path, canonical=canonical, user_store=self._user_store) as current:
                     if _identity(current) != step.parent or _identity(parent) != step.parent:
                         raise _recovery()
                     if canonical:
