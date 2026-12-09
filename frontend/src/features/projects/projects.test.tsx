@@ -237,7 +237,7 @@ describe("project columns in a family matrix", () => {
     const dialog = within(await screen.findByRole("dialog", { name: "demo · Project" }));
     expect(dialog.getByText("Locally modified")).toBeVisible();
     expect(await dialog.findByText(/Destination: Project · Project B/)).toBeVisible();
-    for (const name of ["Check for updates", "Reconnect source", "Import to User"]) {
+    for (const name of ["Sync from source", "Reconnect source", "Import to User"]) {
       expect(dialog.queryByRole("button", { name })).not.toBeInTheDocument();
     }
   });
@@ -406,11 +406,9 @@ describe("project column writes", () => {
     expect(await form.findByRole("combobox", { name: "Source asset" })).toHaveValue("demo-copy");
     expect(form.getByRole("textbox", { name: "Destination slug" })).toHaveValue("demo-copy");
     expect(writes).not.toHaveBeenCalled();
-    fireEvent.click(form.getByRole("button", { name: "Capture revision" }));
-    fireEvent.click(await form.findByRole("button", { name: "Review install" }));
+    fireEvent.click(form.getByRole("button", { name: "Review install" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Install" }));
     expect(dialog.getByText("User canonical store / Claude Code / demo-copy")).toBeVisible();
-    previewChange(dialog);
     expect(await dialog.findByText(fixture.installPreview.destinationPath)).toBeVisible();
     fireEvent.click(dialog.getByRole("button", { name: "Apply change" }));
     expect(await screen.findByText("Project change applied.")).toBeVisible();
@@ -448,11 +446,8 @@ describe("project column writes", () => {
       projects: transferRegistry,
       handle: async (input, init) => init?.method === "POST" ? writes(input, init) : undefined,
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Open demo in Project B (Claude Code) — Locally modified" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Check for updates" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Review update" }));
-    const dialog = within(await screen.findByRole("dialog", { name: "Update" }));
-    previewChange(dialog);
+    fireEvent.click(await screen.findByRole("button", { name: "Sync demo in Project B (Claude Code) from source" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Sync from source" }));
     const local = within(await dialog.findByRole("region", { name: "Local changes since the pin" }));
     expect(local.getByText(".claude/skills/demo/local.txt")).toBeVisible();
     const apply = dialog.getByRole("button", { name: "Apply change" });
@@ -495,9 +490,8 @@ describe("project column writes", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "User slug" }), { target: { value: "project-demo" } });
     fireEvent.click(screen.getByRole("button", { name: "Review import" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Import to User" }));
-    expect(writes).not.toHaveBeenCalled();
-    previewChange(dialog);
     expect(await dialog.findByText(reviewed.destinationPath)).toBeVisible();
+    expect(writes.mock.calls.map(([path]) => path)).toEqual([`${resource}/preview`]);
     fireEvent.click(dialog.getByRole("button", { name: "Apply change" }));
     expect(await screen.findByText("Imported to the User library.")).toBeVisible();
     expect(writes.mock.calls.map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual([

@@ -272,9 +272,21 @@ Project write capabilities are local and off by default. Run `ham project-writes
 
 CLI changes take effect on a fresh launch. If the background instance is already running, use `ham stop && ham start`. In the local Web UI, **Settings → Projects → Project writes** has two switches that take effect immediately: **Allow project asset changes** and **Imports to User**. They save the same device-local settings as their corresponding CLI flags. Supported preference editing and copying remain available from **Configs** when opted in via the CLI.
 
-On **Skills**, **Agents**, or **Slash Commands**, select **Adopt** in the **Active** column for an asset that exists only in a project. To import from a specific project or harness instead, open that copy's cell and select **Import to User** there. Choose an unused User slug, review the preview and destination, and select **Apply change**. HAM copies the asset into your User library without changing the project or enabling the asset on a harness.
+On **Skills**, **Agents**, or **Slash Commands**, select **Adopt** in the **Active** column for an asset that exists only in a project. To import from a specific project or harness instead, open that copy's cell and select **Import to User** there. Choose an unused User slug, review the destination, and select **Apply change**. HAM copies the asset into your User library without changing the project or enabling the asset on a harness.
 
-To install a User asset into a project, select the empty cell in that asset's row and project column. The install form starts with the User copy selected, and you can switch to another project as the source. Capture the revision, then review the preview and destination before selecting **Apply change**. Review the preview and destination for preference copies, too.
+Select **Install** in the destination project column to copy a User asset into that project. **Review install** captures the chosen source and prepares the preview. For an installed, pinned copy, select **Sync** next to its harness icon to check the connected source and review an available update. **Restore pinned revision** in the copy's details restores the current pin instead of taking a newer version. No action writes the destination before confirmation; there is no automatic two-way sync.
+
+The same workflows are available against a managed local server (`ham start`):
+
+```bash
+ham projects list
+ham projects install "My project" skills example
+ham projects sync "My project" skills example
+ham projects adopt "My project" skills project-example
+ham projects restore "My project" skills example
+```
+
+These commands preview by default. Add `--apply` to review and confirm the change, or `--apply --yes` for a deliberate non-interactive write. Use `--harness codex` for a Codex skill, `--as <slug>` to change an install or adoption destination, or a project ID if project names are ambiguous. The same write settings apply to the UI and CLI.
 
 If a registered checkout moves, use **Relink** in **Settings → Projects** and enter the new path to the original checkout. Use **Add project** for a different clone or worktree. An interrupted Project write shows a notice on the family pages; the **Project recovery** panel under that project in **Settings → Projects** lists the affected paths and confirms recovery when offered. The panel provides guidance when manual recovery is required.
 

@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { errorMessage } from "../../api/http";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -16,7 +16,7 @@ import {
 import { projectHarnessLabels, projectKeys, type ProjectInventory, type ProjectRegistry } from "./model";
 import { ProjectTransferCollision } from "./transferApi";
 
-const labels = { install: "Install", update: "Update", resync: "Resync", import_to_user: "Import to User", copy_preferences: "Copy preferences" };
+const labels = { install: "Install", update: "Sync from source", resync: "Restore pinned revision", import_to_user: "Import to User", copy_preferences: "Copy preferences" };
 const effects = { create: "Create", replace: "Replace", link: "Link existing files", patch: "Patch selected preferences", no_change: "No changes" };
 
 function actionLabel(option: ProjectActionRequest): string {
@@ -80,12 +80,13 @@ type Step = { kind: "choose"; error?: string } | { kind: "previewing" }
   | { kind: "collision"; details: ProjectTransferCollision["details"] }
   | { kind: "applying"; preview: ProjectActionPreview };
 
-export function ProjectActionDialog({ option, inventory, writer, projects, expectedSourceId, onClose, restoreFocus }: {
+export function ProjectActionDialog({ option, inventory, writer, projects, expectedSourceId, previewOnOpen = false, onClose, restoreFocus }: {
   option: ProjectActionRequest;
   inventory: ProjectInventory;
   writer: ProjectWriter;
   projects: ProjectRegistry["projects"];
   expectedSourceId?: string;
+  previewOnOpen?: boolean;
   onClose: () => void;
   restoreFocus: () => void;
 }) {
@@ -112,14 +113,31 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
     onClose();
   }
 
-  async function requestPreview() {
-    if (!projectId || step.kind !== "choose" || attempt.current) return;
+  const previewOnMount = useEffectEvent((controller: AbortController) => {
+    void loadPreview(option, controller);
+  });
+  useEffect(() => {
+    if (!previewOnOpen) return;
+    const controller = new AbortController();
+    previewOnMount(controller);
+    return () => {
+      controller.abort();
+      if (attempt.current === controller) attempt.current = null;
+    };
+  }, [previewOnOpen]);
+
+  function requestPreview() {
+    if (step.kind !== "choose" || attempt.current) return;
     let request = option;
     if (option.operation === "copy_preferences") {
       if (!selectedKeys.length) return;
       request = { ...option, source: { ...option.source, keys: selectedKeys }, destination: { ...option.destination, keys: selectedKeys } };
     }
-    const controller = new AbortController();
+    void loadPreview(request, new AbortController());
+  }
+
+  async function loadPreview(request: ProjectActionRequest, controller: AbortController) {
+    if (!projectId) return;
     attempt.current = controller;
     setConfirmed(false);
     setStep({ kind: "previewing" });

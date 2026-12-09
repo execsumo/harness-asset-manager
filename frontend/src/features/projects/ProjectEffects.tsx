@@ -75,7 +75,7 @@ export function ProjectUserImport({ asset, inventory, registry, initiallyOpen = 
         </form>
       ) : null}
       {review ? <ProjectActionDialog option={review} inventory={inventory} writer={projectEffectWriter}
-        projects={registry.projects} expectedSourceId={asset.pin?.sourceId} onClose={() => setReview(undefined)}
+        projects={registry.projects} expectedSourceId={asset.pin?.sourceId} previewOnOpen onClose={() => setReview(undefined)}
         restoreFocus={() => reviewTrigger.current?.focus()} /> : null}
     </div>
   );

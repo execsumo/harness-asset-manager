@@ -177,6 +177,17 @@
     white-space: nowrap;
   }
 
+  .matrix-project-copy {
+    display: grid;
+    justify-items: center;
+    gap: var(--space-1);
+    padding-block: var(--space-1);
+  }
+
+  .matrix-project-sync {
+    padding-inline: var(--space-2);
+  }
+
   .matrix-project-cell {
     display: inline-flex;
     align-items: center;
