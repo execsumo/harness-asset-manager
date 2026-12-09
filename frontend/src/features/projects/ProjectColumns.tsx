@@ -575,6 +575,7 @@ export function ProjectOnlyMatrixRow({ model, entry, harnessCount, selection }: 
             <button type="button" className="project-asset-link matrix-table__name-text"
               onClick={(event) => model.openCopy(first, event.currentTarget)}>{entry.slug}</button>
           ) : <span className="matrix-table__name-text">{entry.slug}</span>}
+          {model.family === "skills" && <span className="matrix-table__tag-pill matrix-table__tag-pill--unlabeled">Unlabeled</span>}
         </div>
         <OverflowTooltipText as="p" className="matrix-table__description">
           {entry.description ?? copy.columns.projectOnlyDescription(entry.projects.map(({ name }) => name))}

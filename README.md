@@ -326,7 +326,7 @@ harness table for your attention.
 
 ### Skills
 
-Use Skills as shared local packages instead of maintaining separate copies per harness.
+Use Skills as shared local packages instead of maintaining separate copies per harness. Select **Unlabeled** above the matrix to find skills without labels. Stars don’t count as labels.
 
 Typical flow:
 

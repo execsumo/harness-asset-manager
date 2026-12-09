@@ -1,4 +1,5 @@
 import { extractAssetTagCounts, matchesAssetTags } from "../../../components/tags/tag-counts";
+import { tagIdentity } from "../../../components/tags/tag-identity";
 import { skillStatusConcept } from "../../../lib/product-language";
 import { agentLabel, type AgentLabelSource } from "../../../lib/agent-label";
 import type { HarnessCellState, HarnessColumn, SkillListRow, SkillsWorkspaceData } from "./types";
@@ -20,6 +21,7 @@ export interface SkillsFilters {
   harness?: string | null;
   /** Restrict to rows matching any of these tags (OR within tags). */
   tags?: string[] | null;
+  unlabeled?: boolean;
   /** Restrict to rows matching any of these agents (OR within agents). */
   agents?: string[] | null;
 }
@@ -74,7 +76,7 @@ export function filterSkills(data: SkillsWorkspaceData | null, filters: SkillsFi
     (row) =>
       matchesSearch(row, filters.search, filters.status === "untracked" ? ["found"] : ["enabled", "disabled", "found"]) &&
       matchesHarness(row, filters.harness) &&
-      matchesTags(row, filters.tags) &&
+      matchesLabels(row, filters) &&
       matchesAgents(row, filters.agents),
   );
 
@@ -97,8 +99,20 @@ export function filterSkills(data: SkillsWorkspaceData | null, filters: SkillsFi
   });
 }
 
-function matchesTags(row: SkillListRow, tags: string[] | null | undefined): boolean {
-  return matchesAssetTags(row, tags);
+function matchesLabels(row: SkillListRow, { tags, unlabeled }: SkillsFilters): boolean {
+  if (!unlabeled) return matchesAssetTags(row, tags);
+  return isUnlabeledSkill(row) || (Boolean(tags?.length) && matchesAssetTags(row, tags));
+}
+
+export function skillLabels(row: Pick<SkillListRow, "tags">): string[] {
+  return (row.tags ?? []).filter((tag) => {
+    const identity = tagIdentity(tag);
+    return identity && identity !== "starred";
+  });
+}
+
+export function isUnlabeledSkill(row: Pick<SkillListRow, "tags">): boolean {
+  return skillLabels(row).length === 0;
 }
 
 function matchesAgents(row: SkillListRow, agents: string[] | null | undefined): boolean {
