@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import { type ProjectEffectRequest, type ProjectPreferenceKey } from "./actions";
+import { userImportRequest, type ProjectEffectRequest, type ProjectPreferenceKey, type ProjectUserImportRequest } from "./actions";
 import { projectEffectWriter } from "./api";
 import { ProjectActionDialog, ProjectActionPicker } from "./ProjectActions";
 import {
@@ -43,18 +43,13 @@ export function ProjectUserImport({ asset, inventory, registry, initiallyOpen = 
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   const [slug, setSlug] = useState(asset.locator.slug);
-  const [review, setReview] = useState<ProjectEffectRequest>();
+  const [review, setReview] = useState<ProjectUserImportRequest>();
   const trigger = useRef<HTMLButtonElement>(null);
   const reviewTrigger = useRef<HTMLButtonElement>(null);
 
   function startReview() {
     if (!slugRegex.test(slug)) return;
-    setReview({
-      operation: "import_to_user",
-      source: asset.locator,
-      destination: { ...asset.locator, scope: { kind: "user" }, slug },
-      ...(asset.pin ? { revision: asset.pin.revision } : {}),
-    });
+    setReview(userImportRequest(asset, slug));
   }
 
   return (

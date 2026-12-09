@@ -1,7 +1,7 @@
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import "../agents.css";
-import { agentProjectSlug, useProjectColumns } from "../../projects/public";
+import { ProjectBulkActions, useProjectBulkSelection, agentProjectSlug, useProjectColumns } from "../../projects/public";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -200,6 +200,7 @@ export default function AgentsInUsePage() {
   const projectOnly = projectColumns.projectOnly(
     userAgentNames, search, statusFilter !== "all" || harnessParam != null || selectedTags.length > 0,
   );
+  const projectBulk = useProjectBulkSelection(projectColumns, projectOnly);
 
   useEffect(() => {
     setSelectedRefs((current) => {
@@ -532,6 +533,7 @@ export default function AgentsInUsePage() {
           <AgentsMatrixView
             projectColumns={projectColumns}
             projectOnly={projectOnly}
+            projectSelection={projectBulk.selection}
             entries={entries}
             columns={inventory.columns}
             pendingAgentKeys={new Set(pendingRef ? [pendingRef] : [])}
@@ -591,7 +593,9 @@ export default function AgentsInUsePage() {
         }}
       />
 
-      {selectedCount > 0 ? (
+      <ProjectBulkActions bulk={projectBulk} enabled={projectColumns.registry?.userImportWritesAvailable === true}
+        userCount={selectedCount} clearUsers={clearSelected} />
+      {!projectBulk.chosen.length && selectedCount > 0 ? (
         <BulkActionBar
           selectedCount={selectedCount}
           pending={pendingSelectedAction}

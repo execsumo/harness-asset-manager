@@ -15,8 +15,8 @@ import { UiTooltip } from "../../../components/ui/UiTooltip";
 import type { SlashCommandDto, SlashCommandReviewDto, SlashTargetDto } from "../api/types";
 import { useSlashCommandsCopy } from "../i18n";
 import {
-  arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, ProjectColumnCells, ProjectColumnHeaders, ProjectOnlyMatrixRow,
-  type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey,
+  arrangeMatrixRows, isProjectSortKey, matrixSelection, projectMatrixMinWidth, ProjectColumnCells, ProjectColumnHeaders, ProjectOnlyMatrixRow,
+  type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey, type ProjectRowSelection,
 } from "../../projects/public";
 import {
   enabledTargetsForCommand,
@@ -32,6 +32,7 @@ import {
 interface SlashCommandMatrixProps {
   projectColumns?: ProjectColumnsModel;
   projectOnly?: readonly ProjectOnlyEntry[];
+  projectSelection?: ProjectRowSelection;
   entries: SlashCommandInventoryEntry[];
   targets: SlashTargetDto[];
   pendingName: string | null;
@@ -64,6 +65,7 @@ function matrixKeysEqual(left: MatrixSortState["key"], right: MatrixSortState["k
 export function SlashCommandMatrix({
   projectColumns,
   projectOnly = NO_PROJECT_ROWS,
+  projectSelection,
   entries,
   targets,
   pendingName,
@@ -94,14 +96,7 @@ export function SlashCommandMatrix({
     const action = primaryReviewAction(entry.review);
     return action === null || pendingReviewKey !== reviewKey(entry.review.target, entry.review.name, action);
   });
-  const selectedSelectableCount = selectableEntries.filter((entry) => checkedRefs.has(entry.id)).length;
-
-  const toggleAll = () => {
-    const shouldSelect = selectedSelectableCount !== selectableEntries.length;
-    for (const entry of selectableEntries) {
-      if (checkedRefs.has(entry.id) !== shouldSelect) onToggleChecked(entry.id);
-    }
-  };
+  const allSelection = matrixSelection(selectableEntries.map((entry) => entry.id), checkedRefs, onToggleChecked, projectSelection);
 
   function requestSort(key: SlashMatrixSortKey | ProjectSortKey): void {
     setSort((current) => {
@@ -124,9 +119,7 @@ export function SlashCommandMatrix({
         <tr>
           <th className="matrix-table__th matrix-table__th--checkbox">
             <SelectAllCheckbox
-              selectedCount={selectedSelectableCount}
-              totalCount={selectableEntries.length}
-              onToggle={toggleAll}
+              {...allSelection}
               label="visible slash commands"
             />
           </th>
@@ -191,7 +184,7 @@ export function SlashCommandMatrix({
       <tbody>
         {arranged.map((item) => item.kind === "project" && projectColumns ? (
           <ProjectOnlyMatrixRow key={`project:${item.entry.slug}`} model={projectColumns} entry={item.entry}
-            harnessCount={targets.length} />
+            harnessCount={targets.length} selection={projectSelection} />
         ) : item.kind === "user" ? (
           <SlashCommandMatrixRow
             key={item.entry.kind === "managed" ? `managed:${item.entry.command.name}` : `review:${item.entry.review.reviewRef}`}

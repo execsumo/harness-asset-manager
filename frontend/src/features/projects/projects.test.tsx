@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import fixture from "../../../../tests/fixtures/projects/mock-responses.json";
@@ -8,7 +9,7 @@ import { MatrixView } from "../skills/components/matrix/MatrixView";
 import type { HarnessColumn, SkillListRow } from "../skills/model/types";
 import type { ProjectActionPreview } from "./actions";
 import type { ProjectInventory, ProjectRegistry } from "./model";
-import { ProjectConfigRows, skillProjectSlug, useProjectConfigs, useProjectColumns } from "./public";
+import { ProjectBulkActions, ProjectConfigRows, skillProjectSlug, useProjectBulkSelection, useProjectConfigs, useProjectColumns } from "./public";
 
 const registry = fixture.registry as ProjectRegistry;
 const [projectA, projectB] = registry.projects;
@@ -53,21 +54,33 @@ function SkillsWithProjects({ rows, search = "", filtersActive = false, onToggle
 }) {
   const model = useProjectColumns("skills");
   const projectOnly = model.projectOnly(new Set(rows.map(skillProjectSlug)), search, filtersActive);
+  const bulk = useProjectBulkSelection(model, projectOnly);
+  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
   return (
     <>
       {model.notices}
       <MatrixView
         projectColumns={model}
         projectOnly={projectOnly}
+        projectSelection={bulk.selection}
         rows={rows}
         harnessColumns={harnessColumns}
-        checkedRefs={new Set()}
+        checkedRefs={checked}
         selectedSkillRef={null}
         pendingToggleKeys={new Set()}
         onOpenSkill={vi.fn()}
-        onToggleChecked={onToggleChecked}
+        onToggleChecked={(ref) => {
+          onToggleChecked(ref);
+          setChecked((current) => {
+            const next = new Set(current);
+            if (!next.delete(ref)) next.add(ref);
+            return next;
+          });
+        }}
         onToggleCell={vi.fn()}
       />
+      <ProjectBulkActions bulk={bulk} enabled={model.registry?.userImportWritesAvailable === true}
+        userCount={checked.size} clearUsers={() => setChecked(new Set())} />
       {model.overlay}
     </>
   );
@@ -170,17 +183,22 @@ describe("project columns in a family matrix", () => {
     expect(copies[1]).toHaveAttribute("data-project-status", "danger");
   });
 
-  it("gives project-only assets their own row, outside User selection", async () => {
+  it("selects project rows with the same header without passing a Project slug to User selection", async () => {
     const { onToggleChecked } = renderSkills({ rows: [userRow("alpha")] });
     const projectOnly = (await screen.findByRole("button", { name: "demo" })).closest("tr") as HTMLElement;
     expect(within(projectOnly).getByText("demo")).toBeVisible();
     expect(within(projectOnly).getByText("In Project A, Project B")).toBeVisible();
     expect(within(within(projectOnly).getAllByRole("cell").at(-1)!).getByRole("link", { name: "Import settings" }))
       .toHaveAttribute("href", "/settings#projects");
-    expect(within(projectOnly).queryByRole("checkbox")).not.toBeInTheDocument();
+    const checkbox = within(projectOnly).getByRole("checkbox", { name: "Select project asset demo" });
+    expect(checkbox).not.toBeChecked();
     expect(within(projectOnly).queryByRole("button", { name: /^Star/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: /visible skills/ }));
     expect(onToggleChecked).toHaveBeenCalledExactlyOnceWith("shared:alpha");
+    expect(checkbox).toBeChecked();
+    expect(screen.getByRole("link", { name: "Turn on Imports to User" })).toBeVisible();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Deselect all visible skills" }));
+    expect(checkbox).not.toBeChecked();
     expect(within(projectOnly).getByRole("button", { name: "Open demo in Project A (Claude Code)" })).toBeVisible();
     fireEvent.click(within(projectOnly).getByRole("button", { name: "demo" }));
     expect(await screen.findByRole("dialog", { name: "demo · Project" })).toBeVisible();
@@ -462,6 +480,55 @@ describe("project column writes", () => {
     ]);
   });
 
+  it("reviews different project sources together and only applies previews that passed", async () => {
+    const demo = fixture.pinnedInventory.items[0];
+    const second = { ...demo, locator: { ...demo.locator, slug: "second" }, relativePath: ".claude/skills/second" };
+    const alternative = { ...demo, locator: { ...demo.locator, scope: { kind: "project", projectId: projectB.id } } };
+    const third = { ...second, locator: { ...second.locator, slug: "third" }, relativePath: ".claude/skills/third" };
+    const token = fixture.installPreview.token;
+    const writes = vi.fn<FetchHandler>(async (input, init) => {
+      const path = String(input);
+      const { source, destination } = JSON.parse(String(init?.body));
+      if (path.endsWith("/preview") && source.slug === "second") return errorJson("Destination already occupied", { status: 409 });
+      if (path.endsWith("/preview")) return okJson({ ...fixture.installPreview,
+        operation: "import_to_user", effect: "create", destination, destinationPath: `/example/user/skills/${destination.slug}`, pin: demo.pin });
+      if (path.endsWith("/apply")) return okJson({ affected: [{ locator: destination, resultingDigest: demo.pin.installedDigest }] });
+      throw new Error(`Unexpected request ${path}`);
+    });
+    renderSkills({ rows: [userRow("alpha")], projects: { userImportWritesAvailable: true }, handle: async (input, init) => {
+      if (init?.method === "POST") return writes(input, init);
+      if (String(input) === inventoryPath(projectA.id)) return okJson({ ...inventoryA, items: [demo, second, third] });
+      if (String(input) === inventoryPath(projectB.id)) return okJson({ ...inventoryB, items: [alternative] });
+    } });
+    const checkbox = await screen.findByRole("checkbox", { name: "Select project asset demo" });
+    fireEvent.keyDown(checkbox, { key: " " });
+    expect(checkbox).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select all visible skills" })).toHaveAttribute("aria-checked", "mixed");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select project asset second" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select project asset third" }));
+    fireEvent.click(screen.getByRole("button", { name: "Adopt project assets (3)" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Adopt project assets" }));
+    fireEvent.change(dialog.getByRole("combobox", { name: "Source for demo" }), { target: { value: "1" } });
+    fireEvent.change(dialog.getByRole("textbox", { name: "User slug for demo" }), { target: { value: "chosen" } });
+    expect(writes).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole("button", { name: "Review 3 assets" }));
+    expect(await dialog.findByText("/example/user/skills/chosen")).toBeVisible();
+    expect(dialog.getByText(/Destination already occupied/)).toBeVisible();
+    expect(writes.mock.calls.map(([path]) => path)).toEqual([
+      `${resourceB}/import-to-user/preview`, `/api/projects/${projectA.id}/import-to-user/preview`,
+      `/api/projects/${projectA.id}/import-to-user/preview`,
+    ]);
+    fireEvent.click(dialog.getByRole("button", { name: "Adopt 2 assets" }));
+    expect(await dialog.findByText("Adopted 2 assets into your User library.")).toBeVisible();
+    expect(writes).toHaveBeenCalledTimes(5);
+    expect(JSON.parse(String(writes.mock.calls[3][1]?.body))).toEqual({ token, confirmed: true, source: alternative.locator,
+      destination: { ...alternative.locator, scope: { kind: "user" }, slug: "chosen" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Done" }));
+    expect(checkbox).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select project asset third" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select project asset second" })).toBeChecked();
+  });
+
   it("imports a clean project copy into the User library only after review", async () => {
     const source = fixture.pinnedInventory.items[0].locator;
     const destination = { ...source, scope: { kind: "user" }, slug: "project-demo" };
@@ -485,7 +552,7 @@ describe("project column writes", () => {
     expect(active).toHaveTextContent(/^Adopt$/);
     expect(row).not.toHaveTextContent("Project only");
     expect(action).toHaveClass("action-pill--accent");
-    expect(within(row).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(within(row).getByRole("checkbox", { name: "Select project asset demo" })).toBeVisible();
     fireEvent.click(action);
     fireEvent.change(screen.getByRole("textbox", { name: "User slug" }), { target: { value: "project-demo" } });
     fireEvent.click(screen.getByRole("button", { name: "Review import" }));

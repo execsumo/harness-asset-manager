@@ -1,11 +1,21 @@
 import type { components } from "../../api/generated";
-import type { ProjectInventory } from "./model";
+import type { ProjectAsset, ProjectInventory } from "./model";
 
 type Schema = components["schemas"];
 export type ProjectActionRequest = (Schema["AssetPreviewRequest"] & {
   operation: "install" | "update" | "resync";
 }) | Schema["PreferencePreviewRequest"] | Schema["UserImportPreviewRequest"];
 export type ProjectEffectRequest = Extract<ProjectActionRequest, { operation: "import_to_user" | "copy_preferences" }>;
+export type ProjectUserImportRequest = Extract<ProjectEffectRequest, { operation: "import_to_user" }>;
+
+export function userImportRequest(asset: ProjectAsset, slug: string): ProjectUserImportRequest {
+  return {
+    operation: "import_to_user",
+    source: asset.locator,
+    destination: { ...asset.locator, scope: { kind: "user" }, slug },
+    ...(asset.pin ? { revision: asset.pin.revision } : {}),
+  };
+}
 export type ProjectActionPreview = Schema["AssetPreview"] | Schema["PreferencePreview"];
 export type ProjectActionLocator = ProjectActionRequest["destination"];
 export type ProjectPreferenceKey = Schema["PreferenceLocator"]["keys"][number];

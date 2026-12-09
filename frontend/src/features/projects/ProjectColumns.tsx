@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, Folder, Plus, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { CardSelectCheckbox } from "../../components/cards/CardSelectCheckbox";
 import { MatrixHarnessIcon } from "../../components/matrix";
 import { OverflowTooltipText } from "../../components/ui/OverflowTooltipText";
 import { UiTooltip } from "../../components/ui/UiTooltip";
@@ -73,7 +74,7 @@ function copyStatus(asset: ProjectAsset): { tone: "warning" | "danger"; label: s
   return null;
 }
 
-function canImportCopy({ asset, inventory }: ProjectCopy) {
+export function canImportCopy({ asset, inventory }: ProjectCopy) {
   return !inventory.recoveryRequired && (asset.localStatus === "unmanaged" || asset.localStatus === "pinned");
 }
 
@@ -528,14 +529,34 @@ function ProjectCell({ model, column, slug, installable }: {
   );
 }
 
-/**
- * A row for an asset that exists only in projects. Its User harness cells are
- * empty and it carries no checkbox, so User bulk actions never include it.
- */
-export function ProjectOnlyMatrixRow({ model, entry, harnessCount }: {
+export interface ProjectRowSelection {
+  selectable: ReadonlySet<string>;
+  checked: ReadonlySet<string>;
+  toggle: (slug: string) => void;
+}
+
+export function matrixSelection(
+  userIds: readonly string[], userChecked: ReadonlySet<string>, toggleUser: (id: string) => void,
+  projects?: ProjectRowSelection,
+) {
+  const selectedCount = userIds.filter((id) => userChecked.has(id)).length + (projects?.checked.size ?? 0);
+  const totalCount = userIds.length + (projects?.selectable.size ?? 0);
+  return {
+    selectedCount, totalCount,
+    onToggle: () => {
+      const select = selectedCount !== totalCount;
+      for (const id of userIds) if (userChecked.has(id) !== select) toggleUser(id);
+      if (projects) for (const slug of projects.selectable) if (projects.checked.has(slug) !== select) projects.toggle(slug);
+    },
+  };
+}
+
+/** Project rows share the matrix selection controls but never pass refs to User mutations. */
+export function ProjectOnlyMatrixRow({ model, entry, harnessCount, selection }: {
   model: ProjectColumnsModel;
   entry: ProjectOnlyEntry;
   harnessCount: number;
+  selection?: ProjectRowSelection;
 }) {
   const copy = useProjectsCopy();
   const copies = entry.projects.flatMap(({ id }) => model.copies(entry.slug, id));
@@ -543,7 +564,11 @@ export function ProjectOnlyMatrixRow({ model, entry, harnessCount }: {
   const source = copies.find(canImportCopy);
   return (
     <tr className="matrix-table__row matrix-table__row--project-only">
-      <td className="matrix-table__cell matrix-table__cell--checkbox" />
+      <td className="matrix-table__cell matrix-table__cell--checkbox">
+        {selection ? <CardSelectCheckbox checked={selection.checked.has(entry.slug)}
+          disabled={!selection.selectable.has(entry.slug)} label={`Select project asset ${entry.slug}`}
+          onToggle={() => selection.toggle(entry.slug)} /> : null}
+      </td>
       <td className="matrix-table__cell matrix-table__cell--identity">
         <div className="matrix-table__name-row">
           {first ? (

@@ -37,7 +37,7 @@ import { pendingToggleHarnessesForSkill } from "../model/pending";
 import { useSkillsWorkspaceController } from "../model/use-skills-workspace-controller";
 import { skillStatusConcept } from "../../../lib/product-language";
 import { useDisplayPreferences } from "../../settings/public";
-import { skillProjectSlug, useProjectColumns } from "../../projects/public";
+import { ProjectBulkActions, useProjectBulkSelection, skillProjectSlug, useProjectColumns } from "../../projects/public";
 
 const STATUS_VALUES: SkillsStatusFilter[] = ["all", "enabled", "all-harnesses", "off", "untracked", "archived"];
 
@@ -399,6 +399,12 @@ export default function SkillsWorkspacePage() {
     filters.search,
     statusFilter !== "all" || harnessParam != null || selectedTags.length > 0 || selectedAgents.length > 0,
   );
+  const projectBulk = useProjectBulkSelection(projectColumns, projectOnly);
+
+  function clearUserSelection() {
+    onClearMultiSelect();
+    setSelectedUntrackedRefs(new Set());
+  }
 
   return (
     <>
@@ -499,6 +505,7 @@ export default function SkillsWorkspacePage() {
           <MatrixView
             projectColumns={projectColumns}
             projectOnly={projectOnly}
+            projectSelection={projectBulk.selection}
             rows={sortedRows}
             harnessColumns={data.harnessColumns}
             checkedRefs={checkedRefs}
@@ -532,14 +539,13 @@ export default function SkillsWorkspacePage() {
 
       {projectColumns.overlay}
 
-      {selectedCount > 0 ? (
+      <ProjectBulkActions bulk={projectBulk} enabled={projectColumns.registry?.userImportWritesAvailable === true}
+        userCount={selectedCount} clearUsers={clearUserSelection} />
+      {!projectBulk.chosen.length && selectedCount > 0 ? (
         <BulkActionBar
           selectedCount={selectedCount}
           pending={multiSelectPending ?? pendingUntrackedAction}
-          onClear={() => {
-            onClearMultiSelect();
-            setSelectedUntrackedRefs(new Set());
-          }}
+          onClear={clearUserSelection}
           showHarnessActions={selectedManagedCount > 0 && statusFilter !== "archived"}
           onEnableAll={onMultiSelectEnableAll}
           onDisableAll={onMultiSelectDisableAll}
