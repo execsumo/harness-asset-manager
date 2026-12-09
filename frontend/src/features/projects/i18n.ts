@@ -16,7 +16,6 @@ const englishProjectsCopy = {
     loading: (project: string) => `Loading ${project}`,
     unavailable: (project: string, reason: string) => `${project}: ${reason}`,
     noHarness: (project: string) => `No enabled harness in ${project} supports this asset type`,
-    projectOnly: "Project only",
     projectOnlyDescription: (projects: string[]) => `In ${projects.join(", ")}`,
     adopt: "Adopt",
     adoptFrom: (slug: string, project: string, harness: string) => `Adopt ${slug} from ${project} (${harness}) into the User library`,

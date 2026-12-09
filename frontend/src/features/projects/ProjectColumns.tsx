@@ -557,16 +557,13 @@ export function ProjectOnlyMatrixRow({ model, entry, harnessCount }: {
       <ProjectColumnCells model={model} slug={entry.slug} installable={false} />
       <td className="matrix-table__cell matrix-table__cell--compact" />
       <td className="matrix-table__cell matrix-table__cell--coverage">
-        <div className="matrix-project-only-actions">
-          <span className="matrix-project-only">{copy.columns.projectOnly}</span>
-          {source ? model.registry?.userImportWritesAvailable ? (
-            <button type="button" className="action-pill action-pill--accent permission-adopt-btn"
-              aria-label={copy.columns.adoptFrom(entry.slug, source.project.name, projectHarnessLabels[source.target.harness])}
-              onClick={(event) => model.openCopy(source, event.currentTarget, true)}>{copy.columns.adopt}</button>
-          ) : (
-            <Link className="project-notice__action" to={PROJECT_SETTINGS_PATH}>{copy.columns.importSettings}</Link>
-          ) : null}
-        </div>
+        {source ? model.registry?.userImportWritesAvailable ? (
+          <button type="button" className="action-pill action-pill--accent permission-adopt-btn"
+            aria-label={copy.columns.adoptFrom(entry.slug, source.project.name, projectHarnessLabels[source.target.harness])}
+            onClick={(event) => model.openCopy(source, event.currentTarget, true)}>{copy.columns.adopt}</button>
+        ) : (
+          <Link className="project-notice__action" to={PROJECT_SETTINGS_PATH}>{copy.columns.importSettings}</Link>
+        ) : null}
       </td>
     </tr>
   );

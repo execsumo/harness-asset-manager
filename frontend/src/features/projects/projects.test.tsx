@@ -142,7 +142,6 @@ describe("project columns in a family matrix", () => {
     expect(pinned).not.toHaveAttribute("data-project-status");
     expect(modified).toHaveAttribute("data-project-status", "warning");
     expect(bodyRows()).toHaveLength(1);
-    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
   });
 
   it("matches a Skill by its folder slug, not its display name", async () => {
@@ -150,7 +149,6 @@ describe("project columns in a family matrix", () => {
     const copyA = await screen.findByRole("button", { name: "Open demo in Project A (Claude Code)" });
     expect(copyA.closest("tr")).toHaveTextContent("Demo Skill");
     expect(bodyRows()).toHaveLength(1);
-    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
   });
 
   it("shows one logo per harness root that holds the same slug", async () => {
@@ -174,7 +172,7 @@ describe("project columns in a family matrix", () => {
 
   it("gives project-only assets their own row, outside User selection", async () => {
     const { onToggleChecked } = renderSkills({ rows: [userRow("alpha")] });
-    const projectOnly = (await screen.findByText("Project only")).closest("tr") as HTMLElement;
+    const projectOnly = (await screen.findByRole("button", { name: "demo" })).closest("tr") as HTMLElement;
     expect(within(projectOnly).getByText("demo")).toBeVisible();
     expect(within(projectOnly).getByText("In Project A, Project B")).toBeVisible();
     expect(within(within(projectOnly).getAllByRole("cell").at(-1)!).getByRole("link", { name: "Import settings" }))
@@ -195,7 +193,7 @@ describe("project columns in a family matrix", () => {
         ...inventoryB, items: [{ ...changedAsset, description: "Reviews diffs before merge" }],
       }) : undefined,
     });
-    const row = (await screen.findByText("Project only")).closest("tr") as HTMLElement;
+    const row = (await screen.findByRole("button", { name: "demo" })).closest("tr") as HTMLElement;
     expect(await within(row).findByText("Reviews diffs before merge")).toBeVisible();
     expect(within(row).queryByText(/^In Project/)).not.toBeInTheDocument();
   });
@@ -204,16 +202,16 @@ describe("project columns in a family matrix", () => {
     const { unmount } = renderSkills({ rows: [userRow("alpha")], search: "zzz" });
     expect(await screen.findByRole("button", { name: "Sort by Project A" })).toBeVisible();
     await waitFor(() => expect(screen.getAllByRole("img", { name: /^alpha is not in Project/ })).toHaveLength(2));
-    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
+    expect(bodyRows()).toHaveLength(1);
     unmount();
 
     const filtered = renderSkills({ rows: [userRow("alpha")], filtersActive: true });
     await waitFor(() => expect(screen.getAllByRole("img", { name: /^alpha is not in Project/ })).toHaveLength(2));
-    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
+    expect(bodyRows()).toHaveLength(1);
     filtered.unmount();
 
     renderSkills({ rows: [userRow("alpha")], search: "DEM" });
-    expect(await screen.findByText("Project only")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "demo" })).toBeVisible();
   });
 
   it("renders non-actionable empty cells as plain text with one label while project writes are off", async () => {
@@ -259,12 +257,12 @@ describe("project columns in a family matrix", () => {
     });
     expect(await screen.findByRole("button", { name: "Sort by Empty checkout" })).toBeVisible();
     expect(await screen.findByRole("img", { name: /^demo is not in Empty checkout/ })).toBeVisible();
-    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
+    expect(bodyRows()).toHaveLength(1);
   });
 
   it("sorts by presence in a project column, then by name", async () => {
     renderSkills({ rows: [userRow("alpha"), userRow("zeta")] });
-    await screen.findByText("Project only");
+    await screen.findByRole("button", { name: "demo" });
     const names = () => bodyRows().map((row) => within(row).getAllByText(/^(alpha|demo|zeta)$/)[0].textContent);
     expect(names()).toEqual(["alpha", "demo", "zeta"]);
     fireEvent.click(screen.getByRole("button", { name: "Sort by Project A" }));
@@ -426,7 +424,7 @@ describe("project column writes", () => {
   it("does not offer installs from a project-only row", async () => {
     renderSkills({ rows: [], projects: { ...transferRegistry, projects: [projectA, projectB] },
       handle: async (input) => String(input) === inventoryPath(projectB.id) ? okJson(emptyInventory(projectB.id, "claude")) : undefined });
-    expect(await screen.findByText("Project only")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "demo" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Install/ })).not.toBeInTheDocument();
     expect(screen.getByRole("img", { name: "demo is not in Project B" })).toBeVisible();
   });
@@ -486,10 +484,11 @@ describe("project column writes", () => {
       projects: { userImportWritesAvailable: true },
       handle: async (input, init) => init?.method === "POST" ? writes(input, init) : undefined,
     });
-    const row = (await screen.findByText("Project only")).closest("tr") as HTMLElement;
+    const row = (await screen.findByRole("button", { name: "demo" })).closest("tr") as HTMLElement;
     const active = within(row).getAllByRole("cell").at(-1)!;
     const action = within(active).getByRole("button", { name: "Adopt demo from Project A (Claude Code) into the User library" });
-    expect(action).toHaveTextContent(/^Adopt$/);
+    expect(active).toHaveTextContent(/^Adopt$/);
+    expect(row).not.toHaveTextContent("Project only");
     expect(action).toHaveClass("action-pill--accent");
     expect(within(row).queryByRole("checkbox")).not.toBeInTheDocument();
     fireEvent.click(action);

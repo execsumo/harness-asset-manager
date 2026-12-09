@@ -133,7 +133,7 @@ describe("App shell", () => {
     // One merged row: the User skill and its project copies share the slug.
     const row = project.closest("tr") as HTMLElement;
     expect(within(row).getByRole("button", { name: "Open demo in Project B (Claude Code) — Locally modified" })).toBeVisible();
-    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^Open demo in Project/ }).every((button) => button.closest("tr") === row)).toBe(true);
     expect(screen.queryByRole("combobox", { name: "Workspace" })).not.toBeInTheDocument();
     fireEvent.click(within(row).getByText("demo"));
     const userBody = await screen.findByRole("textbox", { name: "Body (SKILL.md)" });
