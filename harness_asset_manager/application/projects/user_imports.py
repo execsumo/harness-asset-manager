@@ -323,6 +323,11 @@ class ProjectUserImports:
         self._mutex = Lock()
         self._previews: dict[UUID, tuple[float, _Preview]] = {}
 
+    def clear_previews(self) -> None:
+        """Require a new review if imports are turned off and later re-enabled."""
+        with self._mutex:
+            self._previews.clear()
+
     def preview(
         self, source: ProjectAssetLocator, destination: UserAsset, *, revision: str | None = None,
     ) -> UserImportPreview:

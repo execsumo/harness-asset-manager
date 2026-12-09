@@ -16,8 +16,9 @@ class CliRuntimeTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "requires native guarded publication")
     def test_project_write_preferences_survive_start_without_restarting_running_daemon(self) -> None:
         with TemporaryDirectory(prefix="harnessam-cli-") as temp_dir:
-            spec = create_fake_home_spec(Path(temp_dir))
-            state_dir = Path(temp_dir) / "runtime-state"
+            root = Path(temp_dir).resolve()  # Guarded imports require direct paths (macOS /var is a symlink).
+            spec = create_fake_home_spec(root)
+            state_dir = root / "runtime-state"
             env = {**os.environ, **spec.env()}
 
             def cli(command: str, *args: str) -> subprocess.CompletedProcess[str]:

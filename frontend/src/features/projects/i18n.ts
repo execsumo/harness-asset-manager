@@ -15,7 +15,10 @@ const englishProjectsCopy = {
     noHarness: (project: string) => `No enabled harness in ${project} supports this asset type`,
     projectOnly: "Project only",
     projectOnlyDescription: (projects: string[]) => `In ${projects.join(", ")}`,
-    selectProjectOnly: "Project-only assets can't be selected for User bulk actions",
+    importToUser: "Import to User",
+    importFrom: (slug: string, project: string, harness: string) => `Import to User: ${slug} from ${project} (${harness})`,
+    importSettings: "Import settings",
+    importsOff: "Check Imports to User in Settings to copy this asset into your User library.",
   },
   notices: {
     label: "Project notices",
@@ -64,8 +67,10 @@ const englishProjectsCopy = {
   },
   writes: {
     heading: "Project writes",
-    subtitle: "Device-local switches for changes HAM makes inside registered checkouts.",
+    subtitle: "Control how HAM copies or changes project assets on this device.",
     checking: "Checking project write settings…",
+    saving: "Saving…",
+    saveFailed: "Could not save the import setting. Try again.",
     unavailableVersion: "Project write settings are unavailable in this version of HAM.",
     retry: "Check again",
     on: "On",

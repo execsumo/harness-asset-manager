@@ -42,9 +42,9 @@ function recoveryResponse(...transactions: ProjectRecoveryTransaction[]) {
 
 type FetchHandler = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-function renderSettings(handler: FetchHandler, route = "/settings") {
+function renderSettings(handler: FetchHandler, route = "/settings", settings = () => writeSettings) {
   const fetchMock = vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
-    if (path === "/api/projects/write-settings") return okJson(writeSettings);
+    if (path === "/api/projects/write-settings") return okJson(settings());
     if (String(path).endsWith("/recovery")) return recoveryResponse();
     return handler(path, init);
   });
@@ -132,7 +132,7 @@ describe("Settings → Projects section", () => {
     expect(transfers.getByText("ham project-writes --enable-project-transfers")).toBeVisible();
     const imports = rowOf(writes.getByText("Imports to User"));
     expect(imports.getByText("Restart required")).toBeVisible();
-    expect(imports.getByText("ham stop && ham start")).toBeVisible();
+    expect(imports.getByRole("switch", { name: "Imports to User" })).not.toBeChecked();
     const copies = rowOf(writes.getByText("Preference copies"));
     expect(copies.getByText("On")).toHaveClass("ui-status-badge--success");
     expect(copies.queryByRole("button", { name: /^Copy/ })).not.toBeInTheDocument();
@@ -142,6 +142,37 @@ describe("Settings → Projects section", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("ham project-writes --enable-project-transfers"));
     expect(await screen.findByText("Command copied")).toBeVisible();
     expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
+  });
+
+  it("toggles only imports and refreshes the project capability without a restart", async () => {
+    let enabled = false;
+    let fail = true;
+    const { fetchMock, queryClient } = renderSettings(async (path, init) => {
+      if (path === "/api/projects/write-settings/user-imports" && init?.method === "PUT") {
+        if (fail) return errorJson("Could not save setting", { status: 503 });
+        ({ enabled } = JSON.parse(String(init.body)));
+        return okJson(settings());
+      }
+      return okJson({ ...registry, userImportWritesAvailable: enabled });
+    }, "/settings#projects", settings);
+    function settings() {
+      return { ...writeSettings, userImports: { configured: enabled, available: enabled, reason: enabled ? "available" : "disabled" } };
+    }
+
+    const toggle = await screen.findByRole("switch", { name: "Imports to User" });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(await screen.findByText("Could not save setting")).toBeVisible();
+    expect(toggle).not.toBeChecked();
+    fail = false;
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    await waitFor(() => expect(queryClient.getQueryData(projectKeys.registry)).toMatchObject({ userImportWritesAvailable: true }));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT").map(([path, init]) =>
+      [path, JSON.parse(String(init?.body))])).toEqual([true, true, false].map((value) =>
+        ["/api/projects/write-settings/user-imports", { enabled: value }]));
   });
 
   it("keeps project management available when an older server lacks write settings", async () => {

@@ -177,6 +177,7 @@ describe("project columns in a family matrix", () => {
     const projectOnly = (await screen.findByText("Project only")).closest("tr") as HTMLElement;
     expect(within(projectOnly).getByText("demo")).toBeVisible();
     expect(within(projectOnly).getByText("In Project A, Project B")).toBeVisible();
+    expect(within(projectOnly).getByRole("link", { name: "Import settings" })).toHaveAttribute("href", "/settings#projects");
     expect(within(projectOnly).queryByRole("checkbox")).not.toBeInTheDocument();
     expect(within(projectOnly).queryByRole("button", { name: /^Star/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: /visible skills/ }));
@@ -480,11 +481,13 @@ describe("project column writes", () => {
       throw new Error(`Unexpected request ${path}`);
     });
     renderSkills({
+      rows: [],
       projects: { userImportWritesAvailable: true },
       handle: async (input, init) => init?.method === "POST" ? writes(input, init) : undefined,
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Open demo in Project A (Claude Code)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Import to User" }));
+    const row = (await screen.findByText("Project only")).closest("tr") as HTMLElement;
+    const action = within(row).getByRole("button", { name: "Import to User: demo from Project A (Claude Code)" });
+    fireEvent.click(action);
     fireEvent.change(screen.getByRole("textbox", { name: "User slug" }), { target: { value: "project-demo" } });
     fireEvent.click(screen.getByRole("button", { name: "Review import" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Import to User" }));

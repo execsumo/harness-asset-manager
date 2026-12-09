@@ -25,6 +25,10 @@ from harness_asset_manager.application.projects import (
 )
 from harness_asset_manager.application.projects.registry import registry_path
 from harness_asset_manager.application.projects.transfers import UserAsset
+from harness_asset_manager.application.projects.write_settings import (
+    read_project_write_settings,
+    update_project_write_settings,
+)
 from harness_asset_manager.application.skills.marketplace import MarketplaceCatalog
 from harness_asset_manager.atomic_files import file_lock
 from harness_asset_manager.errors import MutationError
@@ -188,7 +192,9 @@ class ProjectEffectRoutesTests(unittest.IsolatedAsyncioTestCase):
 
         for action in ("import-to-user/preview", "import-to-user/apply", "copy-preferences/preview", "copy-preferences/apply"):
             self.assertIn(f"/api/projects/{{project_id}}/{action}", self.app.openapi()["paths"])
-            self.assertNotIn(f"/api/projects/{{project_id}}/{action}", default.openapi()["paths"])
+            # Import routes are mounted but gated at request time; preference copies stay launch-gated.
+            self.assertEqual(f"/api/projects/{{project_id}}/{action}" in default.openapi()["paths"],
+                             action.startswith("import-to-user/"))
             await self.request(action, {}, app=default, status=404)
             for client, headers in (
                 (("192.0.2.1", 443), {"Authorization": "Bearer fixture-token"}),
@@ -210,6 +216,50 @@ class ProjectEffectRoutesTests(unittest.IsolatedAsyncioTestCase):
         await self.request("inventory/claude/agents", app=unsupported, method="GET")
         error = await self.request("import-to-user/preview", self.import_body(), app=unsupported, status=503)
         self.assertEqual(error["code"], "capability_unavailable")
+
+    async def test_local_import_switch_is_live_and_invalidates_outstanding_reviews(self) -> None:
+        app = self.make_app(imports=False)
+        source = self.put(self.root_a / ".claude/agents/test.md", _AGENT)
+        body = self.import_body()
+        paths = self.container.paths
+        update_project_write_settings(paths, {"enable_project_preference_copies": True})
+
+        async def switch(value, *, status=200, **kwargs):
+            return await self.request("user-imports", {"enabled": value}, project="write-settings", method="PUT",
+                                      app=app, status=status, **kwargs)
+
+        await self.request("import-to-user/preview", body, app=app, status=404)
+        await switch(True, status=403, headers={"Tailscale-User-Login": "fixture@example.invalid"})
+        await switch(True, status=403, headers={"Origin": "https://outside.example.invalid"})
+        await switch("true", status=422)
+        self.assertFalse(read_project_write_settings(paths).enable_project_user_imports)
+
+        enabled = await switch(True)
+        self.assertEqual(enabled["userImports"], {"configured": True, "available": True, "reason": "available"})
+        listing = await self.request("", project="", method="GET", app=app)
+        self.assertTrue(listing["userImportWritesAvailable"])
+        self.assertTrue(listing["preferenceCopyWritesAvailable"])
+        self.assertFalse(listing["transferWritesAvailable"])
+        self.assertTrue(read_project_write_settings(paths).enable_project_user_imports)
+
+        review = await self.request("import-to-user/preview", body, app=app)
+        apply = self.apply_body(body, review)
+        disabled = await switch(False)
+        self.assertEqual(disabled["userImports"], {"configured": False, "available": False, "reason": "disabled"})
+        await self.request("import-to-user/apply", apply, app=app, status=404)
+        self.assertFalse(read_project_write_settings(paths).enable_project_user_imports)
+        self.assertTrue(read_project_write_settings(paths).enable_project_preference_copies)
+
+        await switch(True)
+        refused = await self.request("import-to-user/apply", apply, app=app, status=409)
+        self.assertEqual(refused["code"], "stale_preview")
+        destination = self.container.agents_store.path_for("test")
+        self.assertFalse(destination.exists())
+        fresh = await self.request("import-to-user/preview", body, app=app)
+        await self.request("import-to-user/apply", self.apply_body(body, fresh), app=app)
+        self.assertEqual(destination.read_bytes(), _AGENT)
+        self.assertEqual(source.read_bytes(), _AGENT)
+        self.assertFalse((self.spec.home / ".claude/agents/test.md").exists())
 
     async def test_all_import_families_publish_canonical_only(self) -> None:
         self.put(self.spec.home / ".claude/agents/unrelated.md", _AGENT)

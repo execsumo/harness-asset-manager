@@ -70,8 +70,11 @@ def _effects(request: Request, container: StableProjectStore) -> ProjectEffects:
 Effects = Annotated[ProjectEffects, Depends(_effects)]
 
 
-def _imports(effects: Effects) -> ProjectUserImports:
-    if effects.imports is None:
+def _imports(request: Request, container: StableProjectStore) -> ProjectUserImports:
+    if not request.app.state.project_write_options.enable_project_user_imports:
+        raise MutationError("Project-to-User imports are turned off in Settings.", 404, code="capability_disabled")
+    effects = project_effects_for(request, container)
+    if effects is None or effects.imports is None:
         raise MutationError("Project-to-User imports are unavailable in this configuration.", 503, code="capability_unavailable")
     return effects.imports
 

@@ -270,9 +270,11 @@ Project write capabilities are local and off by default. Run `ham project-writes
 | Import a Project asset into the User library | `--enable-project-user-imports` | `--disable-project-user-imports` |
 | Edit the supported Project preferences or copy them between supported scopes | `--enable-project-preference-copies` | `--disable-project-preference-copies` |
 
-Saved settings take effect on a fresh launch. If the background instance is already running, use `ham stop && ham start`. **Settings → Projects → Project writes** shows each capability as On, Off, or Restart required, with the command to run.
+CLI changes take effect on a fresh launch. If the background instance is already running, use `ham stop && ham start`. To turn on imports without a restart, open the local Web UI and switch on **Settings → Projects → Project writes → Imports to User**. The switch saves the same device-local setting as `ham project-writes --enable-project-user-imports`.
 
-To install a User asset into a project, select the empty cell in that asset's row and project column; the install form starts with the User copy selected, and you can switch to another project as the source. Capture the revision. For installs, preference copies, and imports, review the preview and verify the destination before selecting **Apply change**. **Import to User** requires an unused slug. Enable the imported asset on a harness separately.
+On **Skills**, **Agents**, or **Slash Commands**, select **Import to User** on a **Project only** row. To import from a specific project or harness instead, open that copy's cell and select **Import to User** there. Choose an unused User slug, review the preview and destination, and select **Apply change**. HAM copies the asset into your User library without changing the project or enabling the asset on a harness.
+
+To install a User asset into a project, select the empty cell in that asset's row and project column. The install form starts with the User copy selected, and you can switch to another project as the source. Capture the revision, then review the preview and destination before selecting **Apply change**. Review the preview and destination for preference copies, too.
 
 If a registered checkout moves, use **Relink** in **Settings → Projects** and enter the new path to the original checkout. Use **Add project** for a different clone or worktree. An interrupted Project write shows a notice on the family pages; the **Project recovery** panel under that project in **Settings → Projects** lists the affected paths and confirms recovery when offered. The panel provides guidance when manual recovery is required.
 

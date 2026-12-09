@@ -35,12 +35,13 @@ export function ProjectPreferenceCopies({ inventory, target, registry }: {
   return <ProjectActionPicker options={options} inventory={inventory} projects={registry.projects} writer={projectEffectWriter} />;
 }
 
-export function ProjectUserImport({ asset, inventory, registry }: {
+export function ProjectUserImport({ asset, inventory, registry, initiallyOpen = false }: {
   asset: ProjectAsset;
   inventory: ProjectAssetsInventory;
   registry: ProjectRegistry;
+  initiallyOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const [slug, setSlug] = useState(asset.locator.slug);
   const [review, setReview] = useState<ProjectEffectRequest>();
   const trigger = useRef<HTMLButtonElement>(null);

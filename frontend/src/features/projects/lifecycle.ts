@@ -1,6 +1,7 @@
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
-import { ApiError, errorMessage, fetchJson, postJson } from "../../api/http";
+import { ApiError, errorMessage, fetchJson, postJson, putJson } from "../../api/http";
+import type { components } from "../../api/generated";
 import { isProjectRemote, PROJECT_REMOTE_MESSAGE } from "./api";
 import { projectKeys, type Project, type ProjectRegistry } from "./model";
 
@@ -20,17 +21,8 @@ interface ProjectRecovery {
   guidance: string | null;
 }
 
-interface WriteCapability {
-  configured: boolean;
-  available: boolean;
-  reason: "available" | "disabled" | "restart_required" | "unavailable";
-}
-
-interface ProjectWriteSettings {
-  transfers: WriteCapability;
-  userImports: WriteCapability;
-  preferenceCopies: WriteCapability;
-}
+type ProjectWriteSettings = components["schemas"]["ProjectWriteSettings"];
+const writeSettingsKey = ["project", "write-settings"] as const;
 
 function projectResource(projectId: string) {
   return `/projects/${encodeURIComponent(projectId)}`;
@@ -86,13 +78,30 @@ export async function confirmProjectRecovery(client: QueryClient, projectId: str
 
 export function useProjectWriteSettings() {
   return useQuery({
-    queryKey: ["project", "write-settings"],
+    queryKey: writeSettingsKey,
     queryFn: async ({ signal }) => {
-      const settings = await fetchJson<ProjectWriteSettings>("/projects/write-settings", { signal });
-      if (!settings?.transfers || !settings.userImports || !settings.preferenceCopies) {
-        throw new Error("The server returned an invalid project write settings response.");
-      }
-      return settings;
+      return checkedWriteSettings(await fetchJson<ProjectWriteSettings>("/projects/write-settings", { signal }));
+    },
+  });
+}
+
+function checkedWriteSettings(settings: ProjectWriteSettings) {
+  if (!settings?.transfers || !settings.userImports || !settings.preferenceCopies) {
+    throw new Error("The server returned an invalid project write settings response.");
+  }
+  return settings;
+}
+
+export function useSetProjectUserImports() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (enabled: boolean) => checkedWriteSettings(
+      await putJson<ProjectWriteSettings>("/projects/write-settings/user-imports", { enabled }),
+    ),
+    onSuccess: async (settings) => {
+      await client.cancelQueries({ queryKey: writeSettingsKey });
+      client.setQueryData(writeSettingsKey, settings);
+      await client.invalidateQueries({ queryKey: projectKeys.registry, exact: true });
     },
   });
 }

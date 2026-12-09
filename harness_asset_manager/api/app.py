@@ -126,7 +126,7 @@ def _project_transfer_provider() -> Callable[[BackendContainer], ProjectTransfer
 
 
 def _project_effect_provider(
-    *, imports_enabled: bool, preferences_enabled: bool,
+    *, preferences_enabled: bool,
 ) -> Callable[[BackendContainer], ProjectEffects | None]:
     lock = threading.Lock()
     bound_container: BackendContainer | None = None
@@ -144,7 +144,7 @@ def _project_effect_provider(
                 storage = PublicationStorage(registry.parent)
                 effects = ProjectEffects(
                     storage,
-                    build_user_imports(container, registry.parent) if imports_enabled else None,
+                    build_user_imports(container, registry.parent),
                     build_preference_copies(container, storage) if preferences_enabled else None,
                 )
             bound_container = container
@@ -211,16 +211,13 @@ def create_app(
         app.state.get_project_transfers(container)
         app.include_router(project_transfers.router)
         app.include_router(project_editing.asset_write_router)
+    app.state.get_project_effects = _project_effect_provider(preferences_enabled=enable_project_preference_copies)
     if enable_project_user_imports or enable_project_preference_copies:
-        app.state.get_project_effects = _project_effect_provider(
-            imports_enabled=enable_project_user_imports, preferences_enabled=enable_project_preference_copies,
-        )
         app.state.get_project_effects(container)
-        if enable_project_user_imports:
-            app.include_router(project_effects.import_router)
-        if enable_project_preference_copies:
-            app.include_router(project_effects.preference_router)
-            app.include_router(project_editing.preference_write_router)
+    app.include_router(project_effects.import_router)
+    if enable_project_preference_copies:
+        app.include_router(project_effects.preference_router)
+        app.include_router(project_editing.preference_write_router)
     app.include_router(settings.router)
     app.include_router(skills.router)
     app.include_router(slash_commands.router)

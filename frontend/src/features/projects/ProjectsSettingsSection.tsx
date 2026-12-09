@@ -8,11 +8,12 @@ import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { MatrixHarnessIcon } from "../../components/matrix";
 import { useToast } from "../../components/Toast";
+import { ToggleSwitch } from "../../components/ToggleSwitch";
 import { StatusBadge, type StatusBadgeTone } from "../../components/ui/StatusBadge";
 import { UiTooltip } from "../../components/ui/UiTooltip";
 import { isProjectRemote, PROJECT_REMOTE_MESSAGE, useChangeProjectRegistry, useProjectRegistry } from "./api";
 import { useProjectsCopy } from "./i18n";
-import { canRelinkProject, projectLifecycleMessage, useProjectWriteSettings } from "./lifecycle";
+import { canRelinkProject, projectLifecycleMessage, useProjectWriteSettings, useSetProjectUserImports } from "./lifecycle";
 import {
   PROJECT_SETTINGS_ANCHOR, projectHarnessLabels, projectRootLabels,
   type Project, type ProjectCreate, type ProjectHarness,
@@ -204,6 +205,7 @@ function ProjectWriteSettings() {
   const copy = useProjectsCopy();
   const headingId = useId();
   const settings = useProjectWriteSettings();
+  const setUserImports = useSetProjectUserImports();
 
   return (
     <div className="project-settings__writes" role="group" aria-labelledby={headingId}>
@@ -217,6 +219,9 @@ function ProjectWriteSettings() {
           <ErrorBanner message={projectLifecycleMessage(settings.error, copy.writes.unavailableVersion)} />
           <button type="button" className="action-pill" onClick={() => void settings.refetch()}>{copy.writes.retry}</button>
         </div>
+      ) : null}
+      {setUserImports.isError ? (
+        <ErrorBanner message={projectLifecycleMessage(setUserImports.error, copy.writes.saveFailed)} />
       ) : null}
       {settings.isSuccess ? writeCapabilities.map(({ key, flag, icon: Icon }) => {
         const { available, configured, reason } = settings.data[key];
@@ -234,8 +239,19 @@ function ProjectWriteSettings() {
               <p className="settings-row__sub">{text.description}</p>
             </div>
             <div className="settings-row__controls">
-              {state.command ? <CommandChip command={state.command} /> : null}
-              <StatusBadge label={state.label} tone={state.tone} />
+              {key === "userImports" && reason !== "unavailable" ? (
+                <>
+                  {reason === "restart_required" ? <StatusBadge label={state.label} tone={state.tone} /> : null}
+                  <ToggleSwitch checked={available} disabled={setUserImports.isPending}
+                    label={available ? copy.writes.on : copy.writes.off} ariaLabel={text.title}
+                    pendingLabel={copy.writes.saving} onCheckedChange={(enabled) => setUserImports.mutate(enabled)} />
+                </>
+              ) : (
+                <>
+                  {state.command ? <CommandChip command={state.command} /> : null}
+                  <StatusBadge label={state.label} tone={state.tone} />
+                </>
+              )}
             </div>
           </div>
         );
