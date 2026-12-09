@@ -56,6 +56,7 @@ export function ProjectBulkActions({ bulk, enabled, userCount, clearUsers }: {
   const focusFallback = useRef<HTMLElement | null>(null);
   return <>
     {bulk.chosen.length > 0 ? <BulkActionBar selectedCount={bulk.chosen.length + userCount} pending={null}
+      selectionSummary={userCount ? `${userCount} User · ${bulk.chosen.length} project selected` : `${bulk.chosen.length} project selected`}
       onClear={() => { bulk.clear(); clearUsers(); }} showHarnessActions={false} showDestructiveAction={false}
       onDelete={async () => {}} destructive={{ actionLabel: "", confirmTitle: "", confirmDescription: "" }}
       extraActions={<>

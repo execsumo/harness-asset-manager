@@ -22,6 +22,7 @@ interface MatrixViewProps {
   projectColumns?: ProjectColumnsModel;
   projectOnly?: readonly ProjectOnlyEntry[];
   projectSelection?: ProjectRowSelection;
+  projectScope?: boolean;
   rows: SkillListRow[];
   harnessColumns: HarnessColumn[];
   checkedRefs: ReadonlySet<string>;
@@ -56,6 +57,7 @@ export function MatrixView({
   projectColumns,
   projectOnly = NO_PROJECT_ROWS,
   projectSelection,
+  projectScope = false,
   rows,
   harnessColumns,
   checkedRefs,
@@ -81,12 +83,14 @@ export function MatrixView({
   const arranged = projectColumns
     ? arrangeMatrixRows(sortedRows, (row) => row.name, skillProjectSlug, projectOnly, sort, projectColumns)
     : sortedRows.map((row) => ({ kind: "user" as const, entry: row, name: row.name, slug: skillProjectSlug(row) }));
-  // Every visible row participates in selection. Bulk actions decide which
-  // selected rows they can act on rather than hiding rows from select-all.
+  // The header acts on one scope at a time; either kind can still be selected individually.
   const selectableRows = sortedRows.filter(
     (row) => !pendingStructuralActions?.has(row.skillRef),
   );
-  const allSelection = matrixSelection(selectableRows.map((row) => row.skillRef), checkedRefs, onToggleChecked, projectSelection);
+  const selectProjects = projectScope || (sortedRows.length === 0 && projectOnly.length > 0);
+  const allSelection = matrixSelection(selectProjects ? [] : selectableRows.map((row) => row.skillRef),
+    checkedRefs, onToggleChecked, selectProjects ? projectSelection : undefined);
+  const selectionLabel = selectProjects ? "visible project skills" : projectOnly.length > 0 ? "visible User skills" : "visible skills";
 
   const requestSort = (key: SortKey | ProjectSortKey) => {
     setSort((current) => {
@@ -110,7 +114,7 @@ export function MatrixView({
           <th className="matrix-table__th matrix-table__th--checkbox">
             <SelectAllCheckbox
               {...allSelection}
-              label="visible skills"
+              label={selectionLabel}
             />
           </th>
           <MatrixSortableHeader

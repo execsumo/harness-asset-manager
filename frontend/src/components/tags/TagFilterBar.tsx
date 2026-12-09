@@ -1,5 +1,5 @@
 import { tagIdentity } from "./tag-identity";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Pencil, Search, Star, X } from "lucide-react";
 
 import { RenameTagDialog } from "./RenameTagDialog";
@@ -11,6 +11,7 @@ export interface TagFilterBarProps {
   selectedTags: string[];
   onToggleTag: (tag: string) => void;
   onClearTags?: () => void;
+  extraFilters?: ReactNode;
   unlabeled?: { count: number; selected: boolean; onToggle: () => void };
 }
 
@@ -20,6 +21,7 @@ export function TagFilterBar({
   onToggleTag,
   onClearTags,
   unlabeled,
+  extraFilters,
 }: TagFilterBarProps) {
   const idPrefix = useId();
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -55,7 +57,7 @@ export function TagFilterBar({
 
   const isStarredSelected = normalizedSelected.has("starred");
 
-  if (tags.length === 0 && selectedTags.length === 0 && !unlabeled) {
+  if (tags.length === 0 && selectedTags.length === 0 && !unlabeled && !extraFilters) {
     return null;
   }
 
@@ -82,6 +84,8 @@ export function TagFilterBar({
           <span>Unlabeled</span>
           <span className="skill-tag-chip__count">{unlabeled.count}</span>
         </button>}
+
+        {extraFilters}
 
         {/* Regular tag chips */}
         {filteredRegularTags.map((item, index) => {

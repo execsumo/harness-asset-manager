@@ -326,7 +326,7 @@ harness table for your attention.
 
 ### Skills
 
-Use Skills as shared local packages instead of maintaining separate copies per harness. Select **Unlabeled** above the matrix to find skills without labels. Stars don’t count as labels.
+Use Skills as shared local packages instead of maintaining separate copies per harness. Select **Unlabeled** above the matrix to find User-scope skills without labels. Stars don’t count as labels. The Skills header checkbox selects User-scope rows when both scopes are shown. Select **Project skills** first to select project-only rows in bulk.
 
 Typical flow:
 

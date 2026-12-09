@@ -183,7 +183,7 @@ describe("project columns in a family matrix", () => {
     expect(copies[1]).toHaveAttribute("data-project-status", "danger");
   });
 
-  it("selects project rows with the same header without passing a Project slug to User selection", async () => {
+  it("keeps the User header selection separate from manually selected project rows", async () => {
     const { onToggleChecked } = renderSkills({ rows: [userRow("alpha")] });
     const projectOnly = (await screen.findByRole("button", { name: "demo" })).closest("tr") as HTMLElement;
     expect(within(projectOnly).getByText("demo")).toBeVisible();
@@ -193,11 +193,15 @@ describe("project columns in a family matrix", () => {
     const checkbox = within(projectOnly).getByRole("checkbox", { name: "Select project asset demo" });
     expect(checkbox).not.toBeChecked();
     expect(within(projectOnly).queryByRole("button", { name: /^Star/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox", { name: /visible skills/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all visible User skills" }));
     expect(onToggleChecked).toHaveBeenCalledExactlyOnceWith("shared:alpha");
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
     expect(checkbox).toBeChecked();
     expect(screen.getByRole("link", { name: "Turn on Imports to User" })).toBeVisible();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Deselect all visible skills" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Deselect all visible User skills" }));
+    expect(checkbox).toBeChecked();
+    fireEvent.click(checkbox);
     expect(checkbox).not.toBeChecked();
     expect(within(projectOnly).getByRole("button", { name: "Open demo in Project A (Claude Code)" })).toBeVisible();
     fireEvent.click(within(projectOnly).getByRole("button", { name: "demo" }));
@@ -511,7 +515,7 @@ describe("project column writes", () => {
     const checkbox = await screen.findByRole("checkbox", { name: "Select project asset demo" });
     fireEvent.keyDown(checkbox, { key: " " });
     expect(checkbox).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Select all visible skills" })).toHaveAttribute("aria-checked", "mixed");
+    expect(screen.getByRole("checkbox", { name: "Select all visible User skills" })).not.toBeChecked();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select project asset second" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select project asset third" }));
     fireEvent.click(screen.getByRole("button", { name: "Adopt project assets (3)" }));
@@ -559,7 +563,7 @@ describe("project column writes", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Review 1 asset" }));
     fireEvent.click(await dialog.findByRole("button", { name: "Adopt 1 asset" }));
     fireEvent.click(await dialog.findByRole("button", { name: "Done" }));
-    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select all visible skills" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select all visible project skills" })).toHaveFocus());
   });
 
   it("imports a clean project copy into the User library only after review", async () => {
