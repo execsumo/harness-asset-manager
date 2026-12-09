@@ -272,11 +272,19 @@ Project write capabilities are local and off by default. Run `ham project-writes
 
 CLI changes take effect on a fresh launch. If the background instance is already running, use `ham stop && ham start`. In the local Web UI, **Settings → Projects → Project writes** has two switches that take effect immediately: **Allow project asset changes** and **Imports to User**. They save the same device-local settings as their corresponding CLI flags. Supported preference editing and copying remain available from **Configs** when opted in via the CLI.
 
-On **Skills**, **Agents**, or **Slash Commands**, select **Adopt** in the **Active** column for an asset that exists only in a project. To import from a specific project or harness instead, open that copy's cell and select **Import to User** there. Choose an unused User slug, review the destination, and select **Apply change**. HAM copies the asset into your User library without changing the project or enabling the asset on a harness.
+#### Adopt, install, and sync assets
 
-Select **Install** in the destination project column to copy a User asset into that project. **Review install** captures the chosen source and prepares the preview. For an installed, pinned copy, select **Sync** next to its harness icon to check the connected source and review an available update. **Restore pinned revision** in the copy's details restores the current pin instead of taking a newer version. No action writes the destination before confirmation; there is no automatic two-way sync.
+**Sync requires a pinned project copy with a connected source, not adoption.** A pin records which source revision the project uses in `.harnessam.lock.json`. Choose the workflow that matches where your asset lives:
 
-The same workflows are available against a managed local server (`ham start`):
+- **Already in your User library:** Skip **Adopt**. Select **Install** in an empty cell in the destination project column, then select **Review install** and confirm the change. HAM installs the selected revision and pins it to its source.
+- **Only in a project, and you want User to be the source:** On **Skills**, **Agents**, or **Slash Commands**, select **Adopt** in the **Active** column. To choose a specific project or harness copy, open its cell and select **Import to User**. Choose an unused User slug, review the destination, and select **Apply change**. Adoption creates a User copy without enabling it on a harness, replacing an existing User asset, or linking the original project copy. Next, install from User into a project or explicitly link an existing copy as described below.
+- **Install from another project:** In the Web UI install form, select the source project and asset instead of User. No adoption is needed. A pinned source copy normally passes along its original source. To make a modified project copy the source for future updates, select **Save the modified project asset as a new origin**.
+
+To link an existing unmanaged copy without replacing its files, open the **Install** form from an eligible empty cell in the destination project's column. Select the intended source and enter the existing copy's **Destination slug**. Select **Link the existing files if they exactly match the captured revision**, then **Review link** and confirm. HAM records the pin only if the destination files exactly match the revision's output for that harness.
+
+Once the project copy is pinned and connected, select **Sync** next to its harness icon. HAM checks the source and lets you review an available update before applying it. **Restore pinned revision** restores the current pin instead of pulling a newer revision. Sync only pulls into the project copy: it doesn't push project edits back to the source or run in the background.
+
+For User-to-project install, project-to-User adoption, sync, and restore, use the following commands against a managed local server (`ham start`):
 
 ```bash
 ham projects list
