@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { errorMessage } from "../../api/http";
+import { ApiError, errorMessage } from "../../api/http";
 import { BulkActionBar } from "../../components/BulkActionBar";
 import { invalidateAgentsQueries } from "../agents/public";
 import { invalidateSkillsQueries } from "../skills/public";
@@ -142,7 +142,22 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
         if (controller.signal.aborted) break;
         try {
           if (!(Date.parse(preview.expiresAt) > Date.now())) throw new Error("The preview expired. Review this asset again.");
-          const result = await projectEffectWriter.apply(projectId, { token: preview.token }, request);
+          const result = await projectEffectWriter.apply(projectId, { token: preview.token }, request).catch(async (error: unknown) => {
+            // The first successful import can create a shared destination or receipt directory,
+            // invalidating sibling previews. Renew only the exact change already reviewed.
+            if (!applied.length || controller.signal.aborted || !(error instanceof ApiError) || error.code !== "stale_preview") throw error;
+            const bound = { ...request, revision: preview.pin.revision };
+            const fresh = await projectEffectWriter.preview(projectId, bound, controller.signal);
+            if (fresh.operation !== "import_to_user" || fresh.effect !== "create" || !sameLocator(fresh.destination, preview.destination)
+              || fresh.destinationPath !== preview.destinationPath || fresh.pin.revision !== preview.pin.revision
+              || fresh.pin.installedDigest !== preview.pin.installedDigest || fresh.rendererVersion !== preview.rendererVersion
+              || (request.revision && fresh.pin.sourceId !== preview.pin.sourceId)
+              || !fresh.token || !(Date.parse(fresh.expiresAt) > Date.now())) {
+              throw new Error("The reviewed import changed. Review this asset again.");
+            }
+            if (controller.signal.aborted) throw error;
+            return projectEffectWriter.apply(projectId, { token: fresh.token }, bound);
+          });
           if (!result.affected.some(({ locator, resultingDigest }) => sameLocator(locator, preview.destination)
             && resultingDigest === preview.pin.installedDigest)) {
             throw new Error("HAM could not verify the result. Check the User library before retrying.");
