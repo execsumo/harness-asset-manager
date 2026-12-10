@@ -90,6 +90,29 @@
   justify-content: flex-end;
 }
 
+.settings-row__controls--inline {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.settings-row__controls--inline .settings-path {
+  max-width: min(360px, 38vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-row__controls--inline .action-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  .settings-row__controls--inline {
+    flex-wrap: wrap;
+  }
+}
+
 .store-dialog {
   width: min(540px, calc(100vw - 32px));
 }

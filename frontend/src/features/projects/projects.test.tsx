@@ -484,7 +484,7 @@ describe("project column writes", () => {
     ]);
   });
 
-  it("takes a new explicit review and confirmation when bulk approvals become stale", async () => {
+  it("adopts in a single confirmation and requires a new explicit confirmation when bulk approvals become stale", async () => {
     const demo = fixture.pinnedInventory.items[0];
     const second = { ...demo, locator: { ...demo.locator, slug: "second" }, relativePath: ".claude/skills/second" };
     const alternative = { ...demo, locator: { ...demo.locator, scope: { kind: "project", projectId: projectB.id } } };
@@ -520,50 +520,81 @@ describe("project column writes", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Select project asset third" }));
     fireEvent.click(screen.getByRole("button", { name: "Adopt project assets (3)" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Adopt project assets" }));
+    // Only demo has multiple sources; single-source items do not render a redundant source select.
+    expect(dialog.getByRole("combobox", { name: "Source for demo" })).toBeVisible();
+    expect(dialog.queryByRole("combobox", { name: "Source for second" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("combobox", { name: "Source for third" })).not.toBeInTheDocument();
     fireEvent.change(dialog.getByRole("combobox", { name: "Source for demo" }), { target: { value: "1" } });
     fireEvent.change(dialog.getByRole("textbox", { name: "User slug for demo" }), { target: { value: "chosen" } });
     expect(writes).not.toHaveBeenCalled();
-    fireEvent.click(dialog.getByRole("button", { name: "Review 3 assets" }));
-    expect(await dialog.findByText("/example/user/skills/chosen")).toBeVisible();
-    expect(dialog.getByText(/Destination already occupied/)).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Adopt 3 assets" }));
+    expect(await dialog.findByText(/Adopted 1 asset into your User library\. 2 could not be adopted\./)).toBeVisible();
+    expect(dialog.getByText("Destination already occupied")).toBeVisible();
+    expect(dialog.getByText("Shared parent changed")).toBeVisible();
     expect(writes.mock.calls.map(([path]) => path)).toEqual([
-      `${resourceB}/import-to-user/preview`, `/api/projects/${projectA.id}/import-to-user/preview`,
+      `${resourceB}/import-to-user/preview`, `${resourceB}/import-to-user/apply`,
       `/api/projects/${projectA.id}/import-to-user/preview`,
+      `/api/projects/${projectA.id}/import-to-user/preview`, `/api/projects/${projectA.id}/import-to-user/apply`,
     ]);
-    fireEvent.click(dialog.getByRole("button", { name: "Adopt 2 assets" }));
-    expect(await dialog.findByText("Adopted 1 asset into your User library.")).toBeVisible();
-    expect(writes).toHaveBeenCalledTimes(5);
-    expect(dialog.getByText(/Shared parent changed/)).toBeVisible();
-    fireEvent.click(dialog.getByRole("button", { name: "Review remaining" }));
-    expect(writes).toHaveBeenCalledTimes(5);
-    fireEvent.click(dialog.getByRole("button", { name: "Review 2 assets" }));
-    const confirm = await dialog.findByRole("button", { name: "Adopt 1 asset" });
-    expect(writes).toHaveBeenCalledTimes(7);
-    fireEvent.click(confirm);
-    expect(await dialog.findByText("Adopted 1 asset into your User library.")).toBeVisible();
+    // Stale approval is not retried automatically; user explicitly confirms remaining items.
+    fireEvent.click(dialog.getByRole("button", { name: "Adopt 2 remaining" }));
+    expect(await dialog.findByText(/Adopted 1 asset into your User library\. 1 could not be adopted\./)).toBeVisible();
     expect(writes).toHaveBeenCalledTimes(8);
+    expect(dialog.getByText("Destination already occupied")).toBeVisible();
     fireEvent.click(dialog.getByRole("button", { name: "Done" }));
     expect(checkbox).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select project asset third" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select project asset second" })).toBeChecked();
   });
 
-  it("restores focus to the matrix when the last selected project asset is adopted", async () => {
+  it("summarizes a single shared source once and restores focus after single-click adoption", async () => {
     const asset = fixture.pinnedInventory.items[0];
-    const destination = { ...asset.locator, scope: { kind: "user" } };
-    renderSkills({ rows: [], projects: { userImportWritesAvailable: true }, handle: async (input) => {
+    const second = { ...asset, locator: { ...asset.locator, slug: "second" }, relativePath: ".claude/skills/second" };
+    const destinationFor = (slug: string) => ({ ...asset.locator, scope: { kind: "user" }, slug });
+    renderSkills({ rows: [], projects: { userImportWritesAvailable: true }, handle: async (input, init) => {
       const path = String(input);
-      if (path.endsWith("/import-to-user/preview")) return okJson({ ...fixture.installPreview, destination,
-        operation: "import_to_user", effect: "create", pin: asset.pin });
-      if (path.endsWith("/import-to-user/apply")) return okJson({ affected: [{ locator: destination, resultingDigest: asset.pin.installedDigest }] });
+      if (path === inventoryPath(projectA.id)) return okJson({ ...inventoryA, items: [asset, second] });
+      if (path === inventoryPath(projectB.id)) return okJson(emptyInventory(projectB.id, "claude"));
+      if (path.endsWith("/import-to-user/preview")) {
+        const { destination } = JSON.parse(String(init?.body));
+        return okJson({ ...fixture.installPreview, destination, operation: "import_to_user", effect: "create", pin: asset.pin });
+      }
+      if (path.endsWith("/import-to-user/apply")) {
+        const { destination } = JSON.parse(String(init?.body));
+        return okJson({ affected: [{ locator: destination, resultingDigest: asset.pin.installedDigest }] });
+      }
     } });
     fireEvent.click(await screen.findByRole("checkbox", { name: "Select project asset demo" }));
-    fireEvent.click(screen.getByRole("button", { name: "Adopt project assets (1)" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select project asset second" }));
+    fireEvent.click(screen.getByRole("button", { name: "Adopt project assets (2)" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Adopt project assets" }));
-    fireEvent.click(dialog.getByRole("button", { name: "Review 1 asset" }));
-    fireEvent.click(await dialog.findByRole("button", { name: "Adopt 1 asset" }));
-    fireEvent.click(await dialog.findByRole("button", { name: "Done" }));
+    expect(dialog.getByText("Project A · Claude Code")).toBeVisible();
+    expect(dialog.queryByRole("combobox")).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "Adopt 2 assets" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByText("Adopted 2 assets into your User library.")).toBeVisible();
+    expect(destinationFor("demo").slug).toBe("demo");
     await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select all visible project skills" })).toHaveFocus());
+  });
+
+  it("lets multi-source assets share one top source selector", async () => {
+    const demo = fixture.pinnedInventory.items[0];
+    const second = { ...demo, locator: { ...demo.locator, slug: "second" }, relativePath: ".claude/skills/second" };
+    const altDemo = { ...demo, locator: { ...demo.locator, scope: { kind: "project", projectId: projectB.id } } };
+    const altSecond = { ...second, locator: { ...second.locator, scope: { kind: "project", projectId: projectB.id } } };
+    renderSkills({ rows: [], projects: { userImportWritesAvailable: true }, handle: async (input) => {
+      const path = String(input);
+      if (path === inventoryPath(projectA.id)) return okJson({ ...inventoryA, items: [demo, second] });
+      if (path === inventoryPath(projectB.id)) return okJson({ ...inventoryB, items: [altDemo, altSecond] });
+    } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select project asset demo" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select project asset second" }));
+    fireEvent.click(screen.getByRole("button", { name: "Adopt project assets (2)" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Adopt project assets" }));
+    const shared = dialog.getByRole("combobox", { name: "Source for all" });
+    fireEvent.change(shared, { target: { value: `${projectB.id}:claude` } });
+    expect(dialog.getByRole("combobox", { name: "Source for demo" })).toHaveValue("1");
+    expect(dialog.getByRole("combobox", { name: "Source for second" })).toHaveValue("1");
   });
 
   it("imports a clean project copy into the User library only after review", async () => {

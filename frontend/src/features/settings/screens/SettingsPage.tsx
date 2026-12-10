@@ -1,4 +1,4 @@
-import { Archive, Bot, Database, FolderSync } from "lucide-react";
+import { Archive, Bot, Database } from "lucide-react";
 import { useState } from "react";
 
 import { ErrorBanner } from "../../../components/ErrorBanner";
@@ -61,18 +61,18 @@ export default function SettingsPage() {
             <h2 className="settings-section__heading">{copy.storage.heading}</h2>
             <div className="settings-row">
               <span className="settings-row__icon">
-                <FolderSync size={15} />
+                <Database size={15} />
               </span>
               <div className="settings-row__body">
-                <p className="settings-row__title">{copy.storage.locationTitle}</p>
+                <p className="settings-row__title">{copy.storage.storeTitle}</p>
                 <p className="settings-row__sub">
                   {canChangeStore
-                    ? copy.storage.locationSubtitle
+                    ? copy.storage.storeSubtitle
                     : (storage?.changeStoreDisabledReason ?? copy.storage.locationLockedSubtitle)}
                 </p>
               </div>
-              <div className="settings-row__controls">
-                <span className="settings-path">{formatPath(activeStoreDir)}</span>
+              <div className="settings-row__controls settings-row__controls--inline">
+                <span className="settings-path" title={formatPath(activeStoreDir)}>{formatPath(activeStoreDir)}</span>
                 <button
                   type="button"
                   className="action-pill"
@@ -82,16 +82,6 @@ export default function SettingsPage() {
                   {copy.storage.changeLocation}
                 </button>
               </div>
-            </div>
-            <div className="settings-row">
-              <span className="settings-row__icon">
-                <Database size={15} />
-              </span>
-              <div className="settings-row__body">
-                <p className="settings-row__title">{copy.storage.storeTitle}</p>
-                <p className="settings-row__sub">{copy.storage.storeSubtitle}</p>
-              </div>
-              <span className="settings-path">{formatPath(controller.data.storage.skillsStorePath)}</span>
             </div>
             <div className="settings-row">
               <span className="settings-row__icon">
