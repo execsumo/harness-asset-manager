@@ -21,14 +21,15 @@ import {
   type AgentSortState,
 } from "../model/selectors";
 import {
-  agentProjectSlug, arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, ProjectColumnCells, ProjectColumnHeaders, ProjectOnlyMatrixRow,
-  type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey,
+  agentProjectSlug, arrangeMatrixRows, isProjectSortKey, matrixSelection, projectMatrixMinWidth, ProjectColumnCells, ProjectColumnHeaders, ProjectOnlyMatrixRow,
+  type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey, type ProjectRowSelection,
 } from "../../projects/public";
 import { AgentsHarnessLogoStack } from "./AgentsHarnessLogoStack";
 
 interface AgentsMatrixViewProps {
   projectColumns?: ProjectColumnsModel;
   projectOnly?: readonly ProjectOnlyEntry[];
+  projectSelection?: ProjectRowSelection;
   entries: AgentInventoryEntryDto[];
   columns: AgentInventoryDto["columns"];
   pendingAgentKeys: ReadonlySet<string>;
@@ -60,6 +61,7 @@ function matrixKeysEqual(left: MatrixSortState["key"], right: MatrixSortState["k
 export function AgentsMatrixView({
   projectColumns,
   projectOnly = NO_PROJECT_ROWS,
+  projectSelection,
   entries,
   columns,
   pendingAgentKeys,
@@ -85,14 +87,7 @@ export function AgentsMatrixView({
   const selectableEntries = sortedEntries.filter(
     (entry) => !pendingAgentKeys.has(entry.ref),
   );
-  const selectedSelectableCount = selectableEntries.filter((entry) => checkedRefs.has(entry.ref)).length;
-
-  const toggleAll = () => {
-    const shouldSelect = selectedSelectableCount !== selectableEntries.length;
-    for (const entry of selectableEntries) {
-      if (checkedRefs.has(entry.ref) !== shouldSelect) onToggleChecked(entry.ref);
-    }
-  };
+  const allSelection = matrixSelection(selectableEntries.map((entry) => entry.ref), checkedRefs, onToggleChecked, projectSelection);
 
   const requestSort = (key: AgentSortKey | ProjectSortKey) => {
     setSort((current) => {
@@ -115,9 +110,7 @@ export function AgentsMatrixView({
         <tr>
           <th className="matrix-table__th matrix-table__th--checkbox">
             <SelectAllCheckbox
-              selectedCount={selectedSelectableCount}
-              totalCount={selectableEntries.length}
-              onToggle={toggleAll}
+              {...allSelection}
               label="visible agents"
             />
           </th>
@@ -182,7 +175,7 @@ export function AgentsMatrixView({
       <tbody>
         {arranged.map((item) => item.kind === "project" && projectColumns ? (
           <ProjectOnlyMatrixRow key={`project:${item.entry.slug}`} model={projectColumns} entry={item.entry}
-            harnessCount={columns.length} />
+            harnessCount={columns.length} selection={projectSelection} />
         ) : item.kind === "user" ? (
           <AgentsMatrixRow
             key={item.entry.ref}

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import { type ProjectEffectRequest, type ProjectPreferenceKey } from "./actions";
+import { userImportRequest, type ProjectEffectRequest, type ProjectPreferenceKey, type ProjectUserImportRequest } from "./actions";
 import { projectEffectWriter } from "./api";
 import { ProjectActionDialog, ProjectActionPicker } from "./ProjectActions";
 import {
@@ -35,25 +35,21 @@ export function ProjectPreferenceCopies({ inventory, target, registry }: {
   return <ProjectActionPicker options={options} inventory={inventory} projects={registry.projects} writer={projectEffectWriter} />;
 }
 
-export function ProjectUserImport({ asset, inventory, registry }: {
+export function ProjectUserImport({ asset, inventory, registry, initiallyOpen = false }: {
   asset: ProjectAsset;
   inventory: ProjectAssetsInventory;
   registry: ProjectRegistry;
+  initiallyOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const [slug, setSlug] = useState(asset.locator.slug);
-  const [review, setReview] = useState<ProjectEffectRequest>();
+  const [review, setReview] = useState<ProjectUserImportRequest>();
   const trigger = useRef<HTMLButtonElement>(null);
   const reviewTrigger = useRef<HTMLButtonElement>(null);
 
   function startReview() {
     if (!slugRegex.test(slug)) return;
-    setReview({
-      operation: "import_to_user",
-      source: asset.locator,
-      destination: { ...asset.locator, scope: { kind: "user" }, slug },
-      ...(asset.pin ? { revision: asset.pin.revision } : {}),
-    });
+    setReview(userImportRequest(asset, slug));
   }
 
   return (
@@ -74,7 +70,7 @@ export function ProjectUserImport({ asset, inventory, registry }: {
         </form>
       ) : null}
       {review ? <ProjectActionDialog option={review} inventory={inventory} writer={projectEffectWriter}
-        projects={registry.projects} expectedSourceId={asset.pin?.sourceId} onClose={() => setReview(undefined)}
+        projects={registry.projects} expectedSourceId={asset.pin?.sourceId} previewOnOpen onClose={() => setReview(undefined)}
         restoreFocus={() => reviewTrigger.current?.focus()} /> : null}
     </div>
   );

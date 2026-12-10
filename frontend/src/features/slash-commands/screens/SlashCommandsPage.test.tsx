@@ -39,7 +39,6 @@ describe("SlashCommandsPage", () => {
     expect(await screen.findByText("Slash commands are unavailable.")).toBeVisible();
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/inventory/claude/slash_commands"))).toBe(true));
     expect(screen.queryByText("No slash commands yet")).not.toBeInTheDocument();
-    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 

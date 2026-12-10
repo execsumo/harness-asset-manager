@@ -31,7 +31,7 @@ import {
 import { useSlashCommandsController } from "../model/useSlashCommandsController";
 import type { SlashTargetId } from "../api/types";
 import { useSetSlashCommandArchivedMutation, useSetSlashCommandTagsMutation } from "../api/queries";
-import { useProjectColumns } from "../../projects/public";
+import { ProjectBulkActions, useProjectBulkSelection, useProjectColumns } from "../../projects/public";
 
 const STATUS_LABELS: Record<SlashCommandsStatusFilter, string> = {
   all: "All",
@@ -148,6 +148,7 @@ export default function SlashCommandsPage() {
   const projectOnly = controller.query.isSuccess ? projectColumns.projectOnly(
     userCommandNames, search, statusFilter !== "all" || harnessParam != null || selectedTags.length > 0,
   ) : [];
+  const projectBulk = useProjectBulkSelection(projectColumns, projectOnly);
 
   useEffect(() => {
     setSelectedRefs((current) => {
@@ -295,6 +296,7 @@ export default function SlashCommandsPage() {
         <SlashCommandMatrix
           projectColumns={projectColumns}
           projectOnly={projectOnly}
+          projectSelection={projectBulk.selection}
           entries={entries}
           targets={controller.data?.targets ?? []}
           pendingName={controller.pendingName}
@@ -384,7 +386,9 @@ export default function SlashCommandsPage() {
         />
       ) : null}
 
-      {selectedCount > 0 ? (
+      <ProjectBulkActions bulk={projectBulk} enabled={projectColumns.registry?.userImportWritesAvailable === true}
+        userCount={selectedCount} clearUsers={() => setSelectedRefs(new Set())} />
+      {!projectBulk.chosen.length && selectedCount > 0 ? (
         <BulkActionBar
           selectedCount={selectedCount}
           pending={controller.bulkPending}

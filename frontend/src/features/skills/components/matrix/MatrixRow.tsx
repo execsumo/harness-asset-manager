@@ -16,6 +16,7 @@ import { SkillMatrixHarnessCell } from "./SkillMatrixHarnessCell";
 import { ProjectColumnCells, skillProjectSlug, type ProjectColumnsModel } from "../../../projects/public";
 import { skillStatusConcept } from "../../../../lib/product-language";
 import { agentLabel } from "../../../../lib/agent-label";
+import { skillLabels } from "../../model/selectors";
 import { hermesBotLabel, hermesBotScopes } from "../../model/hermesTargets";
 
 interface MatrixRowProps {
@@ -73,7 +74,7 @@ export function MatrixRow({
   const isUntracked = skillStatusConcept(row.displayStatus) === "needsReview";
   const pendingStructuralAction = pendingStructuralActions?.get(row.skillRef) ?? null;
   const isStarred = (row.tags || []).some((t) => tagIdentity(t) === "starred");
-  const displayTags = (row.tags || []).filter((t) => tagIdentity(t) !== "starred");
+  const displayTags = skillLabels(row);
   const hermesBots = hermesBotScopes(row.linkedTargets).map(hermesBotLabel);
 
   return (
@@ -99,20 +100,19 @@ export function MatrixRow({
           <OverflowTooltipText as="span" className="matrix-table__name-text">
             {row.name}
           </OverflowTooltipText>
-          {displayTags.length > 0 ? (
-            <div className="matrix-table__tag-pills">
-              {displayTags.slice(0, 2).map((tag) => (
-                <span key={tag} className="matrix-table__tag-pill">
-                  {tag}
-                </span>
-              ))}
-              {displayTags.length > 2 ? (
-                <span className="matrix-table__tag-pill">
-                  +{displayTags.length - 2}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
+          <div className="matrix-table__tag-pills">
+            {!displayTags.length && <span className="matrix-table__tag-pill matrix-table__tag-pill--unlabeled">Unlabeled</span>}
+            {displayTags.slice(0, 2).map((tag) => (
+              <span key={tag} className="matrix-table__tag-pill">
+                {tag}
+              </span>
+            ))}
+            {displayTags.length > 2 ? (
+              <span className="matrix-table__tag-pill">
+                +{displayTags.length - 2}
+              </span>
+            ) : null}
+          </div>
           {showAgents && (row.agents || []).length > 0 ? (
             <div className="matrix-table__tag-pills">
               {(row.agents || []).slice(0, 2).map((agent) => (

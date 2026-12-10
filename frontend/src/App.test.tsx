@@ -133,7 +133,7 @@ describe("App shell", () => {
     // One merged row: the User skill and its project copies share the slug.
     const row = project.closest("tr") as HTMLElement;
     expect(within(row).getByRole("button", { name: "Open demo in Project B (Claude Code) — Locally modified" })).toBeVisible();
-    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^Open demo in Project/ }).every((button) => button.closest("tr") === row)).toBe(true);
     expect(screen.queryByRole("combobox", { name: "Workspace" })).not.toBeInTheDocument();
     fireEvent.click(within(row).getByText("demo"));
     const userBody = await screen.findByRole("textbox", { name: "Body (SKILL.md)" });
@@ -163,6 +163,35 @@ describe("App shell", () => {
     expect(await screen.findByText("Project file saved.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Close detail view" }));
     await waitFor(() => expect(project).toHaveFocus());
+  });
+
+  it("counts unlabeled User skills separately and selects project skills only in their own scope", async () => {
+    const inventory = projectFixtures.pinnedInventory;
+    const asset = inventory.items[0];
+    stubSkillWorkspace([
+      { match: /^\/api\/projects$/, response: { ...projectFixtures.registry, userImportWritesAvailable: true } },
+      { match: `/api/projects/${asset.locator.scope.projectId}/inventory/claude/skills`, response: {
+        ...inventory, items: [asset, { ...asset, locator: { ...asset.locator, slug: "workspace-only" } }],
+      } },
+    ]);
+    renderApp("/skills");
+    const projectRow = await screen.findByRole("checkbox", { name: "Select project asset workspace-only" });
+    const unlabeled = screen.getByRole("button", { name: "Unlabeled skills" });
+    const projectFilter = screen.getByRole("button", { name: "Project skills" });
+    expect(unlabeled).toHaveTextContent("Unlabeled1");
+    expect(projectFilter).toHaveTextContent("Project skills1");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all visible User skills" }));
+    expect(projectRow).not.toBeChecked();
+    expect(screen.queryByRole("button", { name: /Adopt project assets/ })).not.toBeInTheDocument();
+
+    fireEvent.click(unlabeled);
+    expect(screen.getByRole("checkbox", { name: "Deselect demo" })).toBeChecked();
+    expect(projectRow).not.toBeInTheDocument();
+    fireEvent.click(projectFilter);
+    expect(unlabeled).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("checkbox", { name: /^(Select|Deselect) demo$/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all visible project skills" }));
+    expect(await screen.findByRole("button", { name: "Adopt project assets (1)" })).toBeVisible();
   });
 
   it.each([

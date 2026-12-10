@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from pydantic import TypeAdapter
@@ -11,7 +12,7 @@ from harness_asset_manager.application.projects.write_settings import (
     ProjectWriteOptions,
 )
 from harness_asset_manager.atomic_files import atomic_write_text
-from harness_asset_manager.paths import resolve_app_paths
+from harness_asset_manager.paths import AppPaths, resolve_app_paths
 
 MANAGED_PROJECT_WRITES_ENV = "_HARNESSAM_MANAGED_PROJECT_WRITES"
 
@@ -64,7 +65,10 @@ def runtime_log_path(env: dict[str, str] | None = None) -> Path:
 
 
 def load_runtime_state(env: dict[str, str] | None = None) -> RuntimeState | None:
-    path = runtime_state_path(env)
+    return _read_runtime_state(runtime_state_path(env))
+
+
+def _read_runtime_state(path: Path) -> RuntimeState | None:
     if not path.is_file():
         return None
     try:
@@ -93,8 +97,20 @@ def load_runtime_state(env: dict[str, str] | None = None) -> RuntimeState | None
 
 def write_runtime_state(state: RuntimeState, env: dict[str, str] | None = None) -> Path:
     path = runtime_state_path(env)
-    atomic_write_text(path, json.dumps(asdict(state), indent=2, sort_keys=True) + "\n")
+    _write_runtime_state(path, state)
     return path
+
+
+def _write_runtime_state(path: Path, state: RuntimeState) -> None:
+    atomic_write_text(path, json.dumps(asdict(state), indent=2, sort_keys=True) + "\n")
+
+
+def record_live_project_writes(paths: AppPaths, options: ProjectWriteOptions) -> None:
+    """Keep managed restart flags in sync without applying pending CLI settings."""
+    path = paths.runtime_state_path
+    state = _read_runtime_state(path)
+    if state is not None and state.pid == os.getpid() and state.launch is not None:
+        _write_runtime_state(path, replace(state, launch=replace(state.launch, project_writes=options)))
 
 
 def clear_runtime_state(env: dict[str, str] | None = None) -> None:

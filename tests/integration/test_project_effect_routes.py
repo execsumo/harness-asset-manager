@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import sys
 import tomllib
@@ -25,9 +26,20 @@ from harness_asset_manager.application.projects import (
 )
 from harness_asset_manager.application.projects.registry import registry_path
 from harness_asset_manager.application.projects.transfers import UserAsset
+from harness_asset_manager.application.projects.write_settings import (
+    ProjectWriteOptions,
+    read_project_write_settings,
+    update_project_write_settings,
+)
 from harness_asset_manager.application.skills.marketplace import MarketplaceCatalog
 from harness_asset_manager.atomic_files import file_lock
 from harness_asset_manager.errors import MutationError
+from harness_asset_manager.runtime.state import (
+    RuntimeLaunchOptions,
+    RuntimeState,
+    load_runtime_state,
+    write_runtime_state,
+)
 from tests.integration.test_api_token import asgi_request
 from tests.support.fake_home import create_fake_home_spec
 from tests.unit.test_project_registry import file_snapshot, git
@@ -188,7 +200,9 @@ class ProjectEffectRoutesTests(unittest.IsolatedAsyncioTestCase):
 
         for action in ("import-to-user/preview", "import-to-user/apply", "copy-preferences/preview", "copy-preferences/apply"):
             self.assertIn(f"/api/projects/{{project_id}}/{action}", self.app.openapi()["paths"])
-            self.assertNotIn(f"/api/projects/{{project_id}}/{action}", default.openapi()["paths"])
+            # Import routes are mounted but gated at request time; preference copies stay launch-gated.
+            self.assertEqual(f"/api/projects/{{project_id}}/{action}" in default.openapi()["paths"],
+                             action.startswith("import-to-user/"))
             await self.request(action, {}, app=default, status=404)
             for client, headers in (
                 (("192.0.2.1", 443), {"Authorization": "Bearer fixture-token"}),
@@ -210,6 +224,112 @@ class ProjectEffectRoutesTests(unittest.IsolatedAsyncioTestCase):
         await self.request("inventory/claude/agents", app=unsupported, method="GET")
         error = await self.request("import-to-user/preview", self.import_body(), app=unsupported, status=503)
         self.assertEqual(error["code"], "capability_unavailable")
+
+    async def test_local_import_switch_is_live_and_invalidates_outstanding_reviews(self) -> None:
+        app = self.make_app(imports=False)
+        source = self.put(self.root_a / ".claude/agents/test.md", _AGENT)
+        body = self.import_body()
+        paths = self.container.paths
+        update_project_write_settings(paths, {"enable_project_preference_copies": True})
+
+        async def switch(value, *, status=200, **kwargs):
+            return await self.request("user-imports", {"enabled": value}, project="write-settings", method="PUT",
+                                      app=app, status=status, **kwargs)
+
+        await self.request("import-to-user/preview", body, app=app, status=404)
+        await switch(True, status=403, headers={"Tailscale-User-Login": "fixture@example.invalid"})
+        await switch(True, status=403, headers={"Origin": "https://outside.example.invalid"})
+        await switch("true", status=422)
+        self.assertFalse(read_project_write_settings(paths).enable_project_user_imports)
+
+        enabled = await switch(True)
+        self.assertEqual(enabled["userImports"], {"configured": True, "available": True, "reason": "available"})
+        listing = await self.request("", project="", method="GET", app=app)
+        self.assertTrue(listing["userImportWritesAvailable"])
+        self.assertTrue(listing["preferenceCopyWritesAvailable"])
+        self.assertFalse(listing["transferWritesAvailable"])
+        self.assertTrue(read_project_write_settings(paths).enable_project_user_imports)
+
+        review = await self.request("import-to-user/preview", body, app=app)
+        apply = self.apply_body(body, review)
+        disabled = await switch(False)
+        self.assertEqual(disabled["userImports"], {"configured": False, "available": False, "reason": "disabled"})
+        await self.request("import-to-user/apply", apply, app=app, status=404)
+        self.assertFalse(read_project_write_settings(paths).enable_project_user_imports)
+        self.assertTrue(read_project_write_settings(paths).enable_project_preference_copies)
+
+        await switch(True)
+        refused = await self.request("import-to-user/apply", apply, app=app, status=409)
+        self.assertEqual(refused["code"], "stale_preview")
+        destination = self.container.agents_store.path_for("test")
+        self.assertFalse(destination.exists())
+        fresh = await self.request("import-to-user/preview", body, app=app)
+        await self.request("import-to-user/apply", self.apply_body(body, fresh), app=app)
+        self.assertEqual(destination.read_bytes(), _AGENT)
+        self.assertEqual(source.read_bytes(), _AGENT)
+        self.assertFalse((self.spec.home / ".claude/agents/test.md").exists())
+
+    async def test_git_backed_user_library_allows_imports_but_nested_repositories_do_not(self) -> None:
+        data = self.container.paths.data_dir
+        git(data, "init", "-q")
+        source = self.put(self.root_a / ".claude/agents/test.md", _AGENT)
+        app = self.make_app(imports=False)
+        enabled = await self.request("user-imports", {"enabled": True}, project="write-settings", method="PUT", app=app)
+        self.assertTrue(enabled["userImports"]["available"])
+
+        body = self.import_body()
+        reviewed = await self.request("import-to-user/preview", body, app=app)
+        await self.request("import-to-user/apply", self.apply_body(body, reviewed), app=app)
+        canonical = self.container.agents_store.path_for("test")
+        self.assertEqual(canonical.read_bytes(), source.read_bytes())
+        self.assertTrue((self.local / "user-import-receipts/agents/test.json").is_file())
+        self.assertFalse((data / "user-import-receipts").exists())
+
+        next_body = self.import_body(slug="next")
+        next_review = await self.request("import-to-user/preview", next_body, app=app)
+        git(canonical.parent, "init", "-q")
+        await self.request("import-to-user/apply", self.apply_body(next_body, next_review), app=app, status=422)
+        refused = await self.request("import-to-user/preview", next_body, app=app, status=503)
+        self.assertEqual(refused["code"], "unsafe_storage")
+        self.assertFalse(self.container.agents_store.path_for("next").exists())
+
+        await self.request("", {"root": str(data), "name": "User store", "enabledHarnesses": ["claude"]},
+                           app=app, project="", status=201)
+        await self.request("import-to-user/preview", next_body, app=app, status=422)
+
+        git(self.local, "init", "-q")
+        unsupported = self.make_app()
+        listing = await self.request("", project="", method="GET", app=unsupported)
+        self.assertFalse(listing["userImportWritesAvailable"])
+
+    async def test_live_switches_update_the_managed_daemon_restart_snapshot(self) -> None:
+        env = self.spec.env()
+        state = RuntimeState(
+            pid=os.getpid(), host="127.0.0.1", port=8000, base_url="http://127.0.0.1:8000",
+            version="fixture", executable="/fixture/ham", started_at=0,
+            launch=RuntimeLaunchOptions(
+                project_writes=ProjectWriteOptions(True, True, True), allow_remote=False,
+                trusted_hosts=(), frontend_dist=None, store_dir=None, tailnet=False,
+                tailnet_port=7443, hermes_compat=False,
+            ),
+        )
+        write_runtime_state(state, env)
+        app = self.make_app(transfers=True)
+        for capability in ("user-imports", "asset-changes"):
+            await self.request(capability, {"enabled": False}, project="write-settings", method="PUT", app=app)
+        updated = load_runtime_state(env)
+        assert updated is not None and updated.launch is not None
+        self.assertEqual(updated.launch.project_writes, ProjectWriteOptions(False, False, True))
+        self.assertEqual(updated.pid, state.pid)
+
+    async def test_import_refreshes_an_already_cached_skills_inventory(self) -> None:
+        self.container.skills_read_models.snapshot_ttl_seconds = 60.0
+        self.assertNotIn("test", self.container.skills_queries.managed_skill_names())
+        self.put(self.root_a / ".claude/skills/test/SKILL.md", _SKILL)
+        body = self.import_body(family="skills")
+        reviewed = await self.request("import-to-user/preview", body)
+        await self.request("import-to-user/apply", self.apply_body(body, reviewed))
+        self.assertIn("test", self.container.skills_queries.managed_skill_names())
 
     async def test_all_import_families_publish_canonical_only(self) -> None:
         self.put(self.spec.home / ".claude/agents/unrelated.md", _AGENT)

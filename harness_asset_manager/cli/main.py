@@ -41,7 +41,7 @@ from harness_asset_manager.runtime.state import (
     write_runtime_state,
 )
 
-from . import commands
+from . import commands, project_sync
 from .support import CliError, asset_flags
 
 if TYPE_CHECKING:
@@ -51,7 +51,7 @@ AssetHandler = Callable[["BackendContainer", argparse.Namespace], int]
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
-RUNTIME_COMMANDS = {"serve", "start", "stop", "status", "token", "update", "project-writes"}
+RUNTIME_COMMANDS = {"serve", "start", "stop", "status", "token", "update", "project-writes", "projects"}
 COMMANDS = RUNTIME_COMMANDS | commands.GROUP_NAMES
 
 
@@ -76,6 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
     writes_parser.add_argument("--state-dir", help="Use the settings for an isolated app instance.")
     writes_parser.add_argument("--store-dir", help="Check separation from this portable store directory.")
     add_project_write_options(writes_parser)
+    project_sync.register(subparsers)
 
     stop_parser = subparsers.add_parser("stop", help="Stop the managed background app instance.")
     stop_parser.add_argument("--state-dir", help="Isolate this run in one directory (config, data, state) so nothing else is touched.")
@@ -272,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
         return update_command(args)
     if args.command == "project-writes":
         return project_writes_command(args)
+    if args.command == "projects":
+        return project_sync.run(args, runtime_env(args.state_dir))
     return serve_command(args)
 
 

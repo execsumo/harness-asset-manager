@@ -177,6 +177,17 @@
     white-space: nowrap;
   }
 
+  .matrix-project-copy {
+    display: grid;
+    justify-items: center;
+    gap: var(--space-1);
+    padding-block: var(--space-1);
+  }
+
+  .matrix-project-sync {
+    padding-inline: var(--space-2);
+  }
+
   .matrix-project-cell {
     display: inline-flex;
     align-items: center;
@@ -222,12 +233,6 @@
   .matrix-harness-target--interactive[data-state="empty"]:hover,
   .matrix-harness-target--interactive[data-state="empty"]:focus-visible {
     color: var(--color-accent);
-  }
-
-  .matrix-project-only {
-    color: var(--color-text-muted);
-    font-size: var(--font-size-xs);
-    white-space: nowrap;
   }
 
   .project-notices {
@@ -411,49 +416,5 @@
     color: var(--color-text);
     font-size: var(--font-size-md);
     font-weight: var(--weight-semibold);
-  }
-
-  .project-command {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    max-width: 100%;
-    padding: 2px 2px 2px var(--space-2);
-    border-radius: var(--radius-sm);
-    background: var(--color-surface-raised);
-  }
-
-  .project-command__text {
-    overflow: hidden;
-    color: var(--color-text);
-    font-family: var(--font-mono);
-    font-size: var(--font-size-xs);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .project-command__copy {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-
-  .project-command__copy:hover,
-  .project-command__copy:focus-visible {
-    color: var(--color-text);
-    background: var(--color-surface);
-    outline: none;
-  }
-
-  .project-command__copy:focus-visible {
-    box-shadow: var(--focus-ring);
   }
 }

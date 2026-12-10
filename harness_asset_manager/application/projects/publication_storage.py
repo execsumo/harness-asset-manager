@@ -34,8 +34,12 @@ class PublicationStorage:
         with self._open_scope(project_id.hex, root_identity, create=False) as (directory, identity):
             yield JournaledPublisher(root, root_identity, directory, identity)
 
-    def user_import_journal(self, root: Path, root_identity: FileIdentity, *, store_key: str | None = None) -> JournaledPublisher:
-        return self._journal(_user_import_scope(store_key), root, root_identity)
+    def user_import_journal(
+        self, root: Path, root_identity: FileIdentity, *, store_key: str | None = None,
+        user_store: tuple[Path, FileIdentity] | None = None,
+    ) -> JournaledPublisher:
+        with self._open_scope(_user_import_scope(store_key), root_identity, create=True) as (directory, identity):
+            return JournaledPublisher(root, root_identity, directory, identity, user_store=user_store)
 
     def _journal(self, scope: str, root: Path, root_identity: FileIdentity) -> JournaledPublisher:
         with self._open_scope(scope, root_identity, create=True) as (directory, identity):

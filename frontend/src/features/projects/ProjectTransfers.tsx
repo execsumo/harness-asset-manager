@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { errorMessage } from "../../api/http";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -27,7 +27,10 @@ function useTransferRequest() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const attempt = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => attempt.current?.abort(), []);
+  useLayoutEffect(() => () => {
+    attempt.current?.abort();
+    attempt.current = null;
+  }, []);
 
   async function run<T>(
     request: (signal: AbortSignal) => Promise<T>, onSuccess: (result: T) => void, fallback: string,
@@ -60,70 +63,76 @@ export function ProjectInstallForm({ inventory, registry, readInventory, sourceS
 }
 
 const checkLabels = {
-  current: "At last check, the mapped source matched the pinned revision.",
+  current: "The source matches the current pin. To undo local changes, restore the pinned revision.",
   update_available: "Last check found a source update.",
-  unavailable: "The mapped source was unavailable at last check.",
-  unmapped: "Last check found no local source mapping.",
+  unavailable: "The source is unavailable. Check it or reconnect a source.",
+  unmapped: "No source is connected. Reconnect a source to sync this copy.",
 } satisfies Record<UpdateCheck["sourceStatus"], string>;
 
-export function ProjectPinnedTransfers({ asset, inventory, registry, readInventory }: SourceContext & { asset: ProjectAsset }) {
+export function ProjectPinnedTransfers({ asset, inventory, registry, readInventory, syncOnOpen = false }: SourceContext & {
+  asset: ProjectAsset; syncOnOpen?: boolean;
+}) {
   const [latestCheck, setLatestCheck] = useState<{ result: UpdateCheck; pin: NonNullable<ProjectAsset["pin"]> }>();
   const [review, setReview] = useState<TransferRequest>();
   const [reconnecting, setReconnecting] = useState(false);
   const check = useTransferRequest();
   const actionTrigger = useRef<HTMLButtonElement | null>(null);
+  const syncTrigger = useRef<HTMLButtonElement>(null);
   const reconnectTrigger = useRef<HTMLButtonElement>(null);
   const { locator: destination, pin } = asset;
-  if (!pin || asset.localStatus === "invalid" || asset.localStatus === "collision") return null;
+  const eligible = Boolean(pin) && asset.localStatus !== "invalid" && asset.localStatus !== "collision";
 
   const projectId = inventory.scope.projectId;
-  const checked = latestCheck?.pin.sourceId === pin.sourceId && latestCheck.pin.revision === pin.revision
+  const checked = pin && latestCheck?.pin.sourceId === pin.sourceId && latestCheck.pin.revision === pin.revision
     && latestCheck.pin.installedDigest === pin.installedDigest ? latestCheck.result : undefined;
-  const updateReady = checked?.sourceStatus === "update_available" && checked.selectionToken
-    && checked.availableRevision && digestRegex.test(checked.availableRevision) && checked.availableRevision !== pin.revision;
+  const startSync = useEffectEvent(() => {
+    if (eligible) requestUpdateCheck();
+  });
+  useEffect(() => {
+    if (syncOnOpen) startSync();
+  }, [syncOnOpen]);
 
   function requestUpdateCheck() {
     if (!pin) return;
     setLatestCheck(undefined);
     void check.run((signal) => checkProjectUpdates(projectId, destination, signal), (result) => {
       if (!sameLocator(result.target, destination)) throw new Error("The update check returned a different project asset.");
-      if (result.sourceStatus === "update_available" && (!result.selectionToken || !result.availableRevision
-        || !digestRegex.test(result.availableRevision) || result.availableRevision === pin.revision)) {
-        throw new Error("The update check did not return a new verified revision.");
+      if (result.sourceStatus === "update_available") {
+        const { selectionToken, availableRevision } = result;
+        if (!selectionToken || !availableRevision || !digestRegex.test(availableRevision) || availableRevision === pin.revision) {
+          throw new Error("The source check did not return a new verified revision.");
+        }
+        setReview({ operation: "update", source: null, destination, revision: availableRevision, selectionToken, linkExisting: false });
       }
       setLatestCheck({ result, pin });
     }, "Could not check the mapped source.");
   }
 
+  if (!eligible || !pin) return null;
+
   return (
-    <div className="section-stack" role="group" aria-label={`${destination.slug} transfer actions`}>
+    <div className="section-stack" role="group" aria-label={`${destination.slug} sync actions`}>
       <div className="project-links">
-        <button type="button" className={button} disabled={check.pending || reconnecting}
-          onClick={requestUpdateCheck}>{check.pending ? "Checking for updates…" : "Check for updates"}</button>
-        {updateReady ? <button type="button" className={button} disabled={reconnecting} onClick={(event) => {
-          actionTrigger.current = event.currentTarget;
-          setReview({
-            operation: "update", source: null, destination, revision: checked.availableRevision, selectionToken: checked.selectionToken,
-            linkExisting: false,
-          });
-        }}>Review update</button> : null}
+        <button ref={syncTrigger} type="button" className={`${button} action-pill--accent`} disabled={check.pending || reconnecting}
+          onClick={() => { actionTrigger.current = syncTrigger.current; requestUpdateCheck(); }}>
+          {check.pending ? "Checking source…" : "Sync from source"}
+        </button>
         {asset.resyncAvailable ? <button type="button" className={button} disabled={check.pending || reconnecting}
           onClick={(event) => {
             actionTrigger.current = event.currentTarget;
             setReview({ operation: "resync", source: null, destination, revision: pin.revision, selectionToken: null, linkExisting: false });
-          }}>Resync</button> : null}
+          }}>Restore pinned revision</button> : null}
         <button ref={reconnectTrigger} type="button" className={button} disabled={check.pending} aria-expanded={reconnecting}
           onClick={() => { check.clearError(); setReconnecting(!reconnecting); }}>Reconnect source</button>
       </div>
-      {checked ? <p role="status">{checkLabels[checked.sourceStatus]}{updateReady
-        ? <> <code className="project-path">{checked.availableRevision}</code></> : null}</p> : null}
+      {checked ? <p role="status">{checkLabels[checked.sourceStatus]}</p> : null}
       {check.error ? <ErrorBanner message={check.error} /> : null}
       {reconnecting ? <SourceForm inventory={inventory} registry={registry} readInventory={readInventory}
         reconnect={{ destination, pin, onSuccess: () => setLatestCheck(undefined) }}
         onClose={() => { setReconnecting(false); reconnectTrigger.current?.focus(); }} /> : null}
       {review ? <ProjectActionDialog option={review} inventory={inventory} writer={transferReviewWriter}
-        projects={registry.projects} expectedSourceId={pin.sourceId} onClose={() => setReview(undefined)}
-        restoreFocus={() => actionTrigger.current?.focus()} /> : null}
+        projects={registry.projects} expectedSourceId={pin.sourceId} previewOnOpen onClose={() => setReview(undefined)}
+        restoreFocus={() => (actionTrigger.current ?? syncTrigger.current)?.focus()} /> : null}
     </div>
   );
 }
@@ -144,8 +153,7 @@ function SourceForm({ inventory, registry, readInventory, reconnect, initial, on
   const [confirmed, setConfirmed] = useState(false);
   const [saveAsOrigin, setSaveAsOrigin] = useState(false);
   const [linkExisting, setLinkExisting] = useState(false);
-  const [captured, setCaptured] = useState<{ request: TransferRequest; sourceId: string }>();
-  const [review, setReview] = useState<typeof captured>();
+  const [review, setReview] = useState<{ request: TransferRequest; sourceId: string }>();
   const reviewTrigger = useRef<HTMLButtonElement>(null);
   const { scope, family, harness } = inventory;
 
@@ -183,11 +191,8 @@ function SourceForm({ inventory, registry, readInventory, reconnect, initial, on
   const canCapture = source && slugRegex.test(destinationSlug) && !sameLocator(source, destination)
     && (chosenAsset?.localStatus !== "modified" || saveAsOrigin);
   const canReconnect = source && confirmed;
-  const currentCapture = captured && source && captured.request.source && sameLocator(source, captured.request.source)
-    ? captured : undefined;
 
   function resetSelection() {
-    setCaptured(undefined);
     setReview(undefined);
     setConfirmed(false);
     transfer.clearError();
@@ -195,12 +200,11 @@ function SourceForm({ inventory, registry, readInventory, reconnect, initial, on
 
   function capture() {
     if (!source || !canCapture) return;
-    setCaptured(undefined);
     void transfer.run((signal) => captureProjectRevision(scope.projectId, { source, saveAsOrigin }, signal), (result) => {
       if (!digestRegex.test(result.revision) || !result.selectionToken || !result.sourceId) {
         throw new Error("The source did not return a verified revision selection.");
       }
-      setCaptured({
+      setReview({
         sourceId: result.sourceId,
         request: {
           operation: "install", destination, source, revision: result.revision, selectionToken: result.selectionToken,
@@ -317,21 +321,17 @@ function SourceForm({ inventory, registry, readInventory, reconnect, initial, on
           </label> : null}
         </>}
       </fieldset>
-      {currentCapture ? <p role="status">Captured revision <code className="project-path">{currentCapture.request.revision}</code></p> : null}
       {transfer.error ? <ErrorBanner message={transfer.error} /> : null}
       <div className="project-links">
         <button type="button" className={button} disabled={Boolean(reconnect && transfer.pending)} onClick={onClose}>Cancel</button>
-        <button type="submit" className={button} disabled={transfer.pending || !(reconnect ? canReconnect : canCapture)}>
+        <button ref={reviewTrigger} type="submit" className={`${button} action-pill--accent`}
+          disabled={transfer.pending || !(reconnect ? canReconnect : canCapture)}>
           {reconnect ? (transfer.pending ? "Reconnecting…" : "Verify and reconnect")
-            : (transfer.pending ? "Capturing…" : "Capture revision")}
+            : transfer.pending ? "Preparing review…" : (canLink && linkExisting ? "Review link" : "Review install")}
         </button>
-        {currentCapture ? <button ref={reviewTrigger} type="button" className={`${button} action-pill--accent`}
-          disabled={transfer.pending} onClick={() => setReview(currentCapture)}>
-          {currentCapture.request.linkExisting ? "Review link" : "Review install"}
-        </button> : null}
       </div>
       {review ? <ProjectActionDialog option={review.request} inventory={inventory}
-        writer={transferReviewWriter} projects={registry.projects} expectedSourceId={review.sourceId}
+        writer={transferReviewWriter} projects={registry.projects} expectedSourceId={review.sourceId} previewOnOpen
         onClose={() => setReview(undefined)} restoreFocus={() => reviewTrigger.current?.focus()} /> : null}
     </form>
   );

@@ -106,6 +106,48 @@ class ProjectTransferRoutesTests(unittest.IsolatedAsyncioTestCase):
         }, status=422)
         self.assertEqual(response["code"], "validation_error")
 
+    async def test_asset_change_switch_gates_writes_and_discards_in_progress_reviews(self) -> None:
+        app = create_app(self.harness.container, enable_project_preference_copies=True)
+        create = {"content": _AGENT.decode(), "expectedDigest": None, "expectedLocationRevision": 0}
+        edit = "edit/claude/agents/manual"
+
+        async def toggle(enabled, *, status=200, headers=None):
+            return await self.request("asset-changes", {"enabled": enabled}, app=app, project="write-settings",
+                                      method="PUT", status=status, headers=headers)
+
+        await self.request(edit, create, app=app, method="PUT", status=404)
+        await toggle(True, status=403, headers={"Origin": "https://outside.example.invalid"})
+        await toggle("true", status=422)
+        active = await toggle(True)
+        self.assertEqual(active["transfers"], {"configured": True, "available": True, "reason": "available"})
+        self.assertTrue(active["preferenceCopies"]["available"])
+        self.assertFalse(active["userImports"]["available"])
+        self.assertFalse((self.root_a / ".claude/agents").exists())
+
+        self.app, original = app, self.app
+        try:
+            captured = await self.install_request()
+            preview = await self.request("preview", captured)
+            await toggle(False)
+            await self.apply(preview, status=404)
+            await self.request(edit, create, method="PUT", status=404)
+            await toggle(True)
+            await self.apply(preview, status=409)
+            await self.request("preview", captured, status=409)
+            self.assertFalse((self.root_a / ".claude/agents/demo.md").exists())
+
+            # Direct edits and installs remain individually explicit after re-enabling.
+            await self.request(edit, create, method="PUT")
+            fresh = await self.request("preview", await self.install_request())
+            await self.apply(fresh)
+            self.assertTrue((self.root_a / ".claude/agents/demo.md").is_file())
+            self.assertTrue((self.root_a / ".claude/agents/manual.md").is_file())
+            disabled = await toggle(False)
+            self.assertEqual(disabled["transfers"], {"configured": False, "available": False, "reason": "disabled"})
+            await self.request(edit, method="GET")
+        finally:
+            self.app = original
+
     async def test_store_switch_invalidates_prior_previews_and_uses_the_new_store(self) -> None:
         preview = await self.request("preview", await self.install_request())
         new_store = self.harness.spec.home / "new-store"

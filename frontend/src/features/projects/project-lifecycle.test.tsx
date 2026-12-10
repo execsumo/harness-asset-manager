@@ -42,9 +42,9 @@ function recoveryResponse(...transactions: ProjectRecoveryTransaction[]) {
 
 type FetchHandler = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-function renderSettings(handler: FetchHandler, route = "/settings") {
+function renderSettings(handler: FetchHandler, route = "/settings", settings = () => writeSettings) {
   const fetchMock = vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
-    if (path === "/api/projects/write-settings") return okJson(writeSettings);
+    if (path === "/api/projects/write-settings") return okJson(settings());
     if (String(path).endsWith("/recovery")) return recoveryResponse();
     return handler(path, init);
   });
@@ -122,26 +122,71 @@ describe("Settings → Projects section", () => {
       .toEqual([`/api/projects/${alpha.id}`]);
   });
 
-  it("shows each write capability as a status pill with a copyable enable command only when off", async () => {
-    const writeText = vi.fn(async () => undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  it("shows the two asset switches but not preference copies, even when preference copies are on", async () => {
     const { fetchMock } = renderSettings(async () => okJson(registry));
     const writes = within(await screen.findByRole("group", { name: "Project writes" }));
-    const transfers = rowOf(await writes.findByText("Asset transfers"));
-    expect(transfers.getByText("Off")).toHaveClass("ui-status-badge--muted");
-    expect(transfers.getByText("ham project-writes --enable-project-transfers")).toBeVisible();
+    expect(await writes.findByRole("switch", { name: "Allow project asset changes" })).not.toBeChecked();
     const imports = rowOf(writes.getByText("Imports to User"));
     expect(imports.getByText("Restart required")).toBeVisible();
-    expect(imports.getByText("ham stop && ham start")).toBeVisible();
-    const copies = rowOf(writes.getByText("Preference copies"));
-    expect(copies.getByText("On")).toHaveClass("ui-status-badge--success");
-    expect(copies.queryByRole("button", { name: /^Copy/ })).not.toBeInTheDocument();
-    // No prose: the old "To turn off, run …" sentences are gone.
-    expect(writes.queryByText(/To turn (on|off), run/)).not.toBeInTheDocument();
-    fireEvent.click(transfers.getByRole("button", { name: "Copy ham project-writes --enable-project-transfers" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("ham project-writes --enable-project-transfers"));
-    expect(await screen.findByText("Command copied")).toBeVisible();
+    expect(imports.getByRole("switch", { name: "Imports to User" })).not.toBeChecked();
+    expect(writes.getAllByRole("switch")).toHaveLength(2);
+    expect(writes.queryByText("Preference copies")).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
+  });
+
+  it("persists only asset changes and refreshes the project registry", async () => {
+    let enabled = false;
+    const { fetchMock, queryClient } = renderSettings(async (path, init) => {
+      if (path === "/api/projects/write-settings/asset-changes" && init?.method === "PUT") {
+        ({ enabled } = JSON.parse(String(init.body)));
+        return okJson(settings());
+      }
+      return okJson({ ...registry, transferWritesAvailable: enabled });
+    }, "/settings#projects", settings);
+    function settings() {
+      return { ...writeSettings, transfers: { configured: enabled, available: enabled, reason: enabled ? "available" : "disabled" } };
+    }
+    const toggle = await screen.findByRole("switch", { name: "Allow project asset changes" });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    await waitFor(() => expect(queryClient.getQueryData(projectKeys.registry)).toMatchObject({ transferWritesAvailable: true }));
+    expect(screen.getByRole("switch", { name: "Imports to User" })).not.toBeChecked();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT").map(([path, init]) =>
+      [path, JSON.parse(String(init?.body))])).toEqual([true, false].map((value) =>
+        ["/api/projects/write-settings/asset-changes", { enabled: value }]));
+  });
+
+  it("toggles only imports and refreshes the project capability without a restart", async () => {
+    let enabled = false;
+    let fail = true;
+    const { fetchMock, queryClient } = renderSettings(async (path, init) => {
+      if (path === "/api/projects/write-settings/user-imports" && init?.method === "PUT") {
+        if (fail) return errorJson("Could not save setting", { status: 503 });
+        ({ enabled } = JSON.parse(String(init.body)));
+        return okJson(settings());
+      }
+      return okJson({ ...registry, userImportWritesAvailable: enabled });
+    }, "/settings#projects", settings);
+    function settings() {
+      return { ...writeSettings, userImports: { configured: enabled, available: enabled, reason: enabled ? "available" : "disabled" } };
+    }
+
+    const toggle = await screen.findByRole("switch", { name: "Imports to User" });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(await screen.findByText("Could not save setting")).toBeVisible();
+    expect(toggle).not.toBeChecked();
+    fail = false;
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    await waitFor(() => expect(queryClient.getQueryData(projectKeys.registry)).toMatchObject({ userImportWritesAvailable: true }));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT").map(([path, init]) =>
+      [path, JSON.parse(String(init?.body))])).toEqual([true, true, false].map((value) =>
+        ["/api/projects/write-settings/user-imports", { enabled: value }]));
   });
 
   it("keeps project management available when an older server lacks write settings", async () => {

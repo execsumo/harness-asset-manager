@@ -29,6 +29,7 @@ import {
   sortByAgentLabel,
   extractSkillTagCounts,
   filterSkills,
+  isUnlabeledSkill,
   skillsStatusCounts,
   type SkillsStatusFilter,
 } from "../model/selectors";
@@ -37,8 +38,9 @@ import { pendingToggleHarnessesForSkill } from "../model/pending";
 import { useSkillsWorkspaceController } from "../model/use-skills-workspace-controller";
 import { skillStatusConcept } from "../../../lib/product-language";
 import { useDisplayPreferences } from "../../settings/public";
-import { skillProjectSlug, useProjectColumns } from "../../projects/public";
+import { ProjectBulkActions, useProjectBulkSelection, skillProjectSlug, useProjectColumns } from "../../projects/public";
 
+const EMPTY_SKILLS_ROWS: ReturnType<typeof filterSkills> = [];
 const STATUS_VALUES: SkillsStatusFilter[] = ["all", "enabled", "all-harnesses", "off", "untracked", "archived"];
 
 function isSkillsStatusFilter(value: string | null): value is SkillsStatusFilter {
@@ -103,11 +105,13 @@ export default function SkillsWorkspacePage() {
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
   const [archivePending, setArchivePending] = useState(false);
 
+  const projectScope = searchParams.get("scope") === "project";
   const statusParam = searchParams.get("status");
   const statusFilter: SkillsStatusFilter = isSkillsStatusFilter(statusParam) ? statusParam : "all";
   const setStatusFilter = useCallback(
     (next: SkillsStatusFilter) => {
       const params = new URLSearchParams(searchParams);
+      params.delete("scope");
       if (next === "all") params.delete("status");
       else params.set("status", next);
       setSearchParams(params, { replace: true });
@@ -136,6 +140,7 @@ export default function SkillsWorkspacePage() {
   const toggleAgentFilter = useCallback(
     (agentRef: string) => {
       const params = new URLSearchParams(searchParams);
+      params.delete("scope");
       const currentAgents = params.getAll("agent");
       const hasAgent = currentAgents.includes(agentRef);
       params.delete("agent");
@@ -164,6 +169,14 @@ export default function SkillsWorkspacePage() {
 
   // URL-backed tag filters (?tag=)
   const selectedTags = useMemo(() => searchParams.getAll("tag"), [searchParams]);
+  const unlabeled = searchParams.get("unlabeled") === "1";
+  const toggleUnlabeled = () => setSearchParams((current) => {
+    const next = new URLSearchParams(current);
+    next.delete("scope");
+    if (next.get("unlabeled") === "1") next.delete("unlabeled");
+    else next.set("unlabeled", "1");
+    return next;
+  }, { replace: true });
   const localTagCounts = useMemo(() => extractSkillTagCounts(filterData), [filterData]);
   const knownTags = useSharedTagCounts(localTagCounts);
   const knownTagNames = useMemo(() => knownTags.map((t) => t.tag), [knownTags]);
@@ -171,6 +184,7 @@ export default function SkillsWorkspacePage() {
   const toggleTagFilter = useCallback(
     (tagToToggle: string) => {
       const params = new URLSearchParams(searchParams);
+      params.delete("scope");
       const currentTags = params.getAll("tag");
       const normalized = tagIdentity(tagToToggle);
       const hasTag = currentTags.some((t) => tagIdentity(t) === normalized);
@@ -195,6 +209,7 @@ export default function SkillsWorkspacePage() {
   const clearTagFilters = useCallback(() => {
     const params = new URLSearchParams(searchParams);
     params.delete("tag");
+    params.delete("unlabeled");
     setSearchParams(params, { replace: true });
   }, [searchParams, setSearchParams]);
 
@@ -213,11 +228,12 @@ export default function SkillsWorkspacePage() {
         status: statusFilter,
         harness: harnessParam,
         tags: selectedTags,
+        unlabeled,
         agents: selectedAgents,
       }),
-    [data, filters.search, statusFilter, harnessParam, selectedTags, selectedAgents],
+    [data, filters.search, statusFilter, harnessParam, selectedTags, unlabeled, selectedAgents],
   );
-  const sortedRows = rows;
+  const sortedRows = projectScope ? EMPTY_SKILLS_ROWS : rows;
   const counts = useMemo(() => skillsStatusCounts(data), [data]);
   const untrackedRefs = useMemo(
     () => new Set(sortedRows.filter((row) => skillStatusConcept(row.displayStatus) === "needsReview").map((row) => row.skillRef)),
@@ -228,7 +244,7 @@ export default function SkillsWorkspacePage() {
   const hasData = (data?.rows.length ?? 0) > 0;
   const isReady = controllerStatus === "ready" && Boolean(data);
   const hasActiveFilters =
-    filters.search.trim() !== "" || statusFilter !== "all" || harnessParam != null || selectedTags.length > 0 || selectedAgents.length > 0;
+    filters.search.trim() !== "" || statusFilter !== "all" || harnessParam != null || selectedTags.length > 0 || unlabeled || projectScope || selectedAgents.length > 0;
 
   useEffect(() => {
     setSelectedUntrackedRefs((current) => {
@@ -374,6 +390,8 @@ export default function SkillsWorkspacePage() {
       (prev) => {
         const next = new URLSearchParams(prev);
         next.delete("tag");
+        next.delete("unlabeled");
+        next.delete("scope");
         next.delete("agent");
         next.delete("status");
         next.delete("harness");
@@ -394,11 +412,30 @@ export default function SkillsWorkspacePage() {
 
   const projectColumns = useProjectColumns("skills");
   const userSkillNames = useMemo(() => new Set((data?.rows ?? []).map(skillProjectSlug)), [data]);
-  const projectOnly = projectColumns.projectOnly(
+  const allProjectOnly = projectColumns.projectOnly(
     userSkillNames,
     filters.search,
-    statusFilter !== "all" || harnessParam != null || selectedTags.length > 0 || selectedAgents.length > 0,
+    statusFilter !== "all" || harnessParam != null || selectedAgents.length > 0,
   );
+  const projectOnly = projectScope || (!selectedTags.length && !unlabeled) ? allProjectOnly : [];
+  const unlabeledCount = filterData?.rows.filter(isUnlabeledSkill).length ?? 0;
+  const projectBulk = useProjectBulkSelection(projectColumns, projectOnly);
+
+  function toggleProjectScope() {
+    projectBulk.clear();
+    const next = new URLSearchParams(searchParams);
+    if (projectScope) next.delete("scope");
+    else {
+      for (const key of ["tag", "unlabeled", "status", "harness", "agent"]) next.delete(key);
+      next.set("scope", "project");
+    }
+    setSearchParams(next, { replace: true });
+  }
+
+  function clearUserSelection() {
+    onClearMultiSelect();
+    setSelectedUntrackedRefs(new Set());
+  }
 
   return (
     <>
@@ -409,8 +446,8 @@ export default function SkillsWorkspacePage() {
         <PageHeader
           title={statusFilter === "untracked" ? copy.review.title : copy.inUse.title}
           subtitle={
-            statusFilter === "untracked"
-              ? copy.review.subtitle(untrackedCount)
+            projectScope ? `${projectOnly.length} project ${projectOnly.length === 1 ? "skill" : "skills"}`
+              : statusFilter === "untracked" ? copy.review.subtitle(untrackedCount)
               : copy.inUse.subtitle(managedCount + untrackedCount)
           }
           actions={
@@ -486,6 +523,12 @@ export default function SkillsWorkspacePage() {
           selectedTags={selectedTags}
           onToggleTag={toggleTagFilter}
           onClearTags={clearTagFilters}
+          extraFilters={allProjectOnly.length || projectScope ? <button type="button"
+            className={`skill-tag-chip ${projectScope ? "skill-tag-chip--active" : ""}`}
+            aria-pressed={projectScope} aria-label="Project skills" onClick={toggleProjectScope}>
+            <span>Project skills</span><span className="skill-tag-chip__count">{allProjectOnly.length}</span>
+          </button> : undefined}
+          unlabeled={unlabeledCount || unlabeled ? { count: unlabeledCount, selected: unlabeled, onToggle: toggleUnlabeled } : undefined}
         />
       </div>
 
@@ -499,6 +542,8 @@ export default function SkillsWorkspacePage() {
           <MatrixView
             projectColumns={projectColumns}
             projectOnly={projectOnly}
+            projectSelection={projectBulk.selection}
+            projectScope={projectScope}
             rows={sortedRows}
             harnessColumns={data.harnessColumns}
             checkedRefs={checkedRefs}
@@ -532,14 +577,13 @@ export default function SkillsWorkspacePage() {
 
       {projectColumns.overlay}
 
-      {selectedCount > 0 ? (
+      <ProjectBulkActions bulk={projectBulk} enabled={projectColumns.registry?.userImportWritesAvailable === true}
+        userCount={selectedCount} clearUsers={clearUserSelection} />
+      {!projectBulk.chosen.length && selectedCount > 0 ? (
         <BulkActionBar
           selectedCount={selectedCount}
           pending={multiSelectPending ?? pendingUntrackedAction}
-          onClear={() => {
-            onClearMultiSelect();
-            setSelectedUntrackedRefs(new Set());
-          }}
+          onClear={clearUserSelection}
           showHarnessActions={selectedManagedCount > 0 && statusFilter !== "archived"}
           onEnableAll={onMultiSelectEnableAll}
           onDisableAll={onMultiSelectDisableAll}

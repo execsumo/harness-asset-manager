@@ -137,7 +137,7 @@ describe("AgentsInUsePage", () => {
     const unmanaged = screen.getByRole("button", { name: "Open stray in Project A (Claude Code)" });
     expect(unmanaged.closest("tr")).toHaveTextContent("Stray Agent");
     // Neither copy is mistaken for a project-only agent.
-    expect(screen.queryByText("Project only")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Import settings" })).not.toBeInTheDocument();
   });
 
   it("shows shared tags with zero counts for an empty inventory", async () => {

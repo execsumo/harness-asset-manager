@@ -71,8 +71,10 @@ def build_user_imports(container: BackendContainer, local: Path) -> ProjectUserI
     try:
         with open_directory(root) as fd:
             identity = FileIdentity.from_stat(os.fstat(fd))
-        _verify_import_parent(root, identity, data)
+        _verify_import_parent(root, identity, data, user_store_root=data)
         _verify_import_parent(root, identity, local, allow_missing=True)
+        with open_directory(data) as fd:
+            data_identity = FileIdentity.from_stat(os.fstat(fd))
     except (OSError, ValueError):
         return None
 
@@ -81,17 +83,18 @@ def build_user_imports(container: BackendContainer, local: Path) -> ProjectUserI
     store_key = None if data.resolve() == container.paths.default_data_dir.resolve() else sha256(os.fsencode(data.resolve())).hexdigest()
     receipts = receipt_root if store_key is None else receipt_root / f"store-{store_key}"
     publication = JournaledUserImportPublication(
-        root, partial(storage.user_import_journal, root, identity, store_key=store_key),
+        root, partial(storage.user_import_journal, root, identity, store_key=store_key, user_store=(data, data_identity)),
         pending=partial(storage.pending_user_imports, root, identity, store_key=store_key),
     )
 
     def prepare(asset: Path, receipt: Path, locks: tuple[Path, ...]) -> None:
         lock_parents = {lock.parent for lock in locks}
         try:
-            for parent in (asset.parent, receipt.parent, *lock_parents):
-                _verify_import_parent(root, identity, parent, allow_missing=True)
+            for parent in (asset.parent, *lock_parents):
+                _verify_import_parent(root, identity, parent, allow_missing=True, user_store_root=data)
+            _verify_import_parent(root, identity, receipt.parent, allow_missing=True)
             for parent in sorted(lock_parents):
-                _verify_import_parent(root, identity, parent, create_from=data)
+                _verify_import_parent(root, identity, parent, create_from=data, user_store_root=data)
             _verify_import_parent(root, identity, receipt.parent, create_from=receipt_root, private_from=receipt_root)
         except (OSError, ValueError):
             raise MutationError(
@@ -111,6 +114,7 @@ def build_user_imports(container: BackendContainer, local: Path) -> ProjectUserI
 def _verify_import_parent(
     root: Path, identity: FileIdentity, parent: Path, *,
     allow_missing: bool = False, create_from: Path | None = None, private_from: Path | None = None,
+    user_store_root: Path | None = None,
 ) -> None:
     """Walk trusted store paths and prepare only the directories a lock or receipt needs."""
     with ExitStack() as stack:
@@ -144,12 +148,15 @@ def _verify_import_parent(
                 info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700
             ):
                 raise ValueError("The import receipt directory is not private.")
-            try:
-                os.stat(".git", dir_fd=child, follow_symlinks=False)
-            except FileNotFoundError:
-                pass
-            else:
-                raise ValueError("The import path overlaps a checkout.")
+            # The configured User library can itself be version controlled.
+            # Never extend that exception to nested checkouts or private state.
+            if current != user_store_root:
+                try:
+                    os.stat(".git", dir_fd=child, follow_symlinks=False)
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise ValueError("The import path overlaps a checkout.")
             fd = child
 
 

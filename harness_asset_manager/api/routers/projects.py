@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import PurePosixPath
 from typing import cast
 from uuid import UUID
@@ -15,6 +16,7 @@ from harness_asset_manager.api.deps import (
 from harness_asset_manager.api.project_effects import project_effects_for
 from harness_asset_manager.api.routers.project_transfers import (
     optional_project_transfers,
+    project_transfer_service,
 )
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import (
@@ -22,6 +24,7 @@ from harness_asset_manager.api.schemas.projects import (
     ConfirmedProjectEffect,
     PreferenceValues,
     ProjectAsset,
+    ProjectAssetChangesSetting,
     ProjectAssetsInventory,
     ProjectCreate,
     ProjectInventoryIssue,
@@ -34,6 +37,7 @@ from harness_asset_manager.api.schemas.projects import (
     ProjectScope,
     ProjectTarget,
     ProjectUpdate,
+    ProjectUserImportsSetting,
     ProjectWriteCapability,
     ProjectWriteSettings,
     RevisionPin,
@@ -64,6 +68,7 @@ from harness_asset_manager.application.projects.registry import (
 from harness_asset_manager.application.projects.write_settings import (
     ProjectWriteOptions,
     read_project_write_settings,
+    update_project_write_settings,
 )
 from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness.catalog import (
@@ -71,6 +76,7 @@ from harness_asset_manager.harness.catalog import (
     ProjectFamily,
     ProjectHarness,
 )
+from harness_asset_manager.runtime.state import record_live_project_writes
 
 _MAX_LOCKFILE_BYTES = 1024 * 1024
 _RETAIN_FILES = "Preserve the live files and the retained transaction directory for manual review."
@@ -101,17 +107,65 @@ def _present(registry: ProjectRegistry, project: Project) -> ProjectRecord:
 
 @router.get("/write-settings", response_model=ProjectWriteSettings)
 def project_write_settings(request: Request, container: ProjectSnapshotContainer) -> ProjectWriteSettings:
-    configured = read_project_write_settings(container.paths)
+    return _project_write_settings(request, container, read_project_write_settings(container.paths))
+
+
+@router.put("/write-settings/user-imports", response_model=ProjectWriteSettings)
+def set_project_user_imports(
+    request: Request, change: ProjectUserImportsSetting, container: StableProjectStore,
+) -> ProjectWriteSettings:
+    effects = project_effects_for(request, container)
+    imports = effects.imports if effects else None
+    if change.enabled and imports is None:
+        raise MutationError("Project-to-User imports are unavailable in this configuration.", 503, code="capability_unavailable")
+    configured = update_project_write_settings(container.paths, {"enable_project_user_imports": change.enabled})
+    active = cast(ProjectWriteOptions, request.app.state.project_write_options)
+    if not change.enabled and imports is not None:
+        imports.clear_previews()
+    # The stable project store lock also covers import preview and apply.
+    next_active = replace(active, enable_project_user_imports=change.enabled)
+    record_live_project_writes(container.paths, next_active)
+    request.app.state.project_write_options = next_active
+    return _project_write_settings(request, container, configured)
+
+
+@router.put("/write-settings/asset-changes", response_model=ProjectWriteSettings)
+def set_project_asset_changes(
+    request: Request, change: ProjectAssetChangesSetting, container: StableProjectStore,
+) -> ProjectWriteSettings:
+    transfers = project_transfer_service(request, container)
+    if change.enabled and transfers is None:
+        raise MutationError("Project asset changes are unavailable in this configuration.", 503, code="capability_unavailable")
+    configured = update_project_write_settings(container.paths, {"enable_project_transfers": change.enabled})
+    active = cast(ProjectWriteOptions, request.app.state.project_write_options)
+    if not change.enabled and transfers is not None:
+        transfers.clear_reviews()
+    # Serialize with transfer and project asset writes via StableProjectStore.
+    next_active = replace(active, enable_project_transfers=change.enabled)
+    record_live_project_writes(container.paths, next_active)
+    request.app.state.project_write_options = next_active
+    return _project_write_settings(request, container, configured)
+
+
+def _project_write_settings(
+    request: Request, container: BackendContainer, configured: ProjectWriteOptions,
+) -> ProjectWriteSettings:
     active = cast(ProjectWriteOptions, request.app.state.project_write_options)
     effects = project_effects_for(request, container)
+    imports_supported = effects is not None and effects.imports is not None
+    transfers_supported = project_transfer_service(request, container) is not None
     return ProjectWriteSettings(
         transfers=_write_capability(
             configured.enable_project_transfers, active.enable_project_transfers,
-            optional_project_transfers(request, container) is not None,
+            active.enable_project_transfers and transfers_supported,
+        ) if transfers_supported else ProjectWriteCapability(
+            configured=configured.enable_project_transfers, available=False, reason="unavailable",
         ),
         userImports=_write_capability(
             configured.enable_project_user_imports, active.enable_project_user_imports,
-            effects is not None and effects.imports is not None,
+            active.enable_project_user_imports and imports_supported,
+        ) if imports_supported else ProjectWriteCapability(
+            configured=configured.enable_project_user_imports, available=False, reason="unavailable",
         ),
         preferenceCopies=_write_capability(
             configured.enable_project_preference_copies, active.enable_project_preference_copies,
@@ -140,6 +194,7 @@ def _publication_storage(container: BackendContainer) -> PublicationStorage:
 def list_projects(request: Request, container: ProjectSnapshotContainer) -> ProjectRegistryResponse:
     registry = container.projects
     effects = project_effects_for(request, container)
+    active = cast(ProjectWriteOptions, request.app.state.project_write_options)
     return ProjectRegistryResponse(
         projects=[_present(registry, project) for project in registry.list()],
         targets=[
@@ -150,7 +205,7 @@ def list_projects(request: Request, container: ProjectSnapshotContainer) -> Proj
             for entry in PROJECT_CAPABILITIES
         ],
         transferWritesAvailable=optional_project_transfers(request, container) is not None,
-        userImportWritesAvailable=effects is not None and effects.imports is not None,
+        userImportWritesAvailable=active.enable_project_user_imports and effects is not None and effects.imports is not None,
         preferenceCopyWritesAvailable=effects is not None and effects.preferences is not None,
     )
 

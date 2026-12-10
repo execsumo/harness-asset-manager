@@ -20,6 +20,7 @@ export interface BulkHarnessOption {
 
 interface BulkActionBarProps {
   selectedCount: number;
+  selectionSummary?: string;
   pending: MultiSelectAction | null;
   onClear: () => void;
   onEnableAll?: () => Promise<void>;
@@ -51,6 +52,7 @@ interface BulkActionBarProps {
 
 export function BulkActionBar({
   selectedCount,
+  selectionSummary,
   pending,
   onClear,
   onEnableAll,
@@ -103,7 +105,7 @@ export function BulkActionBar({
         >
           <div className="bulk-bar__group">
             <span className="bulk-bar__count">
-              {common.bulk.selected(selectedCount)}
+              {selectionSummary ?? common.bulk.selected(selectedCount)}
             </span>
             <button
               type="button"

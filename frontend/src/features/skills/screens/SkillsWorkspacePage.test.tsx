@@ -298,6 +298,21 @@ describe("Skills unified inventory page", () => {
     await waitFor(() => expect(hooks.handleDeleteSkill).toHaveBeenCalledWith("local:untracked-skill"));
   });
 
+  it("marks unlabeled skills and filters for them without treating stars as labels", () => {
+    renderPage();
+    expect(screen.getByText("Managed Skill").closest("tr")).toHaveTextContent("Unlabeled");
+    expect(screen.getByText("Untracked Skill").closest("tr")).toHaveTextContent("Unlabeled");
+    expect(screen.getByText("Other Skill").closest("tr")).not.toHaveTextContent("Unlabeled");
+
+    const filter = screen.getByRole("button", { name: "Unlabeled skills" });
+    fireEvent.click(filter);
+    expect(filter).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Managed Skill")).toBeVisible();
+    expect(screen.queryByText("Other Skill")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear tag filters" }));
+    expect(screen.getByText("Other Skill")).toBeVisible();
+  });
+
   it("toggles tag=starred filter when clicking the header star button", async () => {
     renderPage();
 

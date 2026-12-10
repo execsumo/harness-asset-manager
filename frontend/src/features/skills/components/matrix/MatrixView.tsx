@@ -9,8 +9,8 @@ import {
 } from "../../../../components/matrix";
 import { UiTooltip } from "../../../../components/ui/UiTooltip";
 import {
-  arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, skillProjectSlug, ProjectColumnHeaders, ProjectOnlyMatrixRow,
-  type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey,
+  arrangeMatrixRows, isProjectSortKey, matrixSelection, projectMatrixMinWidth, skillProjectSlug, ProjectColumnHeaders, ProjectOnlyMatrixRow,
+  type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey, type ProjectRowSelection,
 } from "../../../projects/public";
 import { MatrixRow } from "./MatrixRow";
 import { sortRows, sortKeysEqual, type SortKey, type SortState } from "../../model/sortRows";
@@ -21,6 +21,8 @@ import type { StructuralSkillAction } from "../../model/pending";
 interface MatrixViewProps {
   projectColumns?: ProjectColumnsModel;
   projectOnly?: readonly ProjectOnlyEntry[];
+  projectSelection?: ProjectRowSelection;
+  projectScope?: boolean;
   rows: SkillListRow[];
   harnessColumns: HarnessColumn[];
   checkedRefs: ReadonlySet<string>;
@@ -54,6 +56,8 @@ function matrixKeysEqual(left: MatrixSortState["key"], right: MatrixSortState["k
 export function MatrixView({
   projectColumns,
   projectOnly = NO_PROJECT_ROWS,
+  projectSelection,
+  projectScope = false,
   rows,
   harnessColumns,
   checkedRefs,
@@ -79,19 +83,14 @@ export function MatrixView({
   const arranged = projectColumns
     ? arrangeMatrixRows(sortedRows, (row) => row.name, skillProjectSlug, projectOnly, sort, projectColumns)
     : sortedRows.map((row) => ({ kind: "user" as const, entry: row, name: row.name, slug: skillProjectSlug(row) }));
-  // Every visible row participates in selection. Bulk actions decide which
-  // selected rows they can act on rather than hiding rows from select-all.
+  // The header acts on one scope at a time; either kind can still be selected individually.
   const selectableRows = sortedRows.filter(
     (row) => !pendingStructuralActions?.has(row.skillRef),
   );
-  const selectedSelectableCount = selectableRows.filter((row) => checkedRefs.has(row.skillRef)).length;
-
-  const toggleAll = () => {
-    const shouldSelect = selectedSelectableCount !== selectableRows.length;
-    for (const row of selectableRows) {
-      if (checkedRefs.has(row.skillRef) !== shouldSelect) onToggleChecked(row.skillRef);
-    }
-  };
+  const selectProjects = projectScope || (sortedRows.length === 0 && projectOnly.length > 0);
+  const allSelection = matrixSelection(selectProjects ? [] : selectableRows.map((row) => row.skillRef),
+    checkedRefs, onToggleChecked, selectProjects ? projectSelection : undefined);
+  const selectionLabel = selectProjects ? "visible project skills" : projectOnly.length > 0 ? "visible User skills" : "visible skills";
 
   const requestSort = (key: SortKey | ProjectSortKey) => {
     setSort((current) => {
@@ -114,10 +113,8 @@ export function MatrixView({
         <tr>
           <th className="matrix-table__th matrix-table__th--checkbox">
             <SelectAllCheckbox
-              selectedCount={selectedSelectableCount}
-              totalCount={selectableRows.length}
-              onToggle={toggleAll}
-              label="visible skills"
+              {...allSelection}
+              label={selectionLabel}
             />
           </th>
           <MatrixSortableHeader
@@ -181,7 +178,7 @@ export function MatrixView({
       <tbody>
         {arranged.map((item) => item.kind === "project" && projectColumns ? (
           <ProjectOnlyMatrixRow key={`project:${item.entry.slug}`} model={projectColumns} entry={item.entry}
-            harnessCount={harnessColumns.length} />
+            harnessCount={harnessColumns.length} selection={projectSelection} />
         ) : item.kind === "user" ? (
           <MatrixRow
             key={item.entry.skillRef}

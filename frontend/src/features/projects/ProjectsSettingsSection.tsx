@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { Copy, Folder, FolderInput, FolderOutput, SlidersHorizontal } from "lucide-react";
+import { Folder, FolderInput, FolderOutput } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 
@@ -8,11 +8,12 @@ import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { MatrixHarnessIcon } from "../../components/matrix";
 import { useToast } from "../../components/Toast";
-import { StatusBadge, type StatusBadgeTone } from "../../components/ui/StatusBadge";
+import { ToggleSwitch } from "../../components/ToggleSwitch";
+import { StatusBadge } from "../../components/ui/StatusBadge";
 import { UiTooltip } from "../../components/ui/UiTooltip";
 import { isProjectRemote, PROJECT_REMOTE_MESSAGE, useChangeProjectRegistry, useProjectRegistry } from "./api";
 import { useProjectsCopy } from "./i18n";
-import { canRelinkProject, projectLifecycleMessage, useProjectWriteSettings } from "./lifecycle";
+import { canRelinkProject, projectLifecycleMessage, useProjectWriteSettings, useSetProjectWriteCapability } from "./lifecycle";
 import {
   PROJECT_SETTINGS_ANCHOR, projectHarnessLabels, projectRootLabels,
   type Project, type ProjectCreate, type ProjectHarness,
@@ -195,15 +196,15 @@ function ProjectHarnessLogos({ harnesses }: { harnesses: readonly ProjectHarness
 }
 
 const writeCapabilities = [
-  { key: "transfers", flag: "project-transfers", icon: FolderInput },
-  { key: "userImports", flag: "project-user-imports", icon: FolderOutput },
-  { key: "preferenceCopies", flag: "project-preference-copies", icon: SlidersHorizontal },
+  { key: "transfers", capability: "asset-changes", icon: FolderInput },
+  { key: "userImports", capability: "user-imports", icon: FolderOutput },
 ] as const;
 
 function ProjectWriteSettings() {
   const copy = useProjectsCopy();
   const headingId = useId();
   const settings = useProjectWriteSettings();
+  const change = useSetProjectWriteCapability();
 
   return (
     <div className="project-settings__writes" role="group" aria-labelledby={headingId}>
@@ -218,50 +219,34 @@ function ProjectWriteSettings() {
           <button type="button" className="action-pill" onClick={() => void settings.refetch()}>{copy.writes.retry}</button>
         </div>
       ) : null}
-      {settings.isSuccess ? writeCapabilities.map(({ key, flag, icon: Icon }) => {
-        const { available, configured, reason } = settings.data[key];
+      {change.isError ? (
+        <ErrorBanner message={projectLifecycleMessage(change.error, copy.writes.saveFailed)} />
+      ) : null}
+      {settings.isSuccess ? writeCapabilities.map(({ key, capability, icon: Icon }) => {
+        const { available, reason } = settings.data[key];
         const text = copy.writes.capabilities[key];
-        const state: { label: string; tone: StatusBadgeTone; command?: string } =
-          reason === "available" && available ? { label: copy.writes.on, tone: "success" }
-            : reason === "disabled" ? { label: copy.writes.off, tone: "muted", command: `ham project-writes --enable-${flag}` }
-              : reason === "restart_required" ? { label: copy.writes.restart, tone: "warning", command: copy.writes.restartCommand }
-                : { label: copy.writes.unavailable, tone: "muted" };
         return (
-          <div key={key} className="settings-row" data-configured={configured ? "true" : undefined}>
+          <div key={key} className="settings-row">
             <span className="settings-row__icon"><Icon size={15} aria-hidden="true" /></span>
             <div className="settings-row__body">
               <p className="settings-row__title">{text.title}</p>
               <p className="settings-row__sub">{text.description}</p>
             </div>
             <div className="settings-row__controls">
-              {state.command ? <CommandChip command={state.command} /> : null}
-              <StatusBadge label={state.label} tone={state.tone} />
+              {reason === "unavailable" ? <StatusBadge label={copy.writes.unavailable} tone="muted" /> : (
+                <>
+                  {reason === "restart_required" ? <StatusBadge label={copy.writes.restart} tone="warning" /> : null}
+                  <ToggleSwitch checked={available} disabled={change.isPending}
+                    label={available ? copy.writes.on : copy.writes.off} ariaLabel={text.title}
+                    pendingLabel={change.variables?.capability === capability ? copy.writes.saving : undefined}
+                    onCheckedChange={(enabled) => change.mutate({ capability, enabled })} />
+                </>
+              )}
             </div>
           </div>
         );
       }) : null}
     </div>
-  );
-}
-
-function CommandChip({ command }: { command: string }) {
-  const copy = useProjectsCopy();
-  const { toast } = useToast();
-  return (
-    <span className="project-command">
-      <code className="project-command__text">{command}</code>
-      <UiTooltip content={copy.writes.copy(command)}>
-        <button type="button" className="project-command__copy" aria-label={copy.writes.copy(command)}
-          onClick={() => {
-            void navigator.clipboard?.writeText(command).then(
-              () => toast(copy.writes.copied),
-              () => toast(copy.writes.copyFailed),
-            );
-          }}>
-          <Copy size={13} aria-hidden="true" />
-        </button>
-      </UiTooltip>
-    </span>
   );
 }
 

@@ -1,5 +1,5 @@
 import { tagIdentity } from "./tag-identity";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Pencil, Search, Star, X } from "lucide-react";
 
 import { RenameTagDialog } from "./RenameTagDialog";
@@ -11,6 +11,8 @@ export interface TagFilterBarProps {
   selectedTags: string[];
   onToggleTag: (tag: string) => void;
   onClearTags?: () => void;
+  extraFilters?: ReactNode;
+  unlabeled?: { count: number; selected: boolean; onToggle: () => void };
 }
 
 export function TagFilterBar({
@@ -18,6 +20,8 @@ export function TagFilterBar({
   selectedTags,
   onToggleTag,
   onClearTags,
+  unlabeled,
+  extraFilters,
 }: TagFilterBarProps) {
   const idPrefix = useId();
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -53,7 +57,7 @@ export function TagFilterBar({
 
   const isStarredSelected = normalizedSelected.has("starred");
 
-  if (tags.length === 0 && selectedTags.length === 0) {
+  if (tags.length === 0 && selectedTags.length === 0 && !unlabeled && !extraFilters) {
     return null;
   }
 
@@ -74,6 +78,14 @@ export function TagFilterBar({
           <span>starred</span>
           <span className="skill-tag-chip__count">{starredItem.count}</span>
         </button>
+
+        {unlabeled && <button type="button" className={`skill-tag-chip ${unlabeled.selected ? "skill-tag-chip--active" : ""}`}
+          onClick={unlabeled.onToggle} aria-pressed={unlabeled.selected} aria-label="Unlabeled skills">
+          <span>Unlabeled</span>
+          <span className="skill-tag-chip__count">{unlabeled.count}</span>
+        </button>}
+
+        {extraFilters}
 
         {/* Regular tag chips */}
         {filteredRegularTags.map((item, index) => {
@@ -168,7 +180,7 @@ export function TagFilterBar({
         ) : null}
 
         {/* Clear all active tag filters */}
-        {selectedTags.length > 0 && onClearTags ? (
+        {(selectedTags.length > 0 || unlabeled?.selected) && onClearTags ? (
           <button
             type="button"
             className="skill-tag-filter-bar__clear-btn"

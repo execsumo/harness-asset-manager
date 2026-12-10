@@ -10,6 +10,9 @@ from pydantic import Field, StringConstraints, model_validator
 
 from harness_asset_manager.api.deps import StableProjectStore, get_snapshot_container
 from harness_asset_manager.api.project_effects import native_publication_available
+from harness_asset_manager.api.routers.project_transfers import (
+    require_project_transfers,
+)
 from harness_asset_manager.api.schemas import ErrorResponse
 from harness_asset_manager.api.schemas.projects import (
     AssetLocator,
@@ -112,7 +115,7 @@ def get_project_asset_edit(
     return _asset(locator, ProjectAssetEditing(container.projects).read(locator))
 
 
-@asset_write_router.put("/{harness}/{family}/{slug}")
+@asset_write_router.put("/{harness}/{family}/{slug}", dependencies=[Depends(require_project_transfers)])
 def save_project_asset_edit(
     project_id: UUID, harness: ProjectHarness, family: AssetFamily, slug: Slug,
     body: SaveProjectAsset, container: StableProjectStore,
