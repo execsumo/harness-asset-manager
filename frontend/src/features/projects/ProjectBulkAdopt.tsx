@@ -1,14 +1,18 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { errorMessage } from "../../api/http";
 import { BulkActionBar } from "../../components/BulkActionBar";
+import { ErrorBanner } from "../../components/ErrorBanner";
+import { LoadingSpinner } from "../../components/LoadingSpinner";
+import { useToast } from "../../components/Toast";
 import { invalidateAgentsQueries } from "../agents/public";
 import { invalidateSkillsQueries } from "../skills/public";
 import { invalidateSlashCommandQueries } from "../slash-commands/public";
-import { previewMatches, sameLocator, userImportRequest, type ProjectActionPreview, type ProjectUserImportRequest } from "./actions";
+import { previewMatches, sameLocator, userImportRequest } from "./actions";
 import { projectEffectWriter } from "./api";
 import { canImportCopy, type ProjectColumnsModel, type ProjectCopy, type ProjectOnlyEntry, type ProjectRowSelection } from "./ProjectColumns";
 import { projectHarnessLabels, projectSlugPattern, PROJECT_SETTINGS_PATH } from "./model";
@@ -20,8 +24,15 @@ const invalidate = { agents: invalidateAgentsQueries, skills: invalidateSkillsQu
 
 type Candidate = { slug: string; sources: ProjectCopy[] };
 type Draft = Candidate & { sourceIndex: number; userSlug: string };
-type Review = { slug: string; projectId: string; request: ProjectUserImportRequest; sourceLabel: string; preview: Exclude<ProjectActionPreview, { operation: "copy_preferences" }> };
 type Outcome = { slug: string; message: string };
+
+function sourceKey(copy: ProjectCopy): string {
+  return `${copy.project.id}:${copy.target.harness}`;
+}
+
+function sourceLabel(copy: ProjectCopy): string {
+  return `${copy.project.name} · ${projectHarnessLabels[copy.target.harness]}`;
+}
 
 export function useProjectBulkSelection(model: ProjectColumnsModel, visible: readonly ProjectOnlyEntry[]) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
@@ -78,174 +89,272 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
   candidates: Candidate[]; enabled: boolean; onApplied: (slugs: string[]) => void; onClose: () => void; restoreFocus: () => void;
 }) {
   const client = useQueryClient();
+  const { toast } = useToast();
   const [drafts, setDrafts] = useState<Draft[]>(() => candidates.map((item) => ({ ...item, sourceIndex: 0, userSlug: item.slug })));
   const [batch, setBatch] = useState(0);
-  const [step, setStep] = useState<"choose" | "previewing" | "review" | "applying" | "done">("choose");
-  const [reviews, setReviews] = useState<Review[]>([]);
-  const [issues, setIssues] = useState<Outcome[]>([]);
-  const [appliedCount, setAppliedCount] = useState(0);
-  const [remaining, setRemaining] = useState<string[]>([]);
+  const [adopting, setAdopting] = useState(false);
+  const [banner, setBanner] = useState<{ tone: "info" | "warning"; text: string } | null>(null);
+  const [errorBySlug, setErrorBySlug] = useState<Record<string, string>>({});
   const running = useRef<AbortController>(null);
   const applying = useRef(false);
-  const stepMessage = useRef<HTMLParagraphElement>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  const statusFocusPending = useRef(false);
+  // The banner is committed after the async batch settles, so focus it once it is in the DOM.
+  useEffect(() => {
+    if (banner && statusFocusPending.current) {
+      statusFocusPending.current = false;
+      statusRef.current?.focus();
+    }
+  }, [banner]);
   const batchCount = Math.ceil(drafts.length / BATCH_SIZE);
-  const current = drafts.slice(batch * BATCH_SIZE, (batch + 1) * BATCH_SIZE);
-  const valid = current.every(({ userSlug }) => slugRegex.test(userSlug))
-    && new Set(current.map(({ userSlug }) => userSlug.toLowerCase())).size === current.length;
-  const busy = step === "previewing" || step === "applying";
+  const activeBatch = Math.min(batch, Math.max(0, batchCount - 1));
+  const current = drafts.slice(activeBatch * BATCH_SIZE, (activeBatch + 1) * BATCH_SIZE);
+
+  const slugCounts = new Map<string, number>();
+  for (const { userSlug } of current) {
+    const key = userSlug.toLowerCase();
+    slugCounts.set(key, (slugCounts.get(key) ?? 0) + 1);
+  }
+  const rowErrors = new Map<string, string>();
+  for (const { slug, userSlug } of current) {
+    if (!slugRegex.test(userSlug)) {
+      rowErrors.set(slug, "Use lowercase letters, numbers, hyphens, or underscores.");
+    } else if ((slugCounts.get(userSlug.toLowerCase()) ?? 0) > 1) {
+      rowErrors.set(slug, "User slug must be unique in this batch.");
+    }
+  }
+  const valid = rowErrors.size === 0 && current.length > 0;
+
+  const firstSingle = current[0]?.sources[0];
+  const singleSharedSource = firstSingle && current.every(({ sources }) => sources.length === 1 && sourceKey(sources[0]) === sourceKey(firstSingle))
+    ? sourceLabel(firstSingle)
+    : null;
+
+  const multiSourceItems = current.filter(({ sources }) => sources.length > 1);
+  const sharedMultiSources = multiSourceItems.length >= 2
+    ? multiSourceItems[0].sources
+        .filter((candidate) => multiSourceItems.every(({ sources }) => sources.some((item) => sourceKey(item) === sourceKey(candidate))))
+        .map((copy) => ({ key: sourceKey(copy), label: sourceLabel(copy) }))
+    : [];
+  const selectedSharedKey = sharedMultiSources.length >= 2
+    && multiSourceItems.every(({ sources, sourceIndex }) => sourceKey(sources[sourceIndex]) === sourceKey(multiSourceItems[0].sources[multiSourceItems[0].sourceIndex]))
+    ? sourceKey(multiSourceItems[0].sources[multiSourceItems[0].sourceIndex])
+    : "";
 
   useLayoutEffect(() => () => running.current?.abort(), []);
-  useLayoutEffect(() => {
-    if (step === "review" || step === "done") stepMessage.current?.focus();
-  }, [step]);
 
   function updateDraft(slug: string, change: Partial<Pick<Draft, "sourceIndex" | "userSlug">>) {
     setDrafts((all) => all.map((draft) => draft.slug === slug ? { ...draft, ...change } : draft));
+    setErrorBySlug((previous) => {
+      if (!(slug in previous)) return previous;
+      const next = { ...previous };
+      delete next[slug];
+      return next;
+    });
   }
 
-  async function preview() {
-    if (!enabled || !valid || running.current) return;
-    const controller = new AbortController();
-    running.current = controller;
-    setStep("previewing");
-    const ready: Review[] = [];
-    const blocked: Outcome[] = [];
-    try {
-      for (const { slug, sources, sourceIndex, userSlug } of current) {
-        if (controller.signal.aborted) return;
-        const { asset, inventory, project, target } = sources[sourceIndex];
-        const request = userImportRequest(asset, userSlug);
-        try {
-          const result = await projectEffectWriter.preview(project.id, request, controller.signal);
-          if (result.operation !== "import_to_user" || !previewMatches(request, result, inventory)
-            || (asset.pin && result.pin.sourceId !== asset.pin.sourceId) || !result.token
-            || !(Date.parse(result.expiresAt) > Date.now())) throw new Error("The preview is invalid or expired.");
-          ready.push({ slug, projectId: project.id, request, preview: result,
-            sourceLabel: `${project.name} · ${projectHarnessLabels[target.harness]}` });
-        } catch (error) {
-          blocked.push({ slug, message: errorMessage(error, "Could not preview adoption.") });
+  function applySharedSource(key: string) {
+    if (!key) return;
+    const changed = new Set<string>();
+    setDrafts((all) => all.map((draft) => {
+      if (!current.some((item) => item.slug === draft.slug)) return draft;
+      const index = draft.sources.findIndex((copy) => sourceKey(copy) === key);
+      if (index < 0 || index === draft.sourceIndex) return draft;
+      changed.add(draft.slug);
+      return { ...draft, sourceIndex: index };
+    }));
+    if (changed.size > 0) {
+      setErrorBySlug((previous) => {
+        let mutated = false;
+        const next = { ...previous };
+        for (const slug of changed) {
+          if (slug in next) {
+            delete next[slug];
+            mutated = true;
+          }
         }
-      }
-      if (!controller.signal.aborted) {
-        setReviews(ready);
-        setIssues(blocked);
-        setStep("review");
-      }
-    } finally {
-      running.current = null;
+        return mutated ? next : previous;
+      });
     }
   }
 
-  async function apply() {
-    if (!enabled || step !== "review" || !reviews.length || running.current) return;
+  async function adoptBatch() {
+    if (!enabled || !valid || running.current) return;
     const controller = new AbortController();
     running.current = controller;
     applying.current = true;
-    setStep("applying");
+    setAdopting(true);
+    setBanner(null);
     const applied: string[] = [];
     const failures: Outcome[] = [];
+    const family = current[0]?.sources[0]?.asset.locator.family;
     try {
-      for (const { slug, projectId, request, preview } of reviews) {
+      for (const { slug, sources, sourceIndex, userSlug } of current) {
         if (controller.signal.aborted) break;
+        const { asset, inventory, project } = sources[sourceIndex];
+        const request = userImportRequest(asset, userSlug);
         try {
-          if (!(Date.parse(preview.expiresAt) > Date.now())) throw new Error("The preview expired. Review this asset again.");
-          const result = await projectEffectWriter.apply(projectId, { token: preview.token }, request);
+          const preview = await projectEffectWriter.preview(project.id, request, controller.signal);
+          if (preview.operation !== "import_to_user" || !previewMatches(request, preview, inventory)
+            || (asset.pin && preview.pin.sourceId !== asset.pin.sourceId) || !preview.token
+            || !(Date.parse(preview.expiresAt) > Date.now())) {
+            throw new Error("The preview is invalid or expired.");
+          }
+          if (controller.signal.aborted) break;
+          if (!(Date.parse(preview.expiresAt) > Date.now())) {
+            throw new Error("The preview expired. Retry this asset.");
+          }
+          const result = await projectEffectWriter.apply(project.id, { token: preview.token }, request);
           if (!result.affected.some(({ locator, resultingDigest }) => sameLocator(locator, preview.destination)
             && resultingDigest === preview.pin.installedDigest)) {
             throw new Error("HAM could not verify the result. Check the User library before retrying.");
           }
           applied.push(slug);
         } catch (error) {
-          failures.push({ slug, message: errorMessage(error, "Could not apply adoption.") });
+          failures.push({ slug, message: errorMessage(error, "Could not adopt asset.") });
         }
       }
       if (!controller.signal.aborted) {
-        onApplied(applied);
-        const notAdopted = [...issues, ...failures];
-        setAppliedCount(applied.length);
-        setRemaining(notAdopted.map(({ slug }) => slug));
-        setIssues(notAdopted);
-        setStep("done");
+        if (applied.length > 0) onApplied(applied);
+        const appliedSet = new Set(applied);
+        const nextDrafts = drafts.filter((draft) => !appliedSet.has(draft.slug));
+        if (nextDrafts.length === 0) {
+          toast(`Adopted ${applied.length} ${applied.length === 1 ? "asset" : "assets"} into your User library.`);
+          onClose();
+          return;
+        }
+        setDrafts(nextDrafts);
+        setBatch(0);
+        if (failures.length === 0) {
+          setErrorBySlug({});
+          setBanner({
+            tone: "info",
+            text: `Adopted ${applied.length} ${applied.length === 1 ? "asset" : "assets"} into your User library. ${nextDrafts.length} remaining.`,
+          });
+        } else {
+          setErrorBySlug(Object.fromEntries(failures.map(({ slug, message }) => [slug, message])));
+          setBanner({
+            tone: "warning",
+            text: applied.length > 0
+              ? `Adopted ${applied.length} ${applied.length === 1 ? "asset" : "assets"} into your User library. ${failures.length} could not be adopted.`
+              : `Could not adopt ${failures.length} ${failures.length === 1 ? "asset" : "assets"}.`,
+          });
+        }
+        statusFocusPending.current = true;
       }
     } finally {
       running.current = null;
       applying.current = false;
-      void invalidate[reviews[0].request.destination.family](client);
+      setAdopting(false);
+      if (applied.length > 0 && family) void invalidate[family](client);
     }
   }
 
   const stopDismiss = (event: Event) => { if (applying.current) event.preventDefault(); };
+  const hasFailures = Object.keys(errorBySlug).length > 0;
+  const actionLabel = adopting
+    ? "Adopting…"
+    : hasFailures
+      ? `Adopt ${current.length} remaining`
+      : `Adopt ${current.length} ${current.length === 1 ? "asset" : "assets"}`;
+
   return <Dialog.Root open onOpenChange={(open) => { if (!open && !applying.current) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="dialog-overlay" />
-      <Dialog.Content className="dialog-content project-editor" onEscapeKeyDown={stopDismiss} onInteractOutside={stopDismiss}
+      <Dialog.Content className="dialog-content adopt-dialog" onEscapeKeyDown={stopDismiss} onInteractOutside={stopDismiss}
         onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus(); }}>
-        <Dialog.Title className="dialog-title">Adopt project assets</Dialog.Title>
-        <Dialog.Description className="dialog-description">Copy selected assets into your User library. Existing User assets and project files won't change.</Dialog.Description>
-        {!enabled && <p role="alert">Turn on Imports to User in Settings to continue.</p>}
-        {(step === "choose" || step === "previewing") && <form className="section-stack"
-          onSubmit={(event) => { event.preventDefault(); void preview(); }}>
-          <fieldset className="project-editor__fields" disabled={busy}>
-            <legend>Source copies and User destinations</legend>
-            {batchCount > 1 && <label className="project-editor__field">Batch
-              <select className="text-input" value={batch} onChange={(event) => setBatch(Number(event.currentTarget.value))}>
-                {Array.from({ length: batchCount }, (_, index) => <option key={index} value={index}>Batch {index + 1} of {batchCount}</option>)}
-              </select>
-            </label>}
-            {current.map(({ slug, sources, sourceIndex, userSlug }) => <fieldset key={slug} className="project-editor__fields">
-              <legend>{slug}</legend>
-              <label className="project-editor__field">Source for {slug}
-                <select className="text-input" value={sourceIndex} onChange={(event) => updateDraft(slug, { sourceIndex: Number(event.currentTarget.value) })}>
-                  {sources.map(({ project, target }, index) => <option key={`${project.id}:${target.harness}`} value={index}>
-                    {project.name} · {projectHarnessLabels[target.harness]}
-                  </option>)}
-                </select>
-              </label>
-              <label className="project-editor__field">User slug for {slug}
-                <input className="text-input" value={userSlug} required maxLength={128} pattern={projectSlugPattern}
-                  onChange={(event) => updateDraft(slug, { userSlug: event.currentTarget.value })} />
-              </label>
-            </fieldset>)}
-          </fieldset>
-          {!valid && <p>Enter a valid, unique User slug for each asset in this batch.</p>}
-          <div className="dialog-actions">
-            <Dialog.Close asChild><button className="btn btn-secondary" type="button">Cancel</button></Dialog.Close>
-            <button className="btn btn-primary" type="submit" disabled={!enabled || !valid || busy}>
-              {busy ? "Preparing review…" : `Review ${current.length} ${current.length === 1 ? "asset" : "assets"}`}
+        <div className="dialog-header dialog-header--split">
+          <div>
+            <Dialog.Title className="dialog-title">Adopt project assets</Dialog.Title>
+            <Dialog.Description className="dialog-subtitle">
+              Copy selected assets into your User library. Existing User assets and project files won't change.
+            </Dialog.Description>
+          </div>
+          <Dialog.Close className="dialog-close-btn" aria-label="Close" disabled={adopting}>
+            <X size={16} aria-hidden="true" />
+          </Dialog.Close>
+        </div>
+
+        {!enabled && <ErrorBanner message="Turn on Imports to User in Settings to continue." />}
+        {banner ? (
+          <p ref={statusRef} tabIndex={-1} role="status" className="adopt-dialog__status" data-tone={banner.tone}>
+            {banner.text}
+          </p>
+        ) : null}
+
+        <form className="dialog-form adopt-dialog__form" onSubmit={(event) => { event.preventDefault(); void adoptBatch(); }}>
+          {(singleSharedSource || sharedMultiSources.length >= 2 || batchCount > 1) ? (
+            <div className="adopt-dialog__meta">
+              {singleSharedSource ? (
+                <span>Source: <strong>{singleSharedSource}</strong></span>
+              ) : sharedMultiSources.length >= 2 ? (
+                <label className="adopt-dialog__shared-source">
+                  <span>Source</span>
+                  <select className="form-field__select adopt-row__source" aria-label="Source for all"
+                    disabled={adopting} value={selectedSharedKey} onChange={(event) => applySharedSource(event.currentTarget.value)}>
+                    {!selectedSharedKey && <option value="">Mixed sources</option>}
+                    {sharedMultiSources.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </label>
+              ) : <span />}
+              {batchCount > 1 && (
+                <label className="adopt-dialog__shared-source">
+                  <span>Batch</span>
+                  <select className="form-field__select adopt-row__source" disabled={adopting} value={activeBatch}
+                    onChange={(event) => setBatch(Number(event.currentTarget.value))}>
+                    {Array.from({ length: batchCount }, (_, index) => <option key={index} value={index}>Batch {index + 1} of {batchCount}</option>)}
+                  </select>
+                </label>
+              )}
+            </div>
+          ) : null}
+
+          <div className="adopt-dialog__cols" aria-hidden="true">
+            <span>Asset</span>
+            <span>User slug</span>
+          </div>
+
+          <div className="adopt-dialog__list ui-scrollbar">
+            {current.map(({ slug, sources, sourceIndex, userSlug }) => {
+              const validationError = rowErrors.get(slug);
+              const serverError = errorBySlug[slug];
+              const rowError = validationError ?? serverError;
+              return (
+                <div key={slug} className="adopt-row" data-invalid={Boolean(rowError) || undefined}>
+                  <div className="adopt-row__asset">
+                    <span className="adopt-row__name" title={slug}>{slug}</span>
+                    {sources.length > 1 ? (
+                      <select className="form-field__select adopt-row__source" aria-label={`Source for ${slug}`}
+                        disabled={adopting} value={sourceIndex}
+                        onChange={(event) => updateDraft(slug, { sourceIndex: Number(event.currentTarget.value) })}>
+                        {sources.map((copy, index) => <option key={sourceKey(copy)} value={index}>{sourceLabel(copy)}</option>)}
+                      </select>
+                    ) : !singleSharedSource && sources[0] ? (
+                      <span className="adopt-row__source-tag">{sourceLabel(sources[0])}</span>
+                    ) : null}
+                  </div>
+                  <input className="form-field__input adopt-row__input" aria-label={`User slug for ${slug}`}
+                    value={userSlug} disabled={adopting} required maxLength={128} pattern={projectSlugPattern}
+                    aria-invalid={Boolean(rowError) || undefined}
+                    onChange={(event) => updateDraft(slug, { userSlug: event.currentTarget.value })} />
+                  {rowError ? <p className="adopt-row__error" role="alert">{rowError}</p> : null}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="dialog-footer">
+            <Dialog.Close asChild>
+              <button className="btn btn-secondary" type="button" disabled={adopting}>
+                {hasFailures || banner ? "Done" : "Cancel"}
+              </button>
+            </Dialog.Close>
+            <button className="btn btn-primary" type="submit" disabled={!enabled || !valid || adopting}>
+              {adopting ? <LoadingSpinner size="sm" label="Adopting assets" /> : null}
+              {actionLabel}
             </button>
           </div>
-        </form>}
-        {(step === "review" || step === "applying") && <div className="section-stack">
-          <p ref={stepMessage} tabIndex={-1} role="status">{step === "applying" ? "Adopting assets…" : `${reviews.length} ready to adopt.`}</p>
-          {reviews.length > 0 && <ul aria-label="Ready to adopt">
-            {reviews.map(({ slug, sourceLabel, preview }) => <li key={slug}><strong>{slug}</strong> · {sourceLabel}
-              <div>User destination: <code className="project-path">{preview.destinationPath}</code></div>
-            </li>)}
-          </ul>}
-          <div className="dialog-actions">
-            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setIssues([]); setStep("choose"); }}>Back</button>
-            <button type="button" className="btn btn-primary" disabled={!enabled || busy || !reviews.length}
-              onClick={() => void apply()}>Adopt {reviews.length} {reviews.length === 1 ? "asset" : "assets"}</button>
-          </div>
-        </div>}
-        {step === "done" && <>
-          <p ref={stepMessage} tabIndex={-1} role="status">Adopted {appliedCount} {appliedCount === 1 ? "asset" : "assets"} into your User library.</p>
-          <div className="dialog-actions">
-            <Dialog.Close asChild><button className="btn btn-secondary" type="button">Done</button></Dialog.Close>
-            {remaining.length > 0 && <button className="btn btn-primary" type="button" disabled={!enabled} onClick={() => {
-              const pending = new Set(remaining);
-              setDrafts(current.filter(({ slug }) => pending.has(slug)));
-              setBatch(0);
-              setIssues([]);
-              setStep("choose");
-            }}>Review remaining</button>}
-          </div>
-        </>}
-        {issues.length > 0 && <section aria-label="Not adopted" className="section-stack">
-          <p>Not adopted ({issues.length})</p>
-          {step === "done" && <p>Review any remaining assets again before adopting them.</p>}
-          <ul>{issues.map(({ slug, message }) => <li key={slug}><strong>{slug}</strong>: {message}</li>)}</ul>
-        </section>}
+        </form>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
