@@ -5,12 +5,10 @@ const englishSettingsCopy = {
   loading: "Loading settings",
   storage: {
     heading: "Local storage",
-    locationTitle: "Portable store location",
-    locationSubtitle: "Synced manifests, skills, agents, commands, and settings live here. Device-local tokens, logs, and caches stay on this machine.",
     locationLockedSubtitle: "Store location is controlled by an environment variable or CLI flag for this run.",
     changeLocation: "Change location",
-    storeTitle: "Skills store",
-    storeSubtitle: "Canonical copies of skills in use live here.",
+    storeTitle: "Harness Assets store",
+    storeSubtitle: "Canonical copies of harness assets, manifests, and settings live here. Device-local tokens, logs, and caches stay on this machine.",
     cacheTitle: "Marketplace cache",
     cacheSubtitle: "Downloaded previews and install bundles.",
     dialog: {

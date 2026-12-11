@@ -50,7 +50,13 @@ describe("SettingsPage", () => {
 
     renderWithAppProviders(<SettingsPage />);
 
-    expect(await screen.findByText("/tmp/data/harnessam/shared")).toBeInTheDocument();
+    const storeTitle = await screen.findByText("Harness Assets store");
+    const storeRow = storeTitle.closest(".settings-row") as HTMLElement;
+    expect(storeRow).toHaveTextContent("/tmp/data/harnessam");
+    expect(storeRow.querySelector(".settings-row__controls--inline")).toContainElement(
+      screen.getByRole("button", { name: "Change location" }),
+    );
+    expect(screen.queryByText("Skills store")).not.toBeInTheDocument();
     expect(screen.getByText("/tmp/data/harnessam/marketplace")).toBeInTheDocument();
     expect(screen.getByText("Repair Drift")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Enable all auto-maintenance" })).toBeInTheDocument();
