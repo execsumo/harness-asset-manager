@@ -8,32 +8,56 @@ export type ProjectUpdate = Schema["ProjectUpdate"];
 export type ProjectRegistry = Schema["ProjectRegistryResponse"];
 export type ProjectTarget = Schema["ProjectTarget"];
 export type ProjectHarness = ProjectTarget["harness"];
-export type ProjectFamily = ProjectTarget["family"];
+export type ProjectObservedTarget = Schema["ProjectObservedTarget"];
+export type ProjectObservedFamily = ProjectObservedTarget["family"];
+export type ProjectFamily = ProjectTarget["family"] | ProjectObservedFamily;
 export type ProjectAsset = Schema["ProjectAsset"];
 export type ProjectAssetsInventory = Schema["ProjectAssetsInventory"];
+export type ProjectObservedAsset = Schema["ProjectObservedAsset"];
+export type ProjectObservedInventory = Schema["ProjectObservedInventory"];
 export type ProjectInventory = ProjectAssetsInventory | Schema["ProjectPreferencesInventory"];
+export type ProjectReadInventory = ProjectInventory | ProjectObservedInventory;
 
-export interface ProjectInventoryLocator {
+export function isObservedProjectFamily(family: ProjectFamily): family is ProjectObservedFamily {
+  return family === "mcp" || family === "hooks";
+}
+
+export function isObservedProjectInventory(inventory: ProjectReadInventory): inventory is ProjectObservedInventory {
+  return isObservedProjectFamily(inventory.family);
+}
+
+export interface ProjectInventoryLocator<Family extends ProjectFamily = ProjectTarget["family"]> {
   scope: Schema["ProjectScope"];
   harness: ProjectHarness;
-  family: ProjectFamily;
+  family: Family;
 }
 
 export type ProjectInventoryReader = (
-  locator: ProjectInventoryLocator,
+  locator: ProjectInventoryLocator<ProjectFamily>,
   signal: AbortSignal,
-) => Promise<ProjectInventory>;
+) => Promise<ProjectReadInventory>;
 
-export async function readScopedProjectInventory(
+export function readScopedProjectInventory(
   reader: ProjectInventoryReader, locator: ProjectInventoryLocator, signal: AbortSignal,
-): Promise<ProjectInventory> {
+): Promise<ProjectInventory>;
+export function readScopedProjectInventory(
+  reader: ProjectInventoryReader, locator: ProjectInventoryLocator<ProjectFamily>, signal: AbortSignal,
+): Promise<ProjectReadInventory>;
+export async function readScopedProjectInventory(
+  reader: ProjectInventoryReader, locator: ProjectInventoryLocator<ProjectFamily>, signal: AbortSignal,
+): Promise<ProjectReadInventory> {
   const inventory = await reader(locator, signal);
-  const matches = (candidate: ProjectInventory | ProjectAsset["locator"]) => candidate?.scope?.kind === "project"
+  const matches = (candidate: ProjectReadInventory | ProjectAsset["locator"]) => candidate?.scope?.kind === "project"
     && candidate.scope.projectId === locator.scope.projectId && candidate.harness === locator.harness
     && candidate.family === locator.family;
 
-  if (!matches(inventory) || (inventory.family !== "configs"
-    && (!Array.isArray(inventory.items) || inventory.items.some((asset) => !matches(asset?.locator))))) {
+  const validObservedAsset = (asset: ProjectObservedAsset) => typeof asset?.id === "string" && asset.id.length > 0
+    && typeof asset.name === "string" && typeof asset.relativePath === "string"
+    && (asset.description == null || typeof asset.description === "string");
+
+  if (!matches(inventory) || (inventory.family !== "configs" && (!Array.isArray(inventory.items)
+    || (isObservedProjectInventory(inventory) ? !inventory.items.every(validObservedAsset)
+      : inventory.items.some((asset) => !matches(asset?.locator)))))) {
     throw new Error("The inventory response does not match this project target.");
   }
   return inventory;
@@ -43,7 +67,7 @@ export const projectKeys = {
   all: ["project"] as const,
   registry: ["project", "registry"] as const,
   checkout: (projectId: string) => ["project", "checkout", projectId] as const,
-  inventory: ({ scope, harness, family }: ProjectInventoryLocator) =>
+  inventory: ({ scope, harness, family }: ProjectInventoryLocator<ProjectFamily>) =>
     [...projectKeys.checkout(scope.projectId), "inventory", harness, family] as const,
   edit: ({ scope, harness, family }: ProjectInventoryLocator, slug?: string) =>
     [...projectKeys.checkout(scope.projectId), "edit", harness, family, slug ?? null] as const,
@@ -53,6 +77,8 @@ export const projectFamilies = {
   skills: { segment: "skills", label: "Skills" },
   agents: { segment: "agents", label: "Agents" },
   slash_commands: { segment: "slash-commands", label: "Slash Commands" },
+  mcp: { segment: "mcp", label: "MCP" },
+  hooks: { segment: "hooks", label: "Hooks" },
   configs: { segment: "configs", label: "Configs" },
 } satisfies Record<ProjectFamily, { segment: string; label: string }>;
 

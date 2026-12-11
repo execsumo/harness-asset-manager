@@ -21,7 +21,7 @@ import {
 export function ProjectDetailSheet({ title, project, target, onClose, restoreFocus, children }: {
   title: string;
   project: Project;
-  target: ProjectTarget;
+  target: Pick<ProjectTarget, "harness">;
   onClose: () => void;
   restoreFocus: () => void;
   children: ReactNode;

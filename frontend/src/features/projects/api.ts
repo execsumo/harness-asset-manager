@@ -4,7 +4,7 @@ import { ApiError, deleteJson, fetchJson, patchJson, postJson, putJson } from ".
 import type { components } from "../../api/generated";
 import { sameLocator, type ProjectWriter } from "./actions";
 import {
-  projectKeys, type Project, type ProjectAsset, type ProjectCreate, type ProjectInventory, type ProjectInventoryLocator, type ProjectInventoryReader,
+  projectKeys, type Project, type ProjectAsset, type ProjectCreate, type ProjectReadInventory, type ProjectInventoryLocator, type ProjectInventoryReader,
   type ProjectRegistry, type ProjectUpdate,
 } from "./model";
 
@@ -19,7 +19,7 @@ function projectResource(projectId: string): string {
 }
 
 export const readProjectInventory: ProjectInventoryReader = ({ scope, harness, family }, signal) =>
-  fetchJson<ProjectInventory>(`${projectResource(scope.projectId)}/inventory/${harness}/${family}`, { signal });
+  fetchJson<ProjectReadInventory>(`${projectResource(scope.projectId)}/inventory/${harness}/${family}`, { signal });
 
 type Schema = components["schemas"];
 

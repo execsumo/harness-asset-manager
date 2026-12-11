@@ -14,12 +14,14 @@ import { ProjectUserImport } from "./ProjectEffects";
 import { ProjectInstallForm, ProjectPinnedTransfers } from "./ProjectTransfers";
 import {
   PROJECT_SETTINGS_PATH, projectHarnessLabels, projectKeys, projectLocationRevision, projectRootLabels,
-  readScopedProjectInventory,
-  type Project, type ProjectAsset, type ProjectAssetsInventory, type ProjectFamily, type ProjectHarness,
-  type ProjectInventoryLocator, type ProjectInventoryReader, type ProjectRegistry, type ProjectTarget,
+  isObservedProjectFamily, isObservedProjectInventory, readScopedProjectInventory,
+  type Project, type ProjectAsset, type ProjectAssetsInventory, type ProjectHarness,
+  type ProjectInventoryLocator, type ProjectInventoryReader, type ProjectObservedAsset, type ProjectObservedFamily,
+  type ProjectObservedTarget, type ProjectRegistry, type ProjectTarget,
 } from "./model";
 
-export type ProjectAssetFamily = Exclude<ProjectFamily, "configs">;
+export type ProjectAssetFamily = ProjectAssetsInventory["family"];
+export type ProjectColumnFamily = ProjectAssetFamily | ProjectObservedFamily;
 
 /** One discovered copy of an asset: a slug inside one project, for one harness. */
 export interface ProjectCopy {
@@ -29,10 +31,23 @@ export interface ProjectCopy {
   asset: ProjectAsset;
 }
 
+interface ProjectObservedCopy {
+  kind: "observed";
+  project: Project;
+  target: Pick<ProjectTarget, "harness">;
+  asset: ProjectObservedAsset;
+}
+
+type ProjectColumnCopy = ProjectCopy | ProjectObservedCopy;
+
+function isObservedCopy(copy: ProjectColumnCopy): copy is ProjectObservedCopy {
+  return "kind" in copy && copy.kind === "observed";
+}
+
 export interface ProjectColumn {
   project: Project;
   /** Family targets enabled for this project. */
-  targets: ProjectTarget[];
+  targets: (ProjectTarget | ProjectObservedTarget)[];
   status: "ready" | "loading" | "unavailable";
   reason?: string;
 }
@@ -40,7 +55,9 @@ export interface ProjectColumn {
 export interface ProjectOnlyEntry {
   slug: string;
   projects: Project[];
-  /** Frontmatter description of the first copy that has one. */
+  /** Display name when the stable row ID is not a human-readable slug. */
+  name?: string;
+  /** Description of the first copy that has one. */
   description?: string;
 }
 
@@ -74,24 +91,26 @@ function copyStatus(asset: ProjectAsset): { tone: "warning" | "danger"; label: s
   return null;
 }
 
-export function canImportCopy({ asset, inventory }: ProjectCopy) {
-  return !inventory.recoveryRequired && (asset.localStatus === "unmanaged" || asset.localStatus === "pinned");
+export function canImportCopy(copy: ProjectColumnCopy): copy is ProjectCopy {
+  return !isObservedCopy(copy) && !copy.inventory.recoveryRequired
+    && (copy.asset.localStatus === "unmanaged" || copy.asset.localStatus === "pinned");
 }
 
 type Overlay =
   | { kind: "copy"; copy: ProjectCopy; action?: "import" | "sync" }
+  | { kind: "observed"; copy: ProjectObservedCopy }
   | { kind: "install"; slug: string; project: Project }
   | { kind: "create"; project: Project };
 
 export interface ProjectColumnsModel {
-  family: ProjectAssetFamily;
+  family: ProjectColumnFamily;
   registry?: ProjectRegistry;
   columns: ProjectColumn[];
   transfersEnabled: boolean;
-  copies: (slug: string, projectId: string) => ProjectCopy[];
+  copies: (slug: string, projectId: string) => ProjectColumnCopy[];
   projectOnly: (userNames: ReadonlySet<string>, search: string, filtersActive: boolean) => ProjectOnlyEntry[];
   presence: (slug: string, projectId: string) => number;
-  openCopy: (copy: ProjectCopy, trigger: HTMLElement, action?: "import" | "sync") => void;
+  openCopy: (copy: ProjectColumnCopy, trigger: HTMLElement, action?: "import" | "sync") => void;
   openInstall: (slug: string, project: Project, trigger: HTMLElement) => void;
   /** Whether a new asset can be created in this project right now. */
   canCreate: (projectId: string) => boolean;
@@ -104,6 +123,10 @@ export interface ProjectColumnsModel {
   overlay: ReactNode;
 }
 
+function isWritableTarget(target: ProjectTarget | ProjectObservedTarget): target is ProjectTarget {
+  return !isObservedProjectFamily(target.family);
+}
+
 function byName(left: Project, right: Project) {
   return left.name.localeCompare(right.name, undefined, { sensitivity: "base" }) || left.id.localeCompare(right.id);
 }
@@ -113,22 +136,30 @@ function byName(left: Project, right: Project) {
  * copies by slug, so a family matrix can render one column per project.
  */
 export function useProjectColumns(
-  family: ProjectAssetFamily, reader: ProjectInventoryReader = readProjectInventory,
+  family: ProjectColumnFamily, reader: ProjectInventoryReader = readProjectInventory,
 ): ProjectColumnsModel {
   const copy = useProjectsCopy();
   const registryQuery = useProjectRegistry();
   const registry = registryQuery.isSuccess ? registryQuery.data : undefined;
   const projects = useMemo(() => [...(registry?.projects ?? [])].sort(byName), [registry]);
 
-  const plan = useMemo(() => projects.map((project) => ({
-    project,
-    targets: (registry?.targets ?? []).filter((target) => target.family === family
-      && project.enabledHarnesses.includes(target.harness)),
-  })), [projects, registry, family]);
-  const locators = plan.flatMap(({ project, targets }) => project.rootStatus !== "available" ? [] : targets.map((target) => ({
-    project, target,
-    locator: { scope: { kind: "project", projectId: project.id }, harness: target.harness, family } as ProjectInventoryLocator,
-  })));
+  const observed = isObservedProjectFamily(family);
+  const plan = useMemo(() => {
+    const targets: (ProjectTarget | ProjectObservedTarget)[] = (observed ? registry?.observedTargets : registry?.targets) ?? [];
+    return projects.map((project) => ({
+      project,
+      targets: targets.filter((target) => target.family === family && project.enabledHarnesses.includes(target.harness)),
+    }));
+  }, [projects, registry, family, observed]);
+  const locators = plan.flatMap(({ project, targets }) => {
+    if (project.rootStatus !== "available") return [];
+    // Some observed harnesses declare multiple source files; inventory reads all of them at once.
+    const inventoryTargets = observed ? [...new Map(targets.map((target) => [target.harness, target])).values()] : targets;
+    return inventoryTargets.map((target) => ({
+      project, target,
+      locator: { scope: { kind: "project", projectId: project.id }, harness: target.harness, family } satisfies ProjectInventoryLocator<ProjectColumnFamily>,
+    }));
+  });
   const queries = useQueries({
     queries: locators.map(({ locator }) => ({
       queryKey: projectKeys.inventory(locator),
@@ -136,7 +167,7 @@ export function useProjectColumns(
     })),
   });
 
-  const index = new Map<string, Map<string, ProjectCopy[]>>();
+  const index = new Map<string, Map<string, ProjectColumnCopy[]>>();
   const notices: ReactNode[] = [];
   const loading = new Set<string>();
   locators.forEach(({ project, target }, position) => {
@@ -183,10 +214,15 @@ export function useProjectColumns(
       bySlug = new Map();
       index.set(project.id, bySlug);
     }
-    for (const asset of inventory.items) {
-      const list = bySlug.get(asset.locator.slug) ?? [];
-      list.push({ project, target, inventory, asset });
-      bySlug.set(asset.locator.slug, list);
+    const add = (slug: string, entry: ProjectColumnCopy) => {
+      const list = bySlug.get(slug) ?? [];
+      list.push(entry);
+      bySlug.set(slug, list);
+    };
+    if (isObservedProjectInventory(inventory)) {
+      for (const asset of inventory.items) add(asset.id, { kind: "observed", project, target, asset });
+    } else if (isWritableTarget(target)) {
+      for (const asset of inventory.items) add(asset.locator.slug, { project, target, inventory, asset });
     }
   });
   for (const { project } of plan) {
@@ -208,18 +244,27 @@ export function useProjectColumns(
 
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
-  const openCopy = useCallback((next: ProjectCopy, from: HTMLElement, action?: "import" | "sync") => {
-    trigger.current = from;
-    setOverlay({ kind: "copy", copy: next, action });
-  }, []);
+  const transfersEnabled = !observed && registry?.transferWritesAvailable === true;
+  const openCopy = useCallback((next: ProjectColumnCopy, from: HTMLElement, action?: "import" | "sync") => {
+    if (isObservedCopy(next)) {
+      if (action || !observed) return;
+      trigger.current = from;
+      setOverlay({ kind: "observed", copy: next });
+    } else if (!observed) {
+      trigger.current = from;
+      setOverlay({ kind: "copy", copy: next, action });
+    }
+  }, [observed]);
   const openInstall = useCallback((slug: string, project: Project, from: HTMLElement) => {
+    if (!transfersEnabled) return;
     trigger.current = from;
     setOverlay({ kind: "install", slug, project });
-  }, []);
+  }, [transfersEnabled]);
   const openCreate = useCallback((project: Project, from: HTMLElement) => {
+    if (!transfersEnabled) return;
     trigger.current = from;
     setOverlay({ kind: "create", project });
-  }, []);
+  }, [transfersEnabled]);
   const close = () => setOverlay(null);
   const restoreFocus = () => {
     if (trigger.current?.isConnected) trigger.current.focus();
@@ -227,18 +272,23 @@ export function useProjectColumns(
   };
 
   const copies = (slug: string, projectId: string) => index.get(projectId)?.get(slug) ?? [];
-  const transfersEnabled = registry?.transferWritesAvailable === true;
 
   // Loaded, writable inventories of one project for this family, one per enabled harness.
   const writableViews = (projectId: string) => (plan.find(({ project }) => project.id === projectId)?.targets ?? [])
     .flatMap((target) => {
       const position = locators.findIndex((entry) => entry.project.id === projectId && entry.target.harness === target.harness);
       const data = position >= 0 ? queries[position]?.data : undefined;
-      return data && data.family !== "configs" && !data.recoveryRequired ? [{ target, inventory: data }] : [];
+      return isWritableTarget(target) && data && data.family !== "configs"
+        && !isObservedProjectInventory(data) && !data.recoveryRequired ? [{ target, inventory: data }] : [];
     });
 
-  const overlayViews = overlay && overlay.kind !== "copy" ? writableViews(overlay.project.id) : null;
-  const staleOverlay = overlayViews !== null && (!transfersEnabled || overlayViews.length === 0);
+  const overlayViews = overlay?.kind === "install" || overlay?.kind === "create" ? writableViews(overlay.project.id) : null;
+  const observedCopy = observed && overlay?.kind === "observed"
+    ? copies(overlay.copy.asset.id, overlay.copy.project.id).filter(isObservedCopy)
+      .find(({ target }) => target.harness === overlay.copy.target.harness)
+    : undefined;
+  const staleOverlay = (overlayViews !== null && (!transfersEnabled || overlayViews.length === 0))
+    || (overlay?.kind === "observed" && !observedCopy) || (overlay?.kind === "copy" && observed);
   // An install or create sheet whose project lost every usable inventory closes instead of
   // waiting invisibly and reappearing on a later refetch.
   useEffect(() => {
@@ -246,10 +296,14 @@ export function useProjectColumns(
   }, [staleOverlay]);
 
   let overlayNode: ReactNode = null;
-  if (overlay?.kind === "copy" && registry) {
+  if (observedCopy) {
+    overlayNode = (
+      <ProjectObservedDetail copy={observedCopy} onClose={close} restoreFocus={restoreFocus} />
+    );
+  } else if (overlay?.kind === "copy" && registry && !observed) {
     // Read the freshest copy so the sheet follows refetches after a write.
     const current = copies(overlay.copy.asset.locator.slug, overlay.copy.project.id)
-      .find(({ target }) => target.harness === overlay.copy.target.harness) ?? overlay.copy;
+      .find((entry): entry is ProjectCopy => !isObservedCopy(entry) && entry.target.harness === overlay.copy.target.harness) ?? overlay.copy;
     overlayNode = (
       <ProjectCopyDetail key={JSON.stringify([current.asset.locator, projectLocationRevision(current.project), current.project.root])}
         copy={current} registry={registry} reader={reader} action={overlay.action}
@@ -263,7 +317,7 @@ export function useProjectColumns(
           views={views} registry={registry} reader={reader} onClose={close} restoreFocus={restoreFocus} />
       );
     }
-  } else if (overlay?.kind === "create" && registry && transfersEnabled) {
+  } else if (overlay?.kind === "create" && registry && transfersEnabled && !observed) {
     const views = writableViews(overlay.project.id);
     if (views.length) {
       overlayNode = (
@@ -284,20 +338,25 @@ export function useProjectColumns(
       if (filtersActive) return [];
       const term = search.trim().toLowerCase();
       const found = new Map<string, ProjectOnlyEntry>();
+      const matching = new Set<string>();
       for (const { project } of plan) {
         for (const [slug, list] of index.get(project.id) ?? []) {
           if (userNames.has(slug)) continue;
           const description = list.find(({ asset }) => asset.description)?.asset.description ?? undefined;
-          if (term && !slug.toLowerCase().includes(term)
-            && !list.some(({ asset }) => asset.relativePath.toLowerCase().includes(term))
-            && !description?.toLowerCase().includes(term)) continue;
+          const matches = !term || slug.toLowerCase().includes(term)
+            || list.some(({ asset }) => asset.relativePath.toLowerCase().includes(term))
+            || description?.toLowerCase().includes(term)
+            || list.some((entry) => isObservedCopy(entry) && entry.asset.name.toLowerCase().includes(term));
+          if (!observed && !matches) continue;
+          if (matches) matching.add(slug);
           const entry = found.get(slug) ?? { slug, projects: [] };
+          entry.name ??= list.find(isObservedCopy)?.asset.name;
           entry.projects.push(project);
           entry.description ??= description;
           found.set(slug, entry);
         }
       }
-      return [...found.values()];
+      return [...found.values()].filter(({ slug }) => matching.has(slug));
     },
     openCopy,
     openInstall,
@@ -307,6 +366,22 @@ export function useProjectColumns(
     notices: notices.length ? <ul className="project-notices" aria-label={copy.notices.label}>{notices}</ul> : null,
     overlay: overlayNode,
   };
+}
+
+function ProjectObservedDetail({ copy, onClose, restoreFocus }: {
+  copy: ProjectObservedCopy;
+  onClose: () => void;
+  restoreFocus: () => void;
+}) {
+  const { project, target, asset } = copy;
+  return (
+    <ProjectDetailSheet title={asset.name} project={project} target={target} onClose={onClose} restoreFocus={restoreFocus}>
+      {asset.description ? <p>{asset.description}</p> : null}
+      <dl className="project-facts">
+        <div><dt>Project file</dt><dd><code className="project-path">{asset.relativePath}</code></dd></div>
+      </dl>
+    </ProjectDetailSheet>
+  );
 }
 
 function ProjectCopyDetail({ copy, registry, reader, action, onClose, restoreFocus }: {
@@ -414,6 +489,8 @@ export function ProjectColumnHeaders({ model, sortKey, direction, onSort }: {
   onSort: (key: ProjectSortKey) => void;
 }) {
   const copy = useProjectsCopy();
+  const family = model.family;
+  const observed = isObservedProjectFamily(family);
   return model.columns.map(({ project, targets }, position) => {
     const active = isProjectSortKey(sortKey) && sortKey.project === project.id;
     return (
@@ -428,15 +505,15 @@ export function ProjectColumnHeaders({ model, sortKey, direction, onSort }: {
             {active ? direction === "asc" ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" /> : null}
           </button>
         </UiTooltip>
-        {!model.transfersEnabled && targets.length > 0 && project.rootStatus === "available" ? (
+        {!observed && !model.transfersEnabled && targets.length > 0 && project.rootStatus === "available" ? (
           <UiTooltip content={copy.columns.assetSettings}>
             <Link className="matrix-project-header__add" to={PROJECT_SETTINGS_PATH}
               aria-label={copy.columns.assetSettingsFor(project.name)}><Settings size={12} aria-hidden="true" /></Link>
           </UiTooltip>
         ) : null}
-        {model.canCreate(project.id) ? (
-          <UiTooltip content={copy.create.title(model.family)}>
-            <button type="button" className="matrix-project-header__add" aria-label={copy.create.label(model.family, project.name)}
+        {!observed && model.canCreate(project.id) ? (
+          <UiTooltip content={copy.create.title(family)}>
+            <button type="button" className="matrix-project-header__add" aria-label={copy.create.label(family, project.name)}
               onClick={(event) => model.openCreate(project, event.currentTarget)}>
               <Plus size={12} aria-hidden="true" />
             </button>
@@ -447,24 +524,28 @@ export function ProjectColumnHeaders({ model, sortKey, direction, onSort }: {
   });
 }
 
-export function ProjectColumnCells({ model, slug, installable }: {
+export function ProjectColumnCells({ model, slug, name = slug, installable }: {
   model: ProjectColumnsModel;
   slug: string;
+  /** Display name when the stable row ID is not a human-readable slug. */
+  name?: string;
   /** Whether an empty cell may offer a User → Project install. */
   installable: boolean;
 }) {
   return model.columns.map((column, position) => (
     <td key={column.project.id} className="matrix-table__cell matrix-table__cell--project"
       data-first-project={position === 0 ? "true" : undefined}>
-      <ProjectCell model={model} column={column} slug={slug} installable={installable} />
+      <ProjectCell model={model} column={column} slug={slug} name={name}
+        installable={installable && !isObservedProjectFamily(model.family)} />
     </td>
   ));
 }
 
-function ProjectCell({ model, column, slug, installable }: {
+function ProjectCell({ model, column, slug, name, installable }: {
   model: ProjectColumnsModel;
   column: ProjectColumn;
   slug: string;
+  name: string;
   installable: boolean;
 }) {
   const copy = useProjectsCopy();
@@ -476,9 +557,11 @@ function ProjectCell({ model, column, slug, installable }: {
       <span className="matrix-project-cell">
         {found.map((entry) => {
           const harnessLabel = projectHarnessLabels[entry.target.harness];
-          const status = copyStatus(entry.asset);
-          const label = copy.columns.openCopy(slug, project.name, harnessLabel) + (status ? ` — ${status.label}` : "");
-          const syncable = model.transfersEnabled && !entry.inventory.recoveryRequired && entry.asset.pin
+          const observed = isObservedCopy(entry);
+          const status = observed ? null : copyStatus(entry.asset);
+          const label = copy.columns.openCopy(observed ? entry.asset.name : slug, project.name, harnessLabel)
+            + (status ? ` — ${status.label}` : "");
+          const syncable = !observed && model.transfersEnabled && !entry.inventory.recoveryRequired && entry.asset.pin
             && !["invalid", "collision"].includes(entry.asset.localStatus);
           return (
             <span className="matrix-project-copy" key={entry.target.harness}>
@@ -519,11 +602,11 @@ function ProjectCell({ model, column, slug, installable }: {
       : !installable ? null
         : !model.transfersEnabled ? copy.columns.writesOff
           : copy.columns.unreadable(project.name);
-  const label = reason ? `${copy.columns.notInProject(slug, project.name)}. ${reason}` : copy.columns.notInProject(slug, project.name);
+  const label = reason ? `${copy.columns.notInProject(name, project.name)}. ${reason}` : copy.columns.notInProject(name, project.name);
   // Not actionable: plain text with one accessible label. The hover tooltip only repeats
   // the reason visually, so assistive tech is not told twice.
   return (
-    <UiTooltip content={reason ?? copy.columns.notInProject(slug, project.name)}>
+    <UiTooltip content={reason ?? copy.columns.notInProject(name, project.name)}>
       <span className="matrix-harness-target" data-state="empty" role="img" aria-label={label}>—</span>
     </UiTooltip>
   );
@@ -561,11 +644,13 @@ export function ProjectOnlyMatrixRow({ model, entry, harnessCount, selection }: 
   const copy = useProjectsCopy();
   const copies = entry.projects.flatMap(({ id }) => model.copies(entry.slug, id));
   const [first] = copies;
-  const source = copies.find(canImportCopy);
+  const observed = isObservedProjectFamily(model.family);
+  const source = observed ? undefined : copies.find(canImportCopy);
+  const name = entry.name ?? entry.slug;
   return (
     <tr className="matrix-table__row matrix-table__row--project-only">
       <td className="matrix-table__cell matrix-table__cell--checkbox">
-        {selection ? <CardSelectCheckbox checked={selection.checked.has(entry.slug)}
+        {!observed && selection ? <CardSelectCheckbox checked={selection.checked.has(entry.slug)}
           disabled={!selection.selectable.has(entry.slug)} label={`Select project asset ${entry.slug}`}
           onToggle={() => selection.toggle(entry.slug)} /> : null}
       </td>
@@ -573,8 +658,8 @@ export function ProjectOnlyMatrixRow({ model, entry, harnessCount, selection }: 
         <div className="matrix-table__name-row">
           {first ? (
             <button type="button" className="project-asset-link matrix-table__name-text"
-              onClick={(event) => model.openCopy(first, event.currentTarget)}>{entry.slug}</button>
-          ) : <span className="matrix-table__name-text">{entry.slug}</span>}
+              onClick={(event) => model.openCopy(first, event.currentTarget)}>{name}</button>
+          ) : <span className="matrix-table__name-text">{name}</span>}
           {model.family === "skills" && <span className="matrix-table__tag-pill matrix-table__tag-pill--unlabeled">Unlabeled</span>}
         </div>
         <OverflowTooltipText as="p" className="matrix-table__description">
@@ -587,7 +672,7 @@ export function ProjectOnlyMatrixRow({ model, entry, harnessCount, selection }: 
           <span className="matrix-harness-target" data-state="empty" aria-hidden="true">—</span>
         </td>
       ))}
-      <ProjectColumnCells model={model} slug={entry.slug} installable={false} />
+      <ProjectColumnCells model={model} slug={entry.slug} name={name} installable={false} />
       <td className="matrix-table__cell matrix-table__cell--compact" />
       <td className="matrix-table__cell matrix-table__cell--coverage">
         {source ? model.registry?.userImportWritesAvailable ? (
@@ -633,8 +718,8 @@ export function arrangeMatrixRows<T>(
   projectOnly: readonly ProjectOnlyEntry[], sort: { key: unknown; direction: "asc" | "desc" }, model: ProjectColumnsModel,
 ): ArrangedRow<T>[] {
   const users: ArrangedRow<T>[] = entries.map((entry) => ({ kind: "user", entry, name: nameOf(entry), slug: slugOf(entry) }));
-  const projects: ArrangedRow<T>[] = [...projectOnly].sort((left, right) => compareNames(left.slug, right.slug))
-    .map((entry) => ({ kind: "project", entry, name: entry.slug, slug: entry.slug }));
+  const projects: ArrangedRow<T>[] = projectOnly.map((entry) => ({ kind: "project", entry, name: entry.name ?? entry.slug, slug: entry.slug }));
+  projects.sort((left, right) => compareNames(left.name, right.name) || compareNames(left.slug, right.slug));
   const multiplier = sort.direction === "asc" ? 1 : -1;
   if (sort.key === "name") {
     return [...users, ...projects].sort((left, right) => compareNames(left.name, right.name) * multiplier);
