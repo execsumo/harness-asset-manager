@@ -79,3 +79,16 @@ Moving the User store moves its revision snapshots. Switching to another store u
 ## Interrupted publication
 
 When a checkout reports that it requires recovery, preserve its live files and the matching transaction directory before making manual edits. The checkout journal is under `project-publication/<project UUID without hyphens>` next to `project-registry.json`. Each transaction has its own directory. Its `intent-…` file identifies the affected paths and the expected staged and displaced objects. Numbered entries may contain the staged payload or the displaced local file. Keep the journal private because those entries may contain complete local files.
+
+## Follow-on: View project MCP servers and hooks
+
+From a local HAM connection, open **MCP Servers** or **Hooks** and select a filled cell in a registered project's column to see read-only details for that project. Assets found only in projects appear on separate rows from User assets. Editing a User asset still changes only your user-scoped configuration.
+
+HAM looks for these files relative to the registered checkout root, for each harness enabled on that project:
+
+| Harness | MCP Servers | Hooks |
+| --- | --- | --- |
+| Claude Code | `.mcp.json` | `.claude/settings.json` |
+| Codex | `.codex/config.toml` (`mcp_servers`) | `.codex/hooks.json` or the inline `[hooks]` table in `.codex/config.toml` |
+
+The project details do not show commands, environment variables, or headers. HAM does not execute anything from these files, and a filled cell shows what HAM found, not whether the harness loads it. You cannot edit project MCP servers or hooks in HAM, import them into User scope, or transfer them, even when project writes are enabled for other asset types.
