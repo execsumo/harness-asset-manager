@@ -79,10 +79,12 @@ function renderRoutes(route: string) {
 const projectId = "00000000-0000-4000-8000-00000000000a";
 const projectRoot = "/example/project-a";
 
-function mockProjectInventory(inventory = mixedHooksInventoryFixture()) {
+function mockProjectInventory(inventory: ReturnType<typeof mixedHooksInventoryFixture> | Error = mixedHooksInventoryFixture()) {
   fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
     switch (String(input)) {
-      case "/api/hooks": return okJson(inventory);
+      case "/api/hooks":
+        if (inventory instanceof Error) throw inventory;
+        return okJson(inventory);
       case "/api/projects": return okJson({
         projects: [{ id: projectId, root: projectRoot, name: "Project A", enabledHarnesses: ["claude"], rootStatus: "available" }],
         targets: [],
@@ -153,6 +155,25 @@ describe("Hooks unified inventory page", () => {
     fireEvent.change(search, { target: { value: "Project-only hook" } });
     expect(screen.getByRole("button", { name: "Project-only hook" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Project alias" })).not.toBeInTheDocument();
+  });
+
+  it("shows the User inventory error and keeps available project hooks searchable and read-only", async () => {
+    mockProjectInventory(new Error("Unable to read User hooks"));
+    renderPage("/hooks");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unable to read User hooks");
+    const table = within(await screen.findByRole("table", { name: "Hooks harness matrix" }));
+    const alias = await table.findByRole("button", { name: "Project alias" });
+    expect(within(alias.closest("tr")!).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(table.getByRole("button", { name: "Sort by Project A" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("searchbox", { name: /search hooks/i }), { target: { value: "Project-only hook" } });
+    expect(table.getByRole("button", { name: "Project-only hook" })).toBeInTheDocument();
+    expect(table.queryByRole("button", { name: "Project alias" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Filter: All" }));
+    fireEvent.click(screen.getByRole("button", { name: /needs review/i }));
+    expect(screen.queryByRole("table", { name: "Hooks harness matrix" })).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Unable to read User hooks");
   });
 
   it("renders empty state when no hooks need review", async () => {

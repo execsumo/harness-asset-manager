@@ -271,10 +271,12 @@ function renderPage(route = "/mcp") {
 const projectId = "00000000-0000-4000-8000-00000000000a";
 const projectRoot = "/example/project-a";
 
-function mockProjectInventory(inventory = inventoryFixture()) {
+function mockProjectInventory(inventory: McpInventoryDto | Error = inventoryFixture()) {
   fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
     switch (String(input)) {
-      case "/api/mcp/servers?include_archived=true": return okJson(inventory);
+      case "/api/mcp/servers?include_archived=true":
+        if (inventory instanceof Error) throw inventory;
+        return okJson(inventory);
       case "/api/projects": return okJson({
         projects: [{ id: projectId, root: projectRoot, name: "Project A", enabledHarnesses: ["claude"], rootStatus: "available" }],
         targets: [],
@@ -346,6 +348,43 @@ describe("McpInUsePage", () => {
     fireEvent.change(search, { target: { value: "Project Alias" } });
     expect(screen.queryByRole("table", { name: "MCP server harness matrix" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Project Alias" })).not.toBeInTheDocument();
+  });
+
+  it("shows the matching project server in All when its User entry is archived", async () => {
+    const inventory = inventoryFixture();
+    inventory.entries[0].archived = true;
+    mockProjectInventory(inventory);
+    renderPage();
+
+    const projectAlias = await screen.findByRole("button", { name: "Project Alias" });
+    expect(within(projectAlias.closest("tr")!).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open detail for Exa Search" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter: All" }));
+    fireEvent.click(screen.getByRole("button", { name: /archived/i }));
+    const archived = await screen.findByRole("button", { name: "Open detail for Exa Search" });
+    expect(within(archived.closest("tr")!).getByRole("button", { name: /^Open Project Alias in Project A/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Project Alias" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Project Docs" })).not.toBeInTheDocument();
+  });
+
+  it("shows the User inventory error and keeps available project servers searchable and read-only", async () => {
+    mockProjectInventory(new Error("Unable to read User MCP servers"));
+    renderPage();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unable to read User MCP servers");
+    const table = within(await screen.findByRole("table", { name: "MCP server harness matrix" }));
+    const alias = await table.findByRole("button", { name: "Project Alias" });
+    expect(within(alias.closest("tr")!).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(table.getByRole("button", { name: "Sort by Project A" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("searchbox", { name: /search mcp servers/i }), { target: { value: "Project Docs" } });
+    expect(table.getByRole("button", { name: "Project Docs" })).toBeInTheDocument();
+    expect(table.queryByRole("button", { name: "Project Alias" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Filter: All" }));
+    fireEvent.click(screen.getByRole("button", { name: /archived/i }));
+    expect(screen.queryByRole("table", { name: "MCP server harness matrix" })).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Unable to read User MCP servers");
   });
 
   it("renders an empty state with a marketplace CTA when no servers are in use", async () => {
