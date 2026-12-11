@@ -4136,6 +4136,58 @@ export interface components {
             /** Relativepath */
             relativePath: string;
         };
+        /** ProjectObservedAsset */
+        ProjectObservedAsset: {
+            /** Description */
+            description?: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Relativepath */
+            relativePath: string;
+        };
+        /** ProjectObservedInventory */
+        ProjectObservedInventory: {
+            /**
+             * Family
+             * @enum {string}
+             */
+            family: "mcp" | "hooks";
+            /**
+             * Harness
+             * @enum {string}
+             */
+            harness: "claude" | "codex";
+            /** Issues */
+            issues: components["schemas"]["ProjectInventoryIssue"][];
+            /** Items */
+            items: components["schemas"]["ProjectObservedAsset"][];
+            /** Recoveryrequired */
+            recoveryRequired: boolean;
+            scope: components["schemas"]["ProjectScope"];
+        };
+        /** ProjectObservedTarget */
+        ProjectObservedTarget: {
+            /**
+             * Family
+             * @enum {string}
+             */
+            family: "mcp" | "hooks";
+            /**
+             * Harness
+             * @enum {string}
+             */
+            harness: "claude" | "codex";
+            /** Pathtemplate */
+            pathTemplate: string;
+            /**
+             * Verification
+             * @default pending
+             * @constant
+             */
+            verification: "pending";
+        };
         /** ProjectPreferenceEdit */
         ProjectPreferenceEdit: {
             /** Digest */
@@ -4216,6 +4268,8 @@ export interface components {
         };
         /** ProjectRegistryResponse */
         ProjectRegistryResponse: {
+            /** Observedtargets */
+            observedTargets?: components["schemas"]["ProjectObservedTarget"][];
             /**
              * Preferencecopywritesavailable
              * @description The local allowlisted Claude preference copy routes are enabled.
@@ -12808,7 +12862,7 @@ export interface operations {
             path: {
                 project_id: string;
                 harness: "claude" | "codex";
-                family: "skills" | "agents" | "slash_commands" | "configs";
+                family: ("skills" | "agents" | "slash_commands" | "configs") | ("mcp" | "hooks");
             };
             cookie?: never;
         };
@@ -12820,7 +12874,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectAssetsInventory"] | components["schemas"]["ProjectPreferencesInventory"];
+                    "application/json": components["schemas"]["ProjectAssetsInventory"] | components["schemas"]["ProjectPreferencesInventory"] | components["schemas"]["ProjectObservedInventory"];
                 };
             };
             /** @description Bad Request */

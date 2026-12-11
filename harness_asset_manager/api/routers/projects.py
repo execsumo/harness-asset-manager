@@ -28,6 +28,9 @@ from harness_asset_manager.api.schemas.projects import (
     ProjectAssetsInventory,
     ProjectCreate,
     ProjectInventoryIssue,
+    ProjectObservedAsset,
+    ProjectObservedInventory,
+    ProjectObservedTarget,
     ProjectPreferencesInventory,
     ProjectRecord,
     ProjectRecovery,
@@ -53,6 +56,7 @@ from harness_asset_manager.application.projects.lockfile import (
     LockfileError,
     decode_lockfile,
 )
+from harness_asset_manager.application.projects.observed import read_observed_config
 from harness_asset_manager.application.projects.preferences import (
     read_project_preferences,
 )
@@ -73,8 +77,10 @@ from harness_asset_manager.application.projects.write_settings import (
 from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness.catalog import (
     PROJECT_CAPABILITIES,
+    PROJECT_OBSERVED_CAPABILITIES,
     ProjectFamily,
     ProjectHarness,
+    ProjectObservedFamily,
 )
 from harness_asset_manager.runtime.state import record_live_project_writes
 
@@ -204,6 +210,10 @@ def list_projects(request: Request, container: ProjectSnapshotContainer) -> Proj
             )
             for entry in PROJECT_CAPABILITIES
         ],
+        observedTargets=[
+            ProjectObservedTarget(harness=entry.harness, family=entry.family, pathTemplate=entry.relative_path)
+            for entry in PROJECT_OBSERVED_CAPABILITIES
+        ],
         transferWritesAvailable=optional_project_transfers(request, container) is not None,
         userImportWritesAvailable=active.enable_project_user_imports and effects is not None and effects.imports is not None,
         preferenceCopyWritesAvailable=effects is not None and effects.preferences is not None,
@@ -321,24 +331,57 @@ async def unregister_project(
     return Response(status_code=204)
 
 
+def _inventory_recovery_required(container: BackendContainer, project: Project) -> bool:
+    try:
+        storage = _publication_storage(container)
+        return bool(storage.pending(project.id, project.root, project.identity.root))
+    except (OSError, MutationError):
+        return True
+
+
+def _observed_inventory(
+    container: BackendContainer, scope: ProjectScope, harness: ProjectHarness, family: ProjectObservedFamily,
+) -> ProjectObservedInventory:
+    registry = container.projects
+    project = registry.get(scope.projectId)
+    targets = [entry for entry in PROJECT_OBSERVED_CAPABILITIES if (entry.harness, entry.family) == (harness, family)]
+    if not targets:
+        raise MutationError("That harness and family have no project target.", 422)
+    if harness not in project.enabled_harnesses:
+        raise MutationError("That harness is disabled for this project.", 422)
+    items: dict[str, ProjectObservedAsset] = {}
+    issues: list[ProjectInventoryIssue] = []
+    with registry.open_registered_checkout(project) as root_fd:
+        recovery_required = _inventory_recovery_required(container, project)
+        specs = container.hooks_store.list_managed() if family == "hooks" else ()
+        for target in targets:
+            result = read_observed_config(root_fd, target, specs)
+            if result.issue is not None:
+                issues.append(ProjectInventoryIssue(relativePath=target.relative_path, reason=result.issue))
+            for item in result.items:
+                items.setdefault(item.id, ProjectObservedAsset(id=item.id, name=item.name, relativePath=target.relative_path))
+    return ProjectObservedInventory(
+        scope=scope, harness=harness, family=family, items=[items[key] for key in sorted(items)],
+        recoveryRequired=recovery_required, issues=issues,
+    )
+
+
 @router.get(
     "/{project_id}/inventory/{harness}/{family}",
-    response_model=ProjectAssetsInventory | ProjectPreferencesInventory,
+    response_model=ProjectAssetsInventory | ProjectPreferencesInventory | ProjectObservedInventory,
 )
 def project_inventory(
-    project_id: UUID, harness: ProjectHarness, family: ProjectFamily, request: Request,
+    project_id: UUID, harness: ProjectHarness, family: ProjectFamily | ProjectObservedFamily, request: Request,
     container: ProjectSnapshotContainer,
-) -> ProjectAssetsInventory | ProjectPreferencesInventory:
+) -> ProjectAssetsInventory | ProjectPreferencesInventory | ProjectObservedInventory:
     registry = container.projects
     scope = ProjectScope(kind="project", projectId=project_id)
+    if family in ("mcp", "hooks"):
+        return _observed_inventory(container, scope, harness, family)
     transfers = optional_project_transfers(request, container)
     project = registry.get(project_id)
     with registry.open_checkout(project_id, harness, family):
-        try:
-            storage = _publication_storage(container)
-            recovery_required = bool(storage.pending(project_id, project.root, project.identity.root))
-        except (OSError, MutationError):
-            recovery_required = True
+        recovery_required = _inventory_recovery_required(container, project)
     if family == "configs":
         if harness != "claude":
             raise MutationError("That harness and family have no project target.", 422)

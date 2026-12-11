@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from harness_asset_manager.application.hooks.store import HookSpec
 from harness_asset_manager.application.projects import filesystem
 from harness_asset_manager.application.projects.contracts import (
     RevisionFile,
@@ -72,6 +73,12 @@ class ProjectRoutesTests(unittest.IsolatedAsyncioTestCase):
             listing = json.loads(initial[2])
             self.assertEqual(listing["projects"], [])
             self.assertEqual(len(listing["targets"]), 5)
+            self.assertEqual(
+                {(t["harness"], t["family"], t["pathTemplate"]) for t in listing["observedTargets"]},
+                {("claude", "mcp", ".mcp.json"), ("claude", "hooks", ".claude/settings.json"),
+                 ("codex", "mcp", ".codex/config.toml"), ("codex", "hooks", ".codex/config.toml"),
+                 ("codex", "hooks", ".codex/hooks.json")},
+            )
             self.assertTrue(all(target["verification"] == "pending" for target in listing["targets"]))
             invalid = await request("POST", "/api/projects", body={**body, "enabledHarnesses": ["pi"]})
             self.assertEqual(invalid[0], 422)
@@ -156,6 +163,120 @@ class ProjectRoutesTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(remote[0], 403)
             self.assertEqual([file_snapshot(path) for path in observed_paths], before)
+
+    async def test_observed_inventory_is_scoped_read_only_and_sanitized(self) -> None:
+        with AppTestHarness(api_token="fixture-token") as harness:
+            app = harness.server.server.config.app
+            root, other = (harness.spec.home / name for name in ("checkout", "other-checkout"))
+            for path in (root, other):
+                path.mkdir()
+                git(path, "init", "-q")
+            registry = harness.container.projects
+            project, _ = registry.register(str(root), "Fixture", ("claude", "codex"))
+            other_project, _ = registry.register(str(other), "Other", ("claude",))
+            (root / ".claude").mkdir()
+            (root / ".codex").mkdir()
+            (root / ".mcp.json").write_text(json.dumps({"mcpServers": {
+                "Mixed_Name": {"command": "mcp-private-command", "env": {"SECRET": "mcp-private-env"}},
+                "mixed-name": {"url": "https://example.invalid/private", "headers": {"X-Key": "mcp-private-header"}},
+            }}))
+            (other / ".mcp.json").write_text('{"mcpServers":{"other-only":{"command":"other"}}}')
+            store = harness.container.hooks_store
+            for spec in (
+                HookSpec("known-user", "pre_tool_use", "hook-private-known", "shell"),
+                HookSpec("ambiguous-one", "pre_tool_use", "hook-private-ambiguous", "shell"),
+                HookSpec("ambiguous-two", "pre_tool_use", "hook-private-ambiguous", "shell"),
+            ):
+                store.upsert_managed(spec)
+            (root / ".claude/settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [
+                {"matcher": "Bash", "hooks": [
+                    {"type": "command", "command": "hook-private-known"},
+                    {"type": "command", "command": "hook-private-ambiguous"},
+                    {"type": "command", "command": "hook-private-ambiguous"},
+                    {"type": "command", "command": "hook-private-other", "id": "known-user"},
+                ]},
+                {"matcher": "private-matcher", "hooks": [{"type": "command", "command": "hook-private-ambiguous"}]},
+            ]}}))
+            (root / ".claude/settings.local.json").write_text('not valid: the local layer must not be read')
+            (root / ".codex/config.toml").write_text(
+                '[mcp_servers."Mixed_Name"]\ncommand="codex-private-command"\n'
+                '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype="command"\ncommand="codex-private-stop"\n'
+            )
+            (root / ".codex/hooks.json").write_text(json.dumps({"hooks": {"Stop": [{"hooks": [
+                {"type": "command", "command": "codex-private-stop"},
+            ]}], "SessionStart": [{"hooks": [{"type": "command", "command": "codex-private-start"}]}]}}))
+            observed_paths = (root, other, harness.container.paths.data_dir)
+            before = [file_snapshot(path) for path in observed_paths]
+            base = f"/api/projects/{project.id}"
+
+            async def get(url: str, expected: int = 200) -> dict:
+                status, _, body = await asgi_request(app, "GET", url, headers={"Host": "localhost"})
+                self.assertEqual(status, expected, body)
+                for private in ("mcp-private", "hook-private", "codex-private", "private-matcher", "example.invalid"):
+                    self.assertNotIn(private, body)
+                return json.loads(body)
+
+            mcp = await get(f"{base}/inventory/claude/mcp")
+            self.assertEqual(mcp, {
+                "scope": {"kind": "project", "projectId": str(project.id)}, "harness": "claude", "family": "mcp",
+                "items": [{"id": name, "name": name, "relativePath": ".mcp.json"} for name in ("Mixed_Name", "mixed-name")],
+                "recoveryRequired": False, "issues": [],
+            })
+            other_mcp = await get(f"/api/projects/{other_project.id}/inventory/claude/mcp")
+            self.assertEqual(other_mcp["scope"]["projectId"], str(other_project.id))
+            self.assertEqual([item["id"] for item in other_mcp["items"]], ["other-only"])
+            await get(f"/api/projects/{other_project.id}/inventory/codex/mcp", 422)
+            await get(f"/api/projects/{uuid4()}/inventory/claude/mcp", 404)
+            await get(f"{base}/edit/claude/hooks/known-user", 422)
+            hooks = await get(f"{base}/inventory/claude/hooks")
+            self.assertEqual(hooks["issues"], [])
+            self.assertEqual(len(hooks["items"]), 4)
+            self.assertIn({"id": "known-user", "name": "known-user", "relativePath": ".claude/settings.json"}, hooks["items"])
+            opaque = [item for item in hooks["items"] if item["id"].startswith("project-hook:")]
+            self.assertEqual({item["name"] for item in opaque}, {f"PreToolUse · {i}" for i in range(1, 4)})
+            self.assertEqual(len({item["id"] for item in opaque}), 3)
+            self.assertEqual((await get(f"{base}/inventory/codex/mcp"))["items"][0]["id"], "Mixed_Name")
+            codex_hooks = await get(f"{base}/inventory/codex/hooks")
+            self.assertEqual({item["name"] for item in codex_hooks["items"]}, {"Stop · 1", "SessionStart · 1"})
+            (root / ".codex/hooks.json").rename(root / ".codex/hooks.disabled.json")
+            inline = await get(f"{base}/inventory/codex/hooks")
+            self.assertEqual(inline["items"], [{
+                **next(item for item in codex_hooks["items"] if item["name"] == "Stop · 1"),
+                "relativePath": ".codex/config.toml",
+            }])
+            (root / ".codex/hooks.disabled.json").rename(root / ".codex/hooks.json")
+            remote = await asgi_request(
+                app, "GET", f"{base}/inventory/claude/hooks", client=("192.0.2.10", 50000),
+                headers={"Host": "localhost", "Authorization": "Bearer fixture-token"},
+            )
+            self.assertEqual(remote[0], 403)
+            self.assertEqual([file_snapshot(path) for path in observed_paths], before)
+
+    async def test_observed_inventory_reports_bad_unsafe_and_oversized_files_without_values(self) -> None:
+        with AppTestHarness() as harness:
+            root = harness.spec.home / "checkout"
+            root.mkdir()
+            git(root, "init", "-q")
+            project, _ = harness.container.projects.register(str(root), "Fixture", ("claude", "codex"))
+            outside = harness.spec.home / "outside"
+            outside.mkdir()
+            (outside / "settings.json").write_text('{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"secret"}]}]}}')
+            (root / ".claude").symlink_to(outside, target_is_directory=True)
+            (root / ".codex").mkdir()
+            (root / ".codex/config.toml").write_text("#" * (1024 * 1024 + 1))
+            (root / ".mcp.json").write_text('{"mcpServers":{"outside-secret": well}}')
+            app = harness.server.server.config.app
+            for suffix, path in (("claude/hooks", ".claude/settings.json"), ("claude/mcp", ".mcp.json"),
+                                 ("codex/mcp", ".codex/config.toml")):
+                status, _, body = await asgi_request(
+                    app, "GET", f"/api/projects/{project.id}/inventory/{suffix}", headers={"Host": "localhost"},
+                )
+                self.assertEqual(status, 200, body)
+                self.assertNotIn("secret", body)
+                result = json.loads(body)
+                self.assertEqual(result["items"], [])
+                self.assertEqual([issue["relativePath"] for issue in result["issues"]], [path])
+                self.assertFalse(result["recoveryRequired"])
 
     async def test_allow_remote_does_not_open_project_routes(self) -> None:
         with AppTestHarness(allow_remote=True, api_token="fixture-token") as harness:

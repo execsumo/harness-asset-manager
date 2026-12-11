@@ -6045,6 +6045,124 @@
         "title": "ProjectInventoryIssue",
         "type": "object"
       },
+      "ProjectObservedAsset": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "relativePath": {
+            "title": "Relativepath",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "relativePath"
+        ],
+        "title": "ProjectObservedAsset",
+        "type": "object"
+      },
+      "ProjectObservedInventory": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "enum": [
+              "mcp",
+              "hooks"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "harness": {
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "title": "Harness",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectInventoryIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectObservedAsset"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "recoveryRequired": {
+            "title": "Recoveryrequired",
+            "type": "boolean"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ProjectScope"
+          }
+        },
+        "required": [
+          "scope",
+          "harness",
+          "family",
+          "items",
+          "recoveryRequired",
+          "issues"
+        ],
+        "title": "ProjectObservedInventory",
+        "type": "object"
+      },
+      "ProjectObservedTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "family": {
+            "enum": [
+              "mcp",
+              "hooks"
+            ],
+            "title": "Family",
+            "type": "string"
+          },
+          "harness": {
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "title": "Harness",
+            "type": "string"
+          },
+          "pathTemplate": {
+            "title": "Pathtemplate",
+            "type": "string"
+          },
+          "verification": {
+            "const": "pending",
+            "default": "pending",
+            "title": "Verification",
+            "type": "string"
+          }
+        },
+        "required": [
+          "harness",
+          "family",
+          "pathTemplate"
+        ],
+        "title": "ProjectObservedTarget",
+        "type": "object"
+      },
       "ProjectPreferenceEdit": {
         "additionalProperties": false,
         "properties": {
@@ -6243,6 +6361,13 @@
       "ProjectRegistryResponse": {
         "additionalProperties": false,
         "properties": {
+          "observedTargets": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectObservedTarget"
+            },
+            "title": "Observedtargets",
+            "type": "array"
+          },
           "preferenceCopyWritesAvailable": {
             "description": "The local allowlisted Claude preference copy routes are enabled.",
             "title": "Preferencecopywritesavailable",
@@ -18616,14 +18741,25 @@
             "name": "family",
             "required": true,
             "schema": {
-              "enum": [
-                "skills",
-                "agents",
-                "slash_commands",
-                "configs"
+              "anyOf": [
+                {
+                  "enum": [
+                    "skills",
+                    "agents",
+                    "slash_commands",
+                    "configs"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "mcp",
+                    "hooks"
+                  ],
+                  "type": "string"
+                }
               ],
-              "title": "Family",
-              "type": "string"
+              "title": "Family"
             }
           }
         ],
@@ -18638,6 +18774,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ProjectPreferencesInventory"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProjectObservedInventory"
                     }
                   ],
                   "title": "Response Project Inventory Api Projects  Project Id  Inventory  Harness   Family  Get"
