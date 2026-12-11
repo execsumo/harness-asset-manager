@@ -17,6 +17,7 @@ import { HarnessFilterChip } from "../../../components/HarnessFilterChip";
 import { LoadingSpinner } from "../../../components/LoadingSpinner";
 import { PageHeader } from "../../../components/PageHeader";
 import { TagFilterBar } from "../../../components/tags/TagFilterBar";
+import { useProjectColumns } from "../../projects/public";
 import { McpServerDetailSheet } from "../components/detail/McpServerDetailSheet";
 import { McpNeedsReviewDetailSheet } from "../components/detail/McpNeedsReviewDetailSheet";
 import {
@@ -63,7 +64,7 @@ function isMcpStatusFilter(value: string | null): value is InUsePillValue {
 export default function McpInUsePage() {
   const {
     status,
-    inventory,
+    inventory: userInventory,
     needsReviewByServer,
     isInitialLoading,
     isNeedsReviewByServerLoading,
@@ -91,6 +92,7 @@ export default function McpInUsePage() {
     handleMultiSelectStar,
   } = useMcpManagementController();
 
+  const inventory = status === "ready" ? userInventory : null;
   const archiveMutation = useSetMcpServerArchivedMutation();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedName = searchParams.get(DETAIL_PARAM);
@@ -207,9 +209,16 @@ export default function McpInUsePage() {
   );
   const counts = useMemo(() => pillCounts(inventory), [inventory]);
   const hasData = (inventory?.entries.length ?? 0) > 0;
-  const isReady = status === "ready" && Boolean(inventory);
   const isReviewView = statusFilter === "untracked";
-  const filtersActive = search !== "" || statusFilter !== "all" || harnessParam != null || selectedTags.length > 0;
+  const projectColumns = useProjectColumns("mcp");
+  // An archived User entry must not hide a matching project server from All.
+  const activeUserNames = useMemo(
+    () => new Set((inventory?.entries ?? []).filter((entry) => !entry.archived).map((entry) => entry.name)),
+    [inventory],
+  );
+  const userFiltersActive = statusFilter !== "all" || harnessParam != null || selectedTags.length > 0;
+  const projectOnly = projectColumns.projectOnly(activeUserNames, search, userFiltersActive);
+  const filtersActive = search !== "" || userFiltersActive;
 
   const inventoryIssueMessage = inventory?.issues?.length
     ? copy.inUse.inventoryIssue(inventory.issues.length)
@@ -579,7 +588,7 @@ export default function McpInUsePage() {
             </>
           }
         />
-        {hasData ? (
+        {hasData || projectColumns.columns.length > 0 ? (
           <>
             <FilterBar
               searchValue={search}
@@ -610,37 +619,39 @@ export default function McpInUsePage() {
       ) : null}
       {inventoryIssueMessage ? <ErrorBanner message={inventoryIssueMessage} /> : null}
 
+      {projectColumns.notices}
+      {status === "error" ? <ErrorBanner message={queryErrorMessage || copy.inUse.unableToLoad} /> : null}
       {isInitialLoading ? (
         <div className="panel-state">
           <LoadingSpinner size="md" label={copy.inUse.loading} />
         </div>
-      ) : status === "error" ? (
-        <div className="panel-state">{queryErrorMessage || copy.inUse.unableToLoad}</div>
-      ) : isReady && inventory ? (
-        entries.length > 0 ? (
-          <McpServerMatrixView
-            entries={entries}
-            columns={inventory.columns}
-            pendingServerKeys={pendingServerKeys}
-            pendingAdoptKeys={pendingAdoptKeys}
-            pendingPerHarnessKeys={pendingPerHarnessKeys}
-            checkedNames={multiSelectedNames}
-            checkedUntrackedNames={selectedUntrackedNames}
-            groupsByName={groupMap}
-            onOpenDetail={setDetailName}
-            onToggleChecked={handleToggleMultiSelect}
-            onToggleCheckedUntracked={toggleUntrackedSelected}
-            onEnableHarness={handleMatrixEnableHarness}
-            onDisableHarness={(name, harness) => {
-              void handleDisableInHarness(name, harness);
-            }}
-            onAdopt={(name) => void handleAdoptConfig(name)}
-            onChooseConfigToAdopt={setChooseConfigName}
-            onToggleStar={handleToggleStar}
-            starredFilterActive={starredFilterActive}
-            onToggleStarredFilter={onToggleStarredFilter}
-          />
-        ) : hasData ? (
+      ) : entries.length > 0 || projectOnly.length > 0 ? (
+        <McpServerMatrixView
+          projectColumns={projectColumns}
+          projectOnly={projectOnly}
+          entries={entries}
+          columns={inventory?.columns ?? []}
+          pendingServerKeys={pendingServerKeys}
+          pendingAdoptKeys={pendingAdoptKeys}
+          pendingPerHarnessKeys={pendingPerHarnessKeys}
+          checkedNames={multiSelectedNames}
+          checkedUntrackedNames={selectedUntrackedNames}
+          groupsByName={groupMap}
+          onOpenDetail={setDetailName}
+          onToggleChecked={handleToggleMultiSelect}
+          onToggleCheckedUntracked={toggleUntrackedSelected}
+          onEnableHarness={handleMatrixEnableHarness}
+          onDisableHarness={(name, harness) => {
+            void handleDisableInHarness(name, harness);
+          }}
+          onAdopt={(name) => void handleAdoptConfig(name)}
+          onChooseConfigToAdopt={setChooseConfigName}
+          onToggleStar={handleToggleStar}
+          starredFilterActive={starredFilterActive}
+          onToggleStarredFilter={onToggleStarredFilter}
+        />
+      ) : inventory ? (
+        hasData || (filtersActive && projectColumns.columns.length > 0) ? (
           <div className="empty-panel">
             <h3 className="empty-panel__title">
               {isReviewView ? "No MCP configs need review" : common.status.noMatches}
@@ -796,6 +807,7 @@ export default function McpInUsePage() {
         }}
       />
 
+      {projectColumns.overlay}
       <ConfirmActionDialog
         open={confirmUninstallName !== null}
         title={copy.inUse.uninstall.title(uninstallDisplayName(inventory, confirmUninstallName, copy.inUse.uninstall.fallbackName))}

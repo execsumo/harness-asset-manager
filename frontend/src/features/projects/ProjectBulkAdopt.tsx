@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { errorMessage } from "../../api/http";
@@ -24,7 +24,6 @@ const invalidate = { agents: invalidateAgentsQueries, skills: invalidateSkillsQu
 
 type Candidate = { slug: string; sources: ProjectCopy[] };
 type Draft = Candidate & { sourceIndex: number; userSlug: string };
-type Outcome = { slug: string; message: string };
 
 function sourceKey(copy: ProjectCopy): string {
   return `${copy.project.id}:${copy.target.harness}`;
@@ -94,18 +93,11 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
   const [batch, setBatch] = useState(0);
   const [adopting, setAdopting] = useState(false);
   const [banner, setBanner] = useState<{ tone: "info" | "warning"; text: string } | null>(null);
-  const [errorBySlug, setErrorBySlug] = useState<Record<string, string>>({});
+  const [errorBySlug, setErrorBySlug] = useState<ReadonlyMap<string, string>>(() => new Map());
   const running = useRef<AbortController>(null);
   const applying = useRef(false);
   const statusRef = useRef<HTMLParagraphElement>(null);
-  const statusFocusPending = useRef(false);
-  // The banner is committed after the async batch settles, so focus it once it is in the DOM.
-  useEffect(() => {
-    if (banner && statusFocusPending.current) {
-      statusFocusPending.current = false;
-      statusRef.current?.focus();
-    }
-  }, [banner]);
+  const listRef = useRef<HTMLDivElement>(null);
   const batchCount = Math.ceil(drafts.length / BATCH_SIZE);
   const activeBatch = Math.min(batch, Math.max(0, batchCount - 1));
   const current = drafts.slice(activeBatch * BATCH_SIZE, (activeBatch + 1) * BATCH_SIZE);
@@ -142,40 +134,37 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
     : "";
 
   useLayoutEffect(() => () => running.current?.abort(), []);
+  useLayoutEffect(() => {
+    if (banner?.tone === "warning" && listRef.current) listRef.current.scrollTop = 0;
+    if (banner) statusRef.current?.focus();
+  }, [banner]);
 
-  function updateDraft(slug: string, change: Partial<Pick<Draft, "sourceIndex" | "userSlug">>) {
-    setDrafts((all) => all.map((draft) => draft.slug === slug ? { ...draft, ...change } : draft));
+  function clearErrors(slugs: readonly string[]) {
     setErrorBySlug((previous) => {
-      if (!(slug in previous)) return previous;
-      const next = { ...previous };
-      delete next[slug];
+      if (!slugs.some((slug) => previous.has(slug))) return previous;
+      const next = new Map(previous);
+      for (const slug of slugs) next.delete(slug);
       return next;
     });
   }
 
+  function updateDraft(slug: string, change: Partial<Pick<Draft, "sourceIndex" | "userSlug">>) {
+    setDrafts((all) => all.map((draft) => draft.slug === slug ? { ...draft, ...change } : draft));
+    clearErrors([slug]);
+  }
+
   function applySharedSource(key: string) {
     if (!key) return;
-    const changed = new Set<string>();
-    setDrafts((all) => all.map((draft) => {
-      if (!current.some((item) => item.slug === draft.slug)) return draft;
-      const index = draft.sources.findIndex((copy) => sourceKey(copy) === key);
-      if (index < 0 || index === draft.sourceIndex) return draft;
-      changed.add(draft.slug);
-      return { ...draft, sourceIndex: index };
-    }));
-    if (changed.size > 0) {
-      setErrorBySlug((previous) => {
-        let mutated = false;
-        const next = { ...previous };
-        for (const slug of changed) {
-          if (slug in next) {
-            delete next[slug];
-            mutated = true;
-          }
-        }
-        return mutated ? next : previous;
-      });
+    const changed = new Map<string, number>();
+    for (const { slug, sources, sourceIndex } of current) {
+      const index = sources.findIndex((copy) => sourceKey(copy) === key);
+      if (index >= 0 && index !== sourceIndex) changed.set(slug, index);
     }
+    setDrafts((all) => all.map((draft) => {
+      const sourceIndex = changed.get(draft.slug);
+      return sourceIndex === undefined ? draft : { ...draft, sourceIndex };
+    }));
+    clearErrors([...changed.keys()]);
   }
 
   async function adoptBatch() {
@@ -186,8 +175,9 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
     setAdopting(true);
     setBanner(null);
     const applied: string[] = [];
-    const failures: Outcome[] = [];
-    const family = current[0]?.sources[0]?.asset.locator.family;
+    const failures = new Map<string, string>();
+    const attemptedFamilies = new Set<keyof typeof invalidate>();
+    clearErrors(current.map(({ slug }) => slug));
     try {
       for (const { slug, sources, sourceIndex, userSlug } of current) {
         if (controller.signal.aborted) break;
@@ -204,6 +194,7 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
           if (!(Date.parse(preview.expiresAt) > Date.now())) {
             throw new Error("The preview expired. Retry this asset.");
           }
+          attemptedFamilies.add(asset.locator.family);
           const result = await projectEffectWriter.apply(project.id, { token: preview.token }, request);
           if (!result.affected.some(({ locator, resultingDigest }) => sameLocator(locator, preview.destination)
             && resultingDigest === preview.pin.installedDigest)) {
@@ -211,7 +202,7 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
           }
           applied.push(slug);
         } catch (error) {
-          failures.push({ slug, message: errorMessage(error, "Could not adopt asset.") });
+          failures.set(slug, errorMessage(error, "Could not adopt asset."));
         }
       }
       if (!controller.signal.aborted) {
@@ -224,37 +215,38 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
           return;
         }
         setDrafts(nextDrafts);
-        setBatch(0);
-        if (failures.length === 0) {
-          setErrorBySlug({});
+        // Removing successes compacts this batch; its failures still start at the same offset.
+        setBatch(Math.min(activeBatch, Math.ceil(nextDrafts.length / BATCH_SIZE) - 1));
+        if (failures.size === 0) {
           setBanner({
             tone: "info",
             text: `Adopted ${applied.length} ${applied.length === 1 ? "asset" : "assets"} into your User library. ${nextDrafts.length} remaining.`,
           });
         } else {
-          setErrorBySlug(Object.fromEntries(failures.map(({ slug, message }) => [slug, message])));
+          setErrorBySlug((previous) => new Map([...previous, ...failures]));
           setBanner({
             tone: "warning",
             text: applied.length > 0
-              ? `Adopted ${applied.length} ${applied.length === 1 ? "asset" : "assets"} into your User library. ${failures.length} could not be adopted.`
-              : `Could not adopt ${failures.length} ${failures.length === 1 ? "asset" : "assets"}.`,
+              ? `Adopted ${applied.length} ${applied.length === 1 ? "asset" : "assets"} into your User library. ${failures.size} could not be adopted.`
+              : `Could not adopt ${failures.size} ${failures.size === 1 ? "asset" : "assets"}.`,
           });
         }
-        statusFocusPending.current = true;
       }
     } finally {
       running.current = null;
       applying.current = false;
       setAdopting(false);
-      if (applied.length > 0 && family) void invalidate[family](client);
+      // An apply can write successfully even when its response is lost or unverifiable.
+      for (const family of attemptedFamilies) void invalidate[family](client);
     }
   }
 
   const stopDismiss = (event: Event) => { if (applying.current) event.preventDefault(); };
-  const hasFailures = Object.keys(errorBySlug).length > 0;
+  const hasFailures = errorBySlug.size > 0;
+  const currentHasFailures = current.some(({ slug }) => errorBySlug.has(slug));
   const actionLabel = adopting
     ? "Adopting…"
-    : hasFailures
+    : currentHasFailures
       ? `Adopt ${current.length} remaining`
       : `Adopt ${current.length} ${current.length === 1 ? "asset" : "assets"}`;
 
@@ -282,7 +274,7 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
           </p>
         ) : null}
 
-        <form className="dialog-form adopt-dialog__form" onSubmit={(event) => { event.preventDefault(); void adoptBatch(); }}>
+        <form className="dialog-form adopt-dialog__form" onSubmit={(event) => event.preventDefault()}>
           {(singleSharedSource || sharedMultiSources.length >= 2 || batchCount > 1) ? (
             <div className="adopt-dialog__meta">
               {singleSharedSource ? (
@@ -314,10 +306,10 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
             <span>User slug</span>
           </div>
 
-          <div className="adopt-dialog__list ui-scrollbar">
+          <div ref={listRef} className="adopt-dialog__list ui-scrollbar">
             {current.map(({ slug, sources, sourceIndex, userSlug }) => {
               const validationError = rowErrors.get(slug);
-              const serverError = errorBySlug[slug];
+              const serverError = errorBySlug.get(slug);
               const rowError = validationError ?? serverError;
               return (
                 <div key={slug} className="adopt-row" data-invalid={Boolean(rowError) || undefined}>
@@ -349,7 +341,8 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
                 {hasFailures || banner ? "Done" : "Cancel"}
               </button>
             </Dialog.Close>
-            <button className="btn btn-primary" type="submit" disabled={!enabled || !valid || adopting}>
+            <button className="btn btn-primary" type="button" disabled={!enabled || !valid || adopting}
+              onClick={() => void adoptBatch()}>
               {adopting ? <LoadingSpinner size="sm" label="Adopting assets" /> : null}
               {actionLabel}
             </button>

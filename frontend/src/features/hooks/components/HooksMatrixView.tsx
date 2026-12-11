@@ -11,6 +11,10 @@ import {
 } from "../../../components/matrix";
 import { OverflowTooltipText } from "../../../components/ui/OverflowTooltipText";
 import { UiTooltip } from "../../../components/ui/UiTooltip";
+import {
+  arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, ProjectColumnCells, ProjectColumnHeaders, ProjectOnlyMatrixRow,
+  type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey,
+} from "../../projects/public";
 import type { HookInventoryColumnDto, HookInventoryEntryDto } from "../api/management-types";
 import { useHooksCopy, type HooksCopy } from "../i18n";
 import {
@@ -26,6 +30,8 @@ import {
 import { HooksHarnessLogoStack } from "./HooksHarnessLogoStack";
 
 interface HooksMatrixViewProps {
+  projectColumns?: ProjectColumnsModel;
+  projectOnly?: readonly ProjectOnlyEntry[];
   entries: HookInventoryEntryDto[];
   columns: HookInventoryColumnDto[];
   pendingHookKeys: ReadonlySet<string>;
@@ -41,9 +47,19 @@ interface HooksMatrixViewProps {
   onToggleStarredFilter?: () => void;
 }
 
-const INITIAL_SORT: HooksSortState = { key: "name", direction: "asc" };
+type MatrixSortKey = HooksSortKey | ProjectSortKey;
+type MatrixSortState = { key: MatrixSortKey; direction: HooksSortState["direction"] };
+
+function matrixKeysEqual(a: MatrixSortKey, b: MatrixSortKey): boolean {
+  if (isProjectSortKey(a)) return isProjectSortKey(b) && a.project === b.project;
+  return !isProjectSortKey(b) && hooksSortKeysEqual(a, b);
+}
+
+const INITIAL_SORT: MatrixSortState = { key: "name", direction: "asc" };
 
 export function HooksMatrixView({
+  projectColumns,
+  projectOnly = [],
   entries,
   columns,
   pendingHookKeys,
@@ -60,11 +76,14 @@ export function HooksMatrixView({
 }: HooksMatrixViewProps) {
   const copy = useHooksCopy();
   const displayColumns = matrixColumns({ columns });
-  const [sort, setSort] = useState<HooksSortState>(INITIAL_SORT);
+  const [sort, setSort] = useState<MatrixSortState>(INITIAL_SORT);
   const sortedEntries = useMemo(
-    () => sortHooksRows(entries, columns, sort, copy),
+    () => isProjectSortKey(sort.key) ? entries : sortHooksRows(entries, columns, { key: sort.key, direction: sort.direction }, copy),
     [entries, columns, sort, copy],
   );
+  const arranged = projectColumns
+    ? arrangeMatrixRows(sortedEntries, (entry) => entry.displayName || entry.id, (entry) => entry.id, projectOnly, sort, projectColumns)
+    : sortedEntries.map((entry) => ({ kind: "user" as const, entry }));
   const selectableEntries = sortedEntries.filter(
     (entry) => !pendingHookKeys.has(entry.id),
   );
@@ -77,9 +96,9 @@ export function HooksMatrixView({
     }
   };
 
-  const requestSort = (key: HooksSortKey) => {
+  const requestSort = (key: MatrixSortKey) => {
     setSort((current) => {
-      if (hooksSortKeysEqual(current.key, key)) {
+      if (matrixKeysEqual(current.key, key)) {
         return { key, direction: current.direction === "asc" ? "desc" : "asc" };
       }
       return { key, direction: "asc" };
@@ -89,6 +108,7 @@ export function HooksMatrixView({
   return (
     <MatrixTable
       ariaLabel="Hooks harness matrix"
+      minWidth={projectMatrixMinWidth(projectColumns, displayColumns.length, 236)}
       harnessColumnWidth="52px"
       compactColumnWidth="140px"
       coverageColumnWidth="96px"
@@ -106,7 +126,7 @@ export function HooksMatrixView({
           <MatrixSortableHeader
             label="Hook"
             align="identity"
-            active={hooksSortKeysEqual(sort.key, "name")}
+            active={matrixKeysEqual(sort.key, "name")}
             direction={sort.direction}
             onClick={() => requestSort("name")}
           />
@@ -131,7 +151,7 @@ export function HooksMatrixView({
                 key={column.harness}
                 label={column.label}
                 align="harness"
-                active={hooksSortKeysEqual(sort.key, key)}
+                active={matrixKeysEqual(sort.key, key)}
                 direction={sort.direction}
                 logoOnly
                 leading={
@@ -146,36 +166,46 @@ export function HooksMatrixView({
               />
             );
           })}
+          {projectColumns ? (
+            <ProjectColumnHeaders model={projectColumns} sortKey={sort.key} direction={sort.direction} onSort={requestSort} />
+          ) : null}
           <th className="matrix-table__th matrix-table__th--compact" aria-label="Harnesses">
             Harnesses
           </th>
           <MatrixSortableHeader
             label="Active"
             align="end"
-            active={hooksSortKeysEqual(sort.key, "coverage")}
+            active={matrixKeysEqual(sort.key, "coverage")}
             direction={sort.direction}
             onClick={() => requestSort("coverage")}
           />
         </tr>
       </thead>
       <tbody>
-        {sortedEntries.map((entry) => (
-          <HooksMatrixRow
-            key={entry.id}
-            entry={entry}
-            columns={displayColumns}
-            pendingHook={pendingHookKeys.has(entry.id)}
-            pendingPerHarnessKeys={pendingPerHarnessKeys}
-            checked={checkedIds.has(entry.id)}
-            onOpenDetail={onOpenDetail}
-            onToggleChecked={onToggleChecked}
-            onEnableHarness={onEnableHarness}
-            onDisableHarness={onDisableHarness}
-            onAdopt={onAdopt}
-            onToggleStar={onToggleStar}
-            copy={copy}
-          />
-        ))}
+        {arranged.map((row) => {
+          if (row.kind === "project") return projectColumns ? (
+            <ProjectOnlyMatrixRow key={`project:${row.entry.slug}`} model={projectColumns} entry={row.entry} harnessCount={displayColumns.length} />
+          ) : null;
+          const { entry } = row;
+          return (
+            <HooksMatrixRow
+              key={`user:${entry.id}`}
+              entry={entry}
+              projectColumns={projectColumns}
+              columns={displayColumns}
+              pendingHook={pendingHookKeys.has(entry.id)}
+              pendingPerHarnessKeys={pendingPerHarnessKeys}
+              checked={checkedIds.has(entry.id)}
+              onOpenDetail={onOpenDetail}
+              onToggleChecked={onToggleChecked}
+              onEnableHarness={onEnableHarness}
+              onDisableHarness={onDisableHarness}
+              onAdopt={onAdopt}
+              onToggleStar={onToggleStar}
+              copy={copy}
+            />
+          );
+        })}
       </tbody>
     </MatrixTable>
   );
@@ -183,6 +213,7 @@ export function HooksMatrixView({
 
 function HooksMatrixRow({
   entry,
+  projectColumns,
   columns,
   pendingHook,
   pendingPerHarnessKeys,
@@ -196,6 +227,7 @@ function HooksMatrixRow({
   copy,
 }: {
   entry: HookInventoryEntryDto;
+  projectColumns?: ProjectColumnsModel;
   columns: HookInventoryColumnDto[];
   pendingHook: boolean;
   pendingPerHarnessKeys: ReadonlySet<string>;
@@ -284,6 +316,7 @@ function HooksMatrixRow({
           </td>
         );
       })}
+      {projectColumns ? <ProjectColumnCells model={projectColumns} slug={entry.id} installable={false} /> : null}
       <td className="matrix-table__cell matrix-table__cell--compact">
         <HooksHarnessLogoStack bindings={entry.sightings} columns={columns} />
       </td>

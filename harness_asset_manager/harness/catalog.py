@@ -120,6 +120,7 @@ def supported_harness_ids() -> tuple[str, ...]:
 
 
 ProjectFamily = Literal["skills", "agents", "slash_commands", "configs"]
+ProjectObservedFamily = Literal["mcp", "hooks"]
 ProjectHarness = Literal["claude", "codex"]
 PreferenceKey = Literal["showTurnDuration", "spinnerTipsEnabled"]
 
@@ -141,6 +142,24 @@ PROJECT_CAPABILITIES = (
         "claude", "configs", ".claude/settings.json", ("showTurnDuration", "spinnerTipsEnabled")
     ),
     ProjectCapability("codex", "skills", ".agents/skills/{slug}"),
+)
+
+
+@dataclass(frozen=True)
+class ProjectObservedCapability:
+    harness: ProjectHarness
+    family: ProjectObservedFamily
+    relative_path: str
+    config_key: str
+
+
+# These capabilities are inventory-only; they do not authorize writes or recovery.
+PROJECT_OBSERVED_CAPABILITIES = (
+    ProjectObservedCapability("claude", "mcp", ".mcp.json", "mcpServers"),
+    ProjectObservedCapability("claude", "hooks", ".claude/settings.json", "hooks"),
+    ProjectObservedCapability("codex", "mcp", ".codex/config.toml", "mcp_servers"),
+    ProjectObservedCapability("codex", "hooks", ".codex/hooks.json", "hooks"),
+    ProjectObservedCapability("codex", "hooks", ".codex/config.toml", "hooks"),
 )
 
 

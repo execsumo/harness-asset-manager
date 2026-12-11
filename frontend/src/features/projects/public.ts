@@ -10,6 +10,7 @@ export {
   skillProjectSlug,
   useProjectColumns,
   type ArrangedRow,
+  type ProjectColumnFamily,
   type ProjectColumnsModel,
   type ProjectOnlyEntry,
   type ProjectSortKey,

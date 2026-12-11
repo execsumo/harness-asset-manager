@@ -12,13 +12,14 @@ from pydantic import (
     field_validator,
     with_config,
 )
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 from harness_asset_manager.application.projects.registry import RootStatus
 from harness_asset_manager.harness.catalog import (
     PreferenceKey,
     ProjectFamily,
     ProjectHarness,
+    ProjectObservedFamily,
 )
 
 ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -98,9 +99,17 @@ class ProjectTarget(ProjectModel):
     )
 
 
+class ProjectObservedTarget(ProjectModel):
+    harness: ProjectHarness
+    family: ProjectObservedFamily
+    pathTemplate: str
+    verification: Literal["pending"] = "pending"
+
+
 class ProjectRegistryResponse(ProjectModel):
     projects: list[ProjectRecord]
     targets: list[ProjectTarget]
+    observedTargets: list[ProjectObservedTarget] = Field(default_factory=list)
     transferWritesAvailable: StrictBool = Field(default_factory=bool)
     userImportWritesAvailable: StrictBool = Field(
         default_factory=bool, description="Create-only canonical User imports are enabled.",
@@ -188,6 +197,23 @@ class ProjectAssetsInventory(ProjectModel):
     items: list[ProjectAsset]
     recoveryRequired: bool
     issues: list[ProjectInventoryIssue] = Field(default_factory=list)
+
+
+@with_config(ConfigDict(extra="forbid"))
+class ProjectObservedAsset(TypedDict):
+    id: str
+    name: str
+    relativePath: str
+    description: NotRequired[str]
+
+
+class ProjectObservedInventory(ProjectModel):
+    scope: ProjectScope
+    harness: ProjectHarness
+    family: ProjectObservedFamily
+    items: list[ProjectObservedAsset]
+    recoveryRequired: bool
+    issues: list[ProjectInventoryIssue]
 
 
 class ProjectPreferencesInventory(ProjectModel):

@@ -123,6 +123,17 @@ _CLAUDE_MATCHERS = {
 }
 
 
+_CLAUDE_WRITE_MATCHERS = {
+    "shell": "Bash",
+    "file_read": "Read",
+    "file_write": "Edit|Write",
+    "mcp": "mcp__.*",
+    "web": "WebFetch",
+    "any": "*",
+}
+_CLAUDE_WRITE_EVENTS = {event: native for native, event in _CLAUDE_EVENTS.items()}
+
+
 class ClaudeCodeHooksMapper:
     """Mapper for Claude Code hooks under ~/.claude/settings.json."""
 
@@ -228,6 +239,28 @@ class ClaudeCodeHooksMapper:
                     )
         return entries
 
+    def observed_identity(
+        self, event: str, matcher: str | None, payload: Mapping[str, object], specs: Iterable[HookSpec],
+    ) -> str | None:
+        """Only link a project command to an unambiguous, behaviorally equivalent User spec."""
+        if payload.get("type") != "command":
+            return None
+        tagged = payload.get("id")
+        actual = {key: value for key, value in payload.items() if key != "id"}
+        candidates: set[str] = set()
+        for spec in specs:
+            if (tagged is not None and tagged != spec.id) or not self.representable(spec)[0]:
+                continue
+            if event != _CLAUDE_WRITE_EVENTS.get(spec.event, spec.event):
+                continue
+            if matcher != (_CLAUDE_WRITE_MATCHERS.get(spec.match) if spec.match else None):
+                continue
+            expected = self.spec_to_dict(spec)
+            expected.pop("id")
+            if actual == expected and all(type(actual[key]) is type(value) for key, value in expected.items()):
+                candidates.add(spec.id)
+        return next(iter(candidates)) if len(candidates) == 1 else None
+
     def enable_hook(self, document: dict[str, object], spec: HookSpec) -> None:
         if "hooks" not in document:
             document["hooks"] = {}
@@ -235,25 +268,8 @@ class ClaudeCodeHooksMapper:
         if not isinstance(hooks_subtree, dict):
             raise MutationError("The top-level 'hooks' key is not an object", status=409)
 
-        event_map = {
-            "pre_tool_use": "PreToolUse",
-            "post_tool_use": "PostToolUse",
-            "user_prompt_submit": "UserPromptSubmit",
-            "session_start": "SessionStart",
-            "stop": "Stop",
-            "pre_compact": "PreCompact",
-        }
-        native_event = event_map.get(spec.event, spec.event)
-
-        matcher_map = {
-            "shell": "Bash",
-            "file_read": "Read",
-            "file_write": "Edit|Write",
-            "mcp": "mcp__.*",
-            "web": "WebFetch",
-            "any": "*",
-        }
-        native_matcher = matcher_map.get(spec.match) if spec.match else None
+        native_event = _CLAUDE_WRITE_EVENTS.get(spec.event, spec.event)
+        native_matcher = _CLAUDE_WRITE_MATCHERS.get(spec.match) if spec.match else None
 
         if native_event not in hooks_subtree:
             hooks_subtree[native_event] = []

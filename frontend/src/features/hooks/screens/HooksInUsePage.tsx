@@ -12,6 +12,7 @@ import { HarnessFilterChip } from "../../../components/HarnessFilterChip";
 import { LoadingSpinner } from "../../../components/LoadingSpinner";
 import { PageHeader } from "../../../components/PageHeader";
 import { TagFilterBar } from "../../../components/tags/TagFilterBar";
+import { useProjectColumns } from "../../projects/public";
 import { useCommonCopy } from "../../../i18n";
 import { HooksMatrixView } from "../components/HooksMatrixView";
 import { HookDetailSheet } from "../components/detail/HookDetailSheet";
@@ -47,7 +48,7 @@ function isHooksStatusFilter(value: string | null): value is HooksStatusFilter {
 export default function HooksInUsePage() {
   const {
     status,
-    inventory,
+    inventory: userInventory,
     isInitialLoading,
     pendingHookKeys,
     pendingPerHarnessKeys,
@@ -61,6 +62,7 @@ export default function HooksInUsePage() {
     handlePromoteHook,
   } = useHooksManagementController();
 
+  const inventory = status === "ready" ? userInventory : null;
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = searchParams.get(DETAIL_PARAM);
   const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
@@ -156,8 +158,11 @@ export default function HooksInUsePage() {
   );
   const counts = useMemo(() => hooksStatusCounts(inventory), [inventory]);
   const hasData = (inventory?.entries.length ?? 0) > 0;
-  const isReady = status === "ready" && Boolean(inventory);
-  const filtersActive = search !== "" || statusFilter !== "all" || harnessParam != null || selectedTags.length > 0;
+  const projectColumns = useProjectColumns("hooks");
+  const userIds = useMemo(() => new Set((inventory?.entries ?? []).map((entry) => entry.id)), [inventory]);
+  const userFiltersActive = statusFilter !== "all" || harnessParam != null || selectedTags.length > 0;
+  const projectOnly = projectColumns.projectOnly(userIds, search, userFiltersActive);
+  const filtersActive = search !== "" || userFiltersActive;
 
   // Keep only currently visible rows selected as filters or inventory change.
   useEffect(() => {
@@ -324,7 +329,7 @@ export default function HooksInUsePage() {
             </button>
           }
         />
-        {hasData ? (
+        {hasData || projectColumns.columns.length > 0 ? (
           <>
             <FilterBar
               searchValue={search}
@@ -356,30 +361,32 @@ export default function HooksInUsePage() {
 
       {actionErrorMessage ? <ErrorBanner message={actionErrorMessage} onDismiss={clearActionError} /> : null}
 
+      {projectColumns.notices}
+      {status === "error" ? <ErrorBanner message={queryErrorMessage || copy.inUse.unableToLoad} /> : null}
       {isInitialLoading ? (
         <div className="panel-state">
           <LoadingSpinner size="md" label={copy.inUse.loading} />
         </div>
-      ) : status === "error" ? (
-        <div className="panel-state">{queryErrorMessage || copy.inUse.unableToLoad}</div>
-      ) : isReady && inventory ? (
-        entries.length > 0 ? (
-          <HooksMatrixView
-            entries={entries}
-            columns={inventory.columns}
-            pendingHookKeys={pendingHookKeys}
-            pendingPerHarnessKeys={pendingPerHarnessKeys}
-            checkedIds={selectedIds}
-            onOpenDetail={setDetailId}
-            onToggleChecked={toggleSelected}
-            onEnableHarness={(id, harness) => void handleToggleHarness(id, harness, false)}
-            onDisableHarness={(id, harness) => void handleToggleHarness(id, harness, true)}
-            onAdopt={(id) => void handlePromoteHook(id)}
-            onToggleStar={handleToggleStar}
-            starredFilterActive={starredFilterActive}
-            onToggleStarredFilter={onToggleStarredFilter}
-          />
-        ) : hasData ? (
+      ) : entries.length > 0 || projectOnly.length > 0 ? (
+        <HooksMatrixView
+          projectColumns={projectColumns}
+          projectOnly={projectOnly}
+          entries={entries}
+          columns={inventory?.columns ?? []}
+          pendingHookKeys={pendingHookKeys}
+          pendingPerHarnessKeys={pendingPerHarnessKeys}
+          checkedIds={selectedIds}
+          onOpenDetail={setDetailId}
+          onToggleChecked={toggleSelected}
+          onEnableHarness={(id, harness) => void handleToggleHarness(id, harness, false)}
+          onDisableHarness={(id, harness) => void handleToggleHarness(id, harness, true)}
+          onAdopt={(id) => void handlePromoteHook(id)}
+          onToggleStar={handleToggleStar}
+          starredFilterActive={starredFilterActive}
+          onToggleStarredFilter={onToggleStarredFilter}
+        />
+      ) : inventory ? (
+        hasData || (filtersActive && projectColumns.columns.length > 0) ? (
           <div className="empty-panel">
             <h3 className="empty-panel__title">
               {statusFilter === "untracked" ? "No hooks need review" : common.status.noMatches}
@@ -450,6 +457,7 @@ export default function HooksInUsePage() {
         onSubmit={handleCreateHookSubmit}
       />
 
+      {projectColumns.overlay}
       <ConfirmActionDialog
         open={confirmUninstallId !== null}
         title={copy.inUse.uninstall.title(confirmUninstallId ?? "")}

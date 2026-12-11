@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -76,6 +76,35 @@ function renderRoutes(route: string) {
   );
 }
 
+const projectId = "00000000-0000-4000-8000-00000000000a";
+const projectRoot = "/example/project-a";
+
+function mockProjectInventory(inventory: ReturnType<typeof mixedHooksInventoryFixture> | Error = mixedHooksInventoryFixture()) {
+  fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+    switch (String(input)) {
+      case "/api/hooks":
+        if (inventory instanceof Error) throw inventory;
+        return okJson(inventory);
+      case "/api/projects": return okJson({
+        projects: [{ id: projectId, root: projectRoot, name: "Project A", enabledHarnesses: ["claude"], rootStatus: "available" }],
+        targets: [],
+        observedTargets: [{ harness: "claude", family: "hooks", pathTemplate: ".claude/settings.json", verification: "pending" }],
+        transferWritesAvailable: true,
+        userImportWritesAvailable: true,
+      });
+      case `/api/projects/${projectId}/inventory/claude/hooks`: return okJson({
+        scope: { kind: "project", projectId }, harness: "claude", family: "hooks", recoveryRequired: false,
+        issues: [{ relativePath: ".claude/settings.local.json", reason: "Unable to read hook settings" }],
+        items: [
+          { id: "managed-hook", name: "Project alias", relativePath: ".claude/settings.json" },
+          { id: "project-hook-id", name: "Project-only hook", relativePath: ".claude/settings.json" },
+        ],
+      });
+      default: throw new Error(`Unhandled URL ${String(input)}`);
+    }
+  });
+}
+
 describe("Hooks unified inventory page", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", fetchMock);
@@ -84,6 +113,67 @@ describe("Hooks unified inventory page", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     fetchMock.mockReset();
+  });
+
+  it("matches by hook ID and hides project-only rows under the review filter", async () => {
+    mockProjectInventory();
+    renderPage("/hooks");
+
+    const table = within(await screen.findByRole("table", { name: "Hooks harness matrix" }));
+    const copy = await table.findByRole("button", { name: /^Open Project alias in Project A/ });
+    expect(within(copy.closest("tr")!).getByRole("checkbox", { name: "Select Managed Hook" })).toBeInTheDocument();
+    expect(table.getByRole("button", { name: "Project-only hook" })).toBeInTheDocument();
+    expect(table.queryByRole("button", { name: "Project alias" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter: All" }));
+    fireEvent.click(screen.getByRole("button", { name: /needs review/i }));
+    expect(await table.findByRole("checkbox", { name: "Select Pre-Commit Check" })).toBeInTheDocument();
+    expect(table.queryByRole("button", { name: "Project-only hook" })).not.toBeInTheDocument();
+    expect(table.queryByRole("checkbox", { name: "Select Managed Hook" })).not.toBeInTheDocument();
+  });
+
+  it("renders a searchable, read-only project matrix when User inventory is empty", async () => {
+    mockProjectInventory(emptyInventoryFixture());
+    renderPage("/hooks");
+
+    const onlyHook = await screen.findByRole("button", { name: "Project-only hook" });
+    const row = within(onlyHook.closest("tr")!);
+    expect(row.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Select all visible hooks" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(screen.getByRole("list", { name: "Project notices" })).getByText("Project A: 1 path was skipped.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "No hooks in use yet" })).not.toBeInTheDocument();
+    onlyHook.focus();
+    fireEvent.click(onlyHook);
+    const detail = within(await screen.findByRole("dialog"));
+    expect(detail.getByText(".claude/settings.json", { exact: false })).toBeInTheDocument();
+    expect(detail.queryByRole("button", { name: /import|adopt|install|save/i })).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(onlyHook).toHaveFocus();
+
+    const search = screen.getByPlaceholderText("Search by ID, event or command...");
+    fireEvent.change(search, { target: { value: "Project-only hook" } });
+    expect(screen.getByRole("button", { name: "Project-only hook" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Project alias" })).not.toBeInTheDocument();
+  });
+
+  it("shows the User inventory error and keeps available project hooks searchable and read-only", async () => {
+    mockProjectInventory(new Error("Unable to read User hooks"));
+    renderPage("/hooks");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unable to read User hooks");
+    const table = within(await screen.findByRole("table", { name: "Hooks harness matrix" }));
+    const alias = await table.findByRole("button", { name: "Project alias" });
+    expect(within(alias.closest("tr")!).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(table.getByRole("button", { name: "Sort by Project A" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("searchbox", { name: /search hooks/i }), { target: { value: "Project-only hook" } });
+    expect(table.getByRole("button", { name: "Project-only hook" })).toBeInTheDocument();
+    expect(table.queryByRole("button", { name: "Project alias" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Filter: All" }));
+    fireEvent.click(screen.getByRole("button", { name: /needs review/i }));
+    expect(screen.queryByRole("table", { name: "Hooks harness matrix" })).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Unable to read User hooks");
   });
 
   it("renders empty state when no hooks need review", async () => {
