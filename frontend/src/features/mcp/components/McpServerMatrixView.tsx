@@ -10,6 +10,10 @@ import {
   MatrixTable,
 } from "../../../components/matrix";
 import { UiTooltip } from "../../../components/ui/UiTooltip";
+import {
+  arrangeMatrixRows, isProjectSortKey, projectMatrixMinWidth, ProjectColumnCells, ProjectColumnHeaders, ProjectOnlyMatrixRow,
+  type ProjectColumnsModel, type ProjectOnlyEntry, type ProjectSortKey,
+} from "../../projects/public";
 import type {
   McpIdentityGroupDto,
   McpInventoryColumnDto,
@@ -29,6 +33,8 @@ import {
 import { McpHarnessLogoStack } from "./McpHarnessLogoStack";
 
 interface McpServerMatrixViewProps {
+  projectColumns?: ProjectColumnsModel;
+  projectOnly?: readonly ProjectOnlyEntry[];
   entries: McpInventoryEntryDto[];
   columns: McpInventoryColumnDto[];
   pendingServerKeys: ReadonlySet<string>;
@@ -49,9 +55,19 @@ interface McpServerMatrixViewProps {
   onToggleStarredFilter?: () => void;
 }
 
-const INITIAL_SORT: McpSortState = { key: "name", direction: "asc" };
+type MatrixSortKey = McpSortKey | ProjectSortKey;
+type MatrixSortState = { key: MatrixSortKey; direction: McpSortState["direction"] };
+
+function matrixKeysEqual(a: MatrixSortKey, b: MatrixSortKey): boolean {
+  if (isProjectSortKey(a)) return isProjectSortKey(b) && a.project === b.project;
+  return !isProjectSortKey(b) && mcpSortKeysEqual(a, b);
+}
+
+const INITIAL_SORT: MatrixSortState = { key: "name", direction: "asc" };
 
 export function McpServerMatrixView({
+  projectColumns,
+  projectOnly = [],
   entries,
   columns,
   pendingServerKeys,
@@ -73,11 +89,14 @@ export function McpServerMatrixView({
 }: McpServerMatrixViewProps) {
   const copy = useMcpCopy();
   const displayColumns = matrixColumns({ columns });
-  const [sort, setSort] = useState<McpSortState>(INITIAL_SORT);
+  const [sort, setSort] = useState<MatrixSortState>(INITIAL_SORT);
   const sortedEntries = useMemo(
-    () => sortMcpRows(entries, columns, sort, copy),
+    () => isProjectSortKey(sort.key) ? entries : sortMcpRows(entries, columns, { key: sort.key, direction: sort.direction }, copy),
     [entries, columns, sort, copy],
   );
+  const arranged = projectColumns
+    ? arrangeMatrixRows(sortedEntries, (entry) => entry.displayName || entry.name, (entry) => entry.name, projectOnly, sort, projectColumns)
+    : sortedEntries.map((entry) => ({ kind: "user" as const, entry }));
 
   const isAdoptPending = (name: string) =>
     Boolean(
@@ -113,9 +132,9 @@ export function McpServerMatrixView({
     }
   };
 
-  const requestSort = (key: McpSortKey) => {
+  const requestSort = (key: MatrixSortKey) => {
     setSort((current) => {
-      if (mcpSortKeysEqual(current.key, key)) {
+      if (matrixKeysEqual(current.key, key)) {
         return { key, direction: current.direction === "asc" ? "desc" : "asc" };
       }
       return { key, direction: "asc" };
@@ -125,6 +144,7 @@ export function McpServerMatrixView({
   return (
     <MatrixTable
       ariaLabel={copy.detail.matrix.ariaLabel}
+      minWidth={projectMatrixMinWidth(projectColumns, displayColumns.length, 272)}
       harnessColumnWidth="52px"
       compactColumnWidth="140px"
       coverageColumnWidth="132px"
@@ -142,7 +162,7 @@ export function McpServerMatrixView({
           <MatrixSortableHeader
             label={copy.detail.matrix.serverColumn}
             align="identity"
-            active={mcpSortKeysEqual(sort.key, "name")}
+            active={matrixKeysEqual(sort.key, "name")}
             direction={sort.direction}
             onClick={() => requestSort("name")}
           />
@@ -167,7 +187,7 @@ export function McpServerMatrixView({
                 key={column.harness}
                 label={column.label}
                 align="harness"
-                active={mcpSortKeysEqual(sort.key, key)}
+                active={matrixKeysEqual(sort.key, key)}
                 direction={sort.direction}
                 logoOnly
                 leading={
@@ -182,20 +202,27 @@ export function McpServerMatrixView({
               />
             );
           })}
+          {projectColumns ? (
+            <ProjectColumnHeaders model={projectColumns} sortKey={sort.key} direction={sort.direction} onSort={requestSort} />
+          ) : null}
           <th className="matrix-table__th matrix-table__th--compact" aria-label={copy.detail.matrix.harnessesColumn}>
             {copy.detail.matrix.harnessesColumn}
           </th>
           <MatrixSortableHeader
             label={copy.detail.matrix.enabledColumn}
             align="end"
-            active={mcpSortKeysEqual(sort.key, "coverage")}
+            active={matrixKeysEqual(sort.key, "coverage")}
             direction={sort.direction}
             onClick={() => requestSort("coverage")}
           />
         </tr>
       </thead>
       <tbody>
-        {sortedEntries.map((entry) => {
+        {arranged.map((row) => {
+          if (row.kind === "project") return projectColumns ? (
+            <ProjectOnlyMatrixRow key={`project:${row.entry.slug}`} model={projectColumns} entry={row.entry} harnessCount={displayColumns.length} />
+          ) : null;
+          const { entry } = row;
           const isUntracked = entry.kind === "unmanaged";
           const group = groupsByName?.get(entry.name);
           const isChecked = isUntracked
@@ -203,8 +230,9 @@ export function McpServerMatrixView({
             : checkedNames.has(entry.name);
           return (
             <McpMatrixRow
-              key={entry.name}
+              key={`user:${entry.name}`}
               entry={entry}
+              projectColumns={projectColumns}
               columns={displayColumns}
               pendingServer={pendingServerKeys.has(entry.name)}
               pendingAdopt={isAdoptPending(entry.name)}
@@ -229,6 +257,7 @@ export function McpServerMatrixView({
 
 function McpMatrixRow({
   entry,
+  projectColumns,
   columns,
   pendingServer,
   pendingAdopt,
@@ -245,6 +274,7 @@ function McpMatrixRow({
   copy,
 }: {
   entry: McpInventoryEntryDto;
+  projectColumns?: ProjectColumnsModel;
   columns: McpInventoryColumnDto[];
   pendingServer: boolean;
   pendingAdopt: boolean;
@@ -344,6 +374,7 @@ function McpMatrixRow({
           </td>
         );
       })}
+      {projectColumns ? <ProjectColumnCells model={projectColumns} slug={entry.name} installable={false} /> : null}
       <td className="matrix-table__cell matrix-table__cell--compact">
         <McpHarnessLogoStack bindings={entry.sightings} columns={columns} />
       </td>

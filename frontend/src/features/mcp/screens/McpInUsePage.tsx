@@ -17,6 +17,7 @@ import { HarnessFilterChip } from "../../../components/HarnessFilterChip";
 import { LoadingSpinner } from "../../../components/LoadingSpinner";
 import { PageHeader } from "../../../components/PageHeader";
 import { TagFilterBar } from "../../../components/tags/TagFilterBar";
+import { useProjectColumns } from "../../projects/public";
 import { McpServerDetailSheet } from "../components/detail/McpServerDetailSheet";
 import { McpNeedsReviewDetailSheet } from "../components/detail/McpNeedsReviewDetailSheet";
 import {
@@ -209,7 +210,11 @@ export default function McpInUsePage() {
   const hasData = (inventory?.entries.length ?? 0) > 0;
   const isReady = status === "ready" && Boolean(inventory);
   const isReviewView = statusFilter === "untracked";
-  const filtersActive = search !== "" || statusFilter !== "all" || harnessParam != null || selectedTags.length > 0;
+  const projectColumns = useProjectColumns("mcp");
+  const userIds = useMemo(() => new Set((inventory?.entries ?? []).map((entry) => entry.name)), [inventory]);
+  const userFiltersActive = statusFilter !== "all" || harnessParam != null || selectedTags.length > 0;
+  const projectOnly = projectColumns.projectOnly(userIds, search, userFiltersActive);
+  const filtersActive = search !== "" || userFiltersActive;
 
   const inventoryIssueMessage = inventory?.issues?.length
     ? copy.inUse.inventoryIssue(inventory.issues.length)
@@ -579,7 +584,7 @@ export default function McpInUsePage() {
             </>
           }
         />
-        {hasData ? (
+        {hasData || projectColumns.columns.length > 0 ? (
           <>
             <FilterBar
               searchValue={search}
@@ -610,6 +615,7 @@ export default function McpInUsePage() {
       ) : null}
       {inventoryIssueMessage ? <ErrorBanner message={inventoryIssueMessage} /> : null}
 
+      {projectColumns.notices}
       {isInitialLoading ? (
         <div className="panel-state">
           <LoadingSpinner size="md" label={copy.inUse.loading} />
@@ -617,8 +623,10 @@ export default function McpInUsePage() {
       ) : status === "error" ? (
         <div className="panel-state">{queryErrorMessage || copy.inUse.unableToLoad}</div>
       ) : isReady && inventory ? (
-        entries.length > 0 ? (
+        entries.length > 0 || projectOnly.length > 0 ? (
           <McpServerMatrixView
+            projectColumns={projectColumns}
+            projectOnly={projectOnly}
             entries={entries}
             columns={inventory.columns}
             pendingServerKeys={pendingServerKeys}
@@ -640,7 +648,7 @@ export default function McpInUsePage() {
             starredFilterActive={starredFilterActive}
             onToggleStarredFilter={onToggleStarredFilter}
           />
-        ) : hasData ? (
+        ) : hasData || (filtersActive && projectColumns.columns.length > 0) ? (
           <div className="empty-panel">
             <h3 className="empty-panel__title">
               {isReviewView ? "No MCP configs need review" : common.status.noMatches}
@@ -796,6 +804,7 @@ export default function McpInUsePage() {
         }}
       />
 
+      {projectColumns.overlay}
       <ConfirmActionDialog
         open={confirmUninstallName !== null}
         title={copy.inUse.uninstall.title(uninstallDisplayName(inventory, confirmUninstallName, copy.inUse.uninstall.fallbackName))}

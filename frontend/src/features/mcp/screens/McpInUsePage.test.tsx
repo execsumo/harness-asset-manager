@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { okJson } from "../../../test/fetch";
@@ -268,6 +268,32 @@ function renderPage(route = "/mcp") {
   return renderWithAppProviders(<McpInUsePage />, { route });
 }
 
+const projectId = "00000000-0000-4000-8000-00000000000a";
+const projectRoot = "/example/project-a";
+
+function mockProjectInventory(inventory = inventoryFixture()) {
+  fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+    switch (String(input)) {
+      case "/api/mcp/servers?include_archived=true": return okJson(inventory);
+      case "/api/projects": return okJson({
+        projects: [{ id: projectId, root: projectRoot, name: "Project A", enabledHarnesses: ["claude"], rootStatus: "available" }],
+        targets: [],
+        observedTargets: [{ harness: "claude", family: "mcp", pathTemplate: ".mcp.json", verification: "pending" }],
+        transferWritesAvailable: true,
+        userImportWritesAvailable: true,
+      });
+      case `/api/projects/${projectId}/inventory/claude/mcp`: return okJson({
+        scope: { kind: "project", projectId }, harness: "claude", family: "mcp", recoveryRequired: false, issues: [],
+        items: [
+          { id: "exa", name: "Project Alias", relativePath: ".mcp.json" },
+          { id: "EXA", name: "Project Docs", relativePath: ".mcp.json" },
+        ],
+      });
+      default: throw new Error(`Unhandled URL ${String(input)}`);
+    }
+  });
+}
+
 describe("McpInUsePage", () => {
   beforeEach(() => {
     storage = new Map();
@@ -288,6 +314,38 @@ describe("McpInUsePage", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     fetchMock.mockReset();
+  });
+
+  it("matches project copies by exact server name and keeps selection User-only", async () => {
+    mockProjectInventory();
+    renderPage();
+
+    const table = within(await screen.findByRole("table", { name: "MCP server harness matrix" }));
+    const matchedCopy = await table.findByRole("button", { name: /^Open Project Alias in Project A/ });
+    const matchedRow = within(matchedCopy.closest("tr")!);
+    expect(matchedRow.getByRole("button", { name: "Open detail for Exa Search" })).toBeInTheDocument();
+    const projectRow = within(table.getByRole("button", { name: "Project Docs" }).closest("tr")!);
+    expect(projectRow.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(projectRow.queryByRole("button", { name: /adopt|install|import/i })).not.toBeInTheDocument();
+    expect(table.queryByRole("button", { name: /create.*Project A/i })).not.toBeInTheDocument();
+
+    const sort = table.getByRole("button", { name: "Sort by Project A" });
+    fireEvent.click(sort);
+    expect(table.getAllByRole("row")[1]).toBe(matchedCopy.closest("tr"));
+    fireEvent.click(sort);
+    expect(within(table.getAllByRole("row")[1]).getByRole("button", { name: "Open detail for Context7" })).toBeInTheDocument();
+
+    fireEvent.click(table.getByRole("checkbox", { name: "Select all visible MCP servers" }));
+    expect(matchedRow.getByRole("checkbox")).toBeChecked();
+    expect(projectRow.queryByRole("checkbox")).not.toBeInTheDocument();
+
+    const search = screen.getByPlaceholderText("Search by name or transport...");
+    fireEvent.change(search, { target: { value: "Project Docs" } });
+    expect(screen.getByRole("button", { name: "Project Docs" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open detail for Exa Search" })).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "Project Alias" } });
+    expect(screen.queryByRole("table", { name: "MCP server harness matrix" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Project Alias" })).not.toBeInTheDocument();
   });
 
   it("renders an empty state with a marketplace CTA when no servers are in use", async () => {
