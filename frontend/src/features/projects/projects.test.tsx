@@ -529,6 +529,7 @@ describe("project column writes", () => {
     expect(writes).not.toHaveBeenCalled();
     fireEvent.click(dialog.getByRole("button", { name: "Adopt 3 assets" }));
     expect(await dialog.findByText(/Adopted 1 asset into your User library\. 2 could not be adopted\./)).toBeVisible();
+    expect(dialog.getByRole("status")).toHaveFocus();
     expect(dialog.getByText("Destination already occupied")).toBeVisible();
     expect(dialog.getByText("Shared parent changed")).toBeVisible();
     expect(writes.mock.calls.map(([path]) => path)).toEqual([

@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { errorMessage } from "../../api/http";
@@ -98,6 +98,14 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
   const running = useRef<AbortController>(null);
   const applying = useRef(false);
   const statusRef = useRef<HTMLParagraphElement>(null);
+  const statusFocusPending = useRef(false);
+  // The banner is committed after the async batch settles, so focus it once it is in the DOM.
+  useEffect(() => {
+    if (banner && statusFocusPending.current) {
+      statusFocusPending.current = false;
+      statusRef.current?.focus();
+    }
+  }, [banner]);
   const batchCount = Math.ceil(drafts.length / BATCH_SIZE);
   const activeBatch = Math.min(batch, Math.max(0, batchCount - 1));
   const current = drafts.slice(activeBatch * BATCH_SIZE, (activeBatch + 1) * BATCH_SIZE);
@@ -232,7 +240,7 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
               : `Could not adopt ${failures.length} ${failures.length === 1 ? "asset" : "assets"}.`,
           });
         }
-        queueMicrotask(() => statusRef.current?.focus());
+        statusFocusPending.current = true;
       }
     } finally {
       running.current = null;
