@@ -48,7 +48,7 @@ export interface ProjectColumn {
   project: Project;
   /** Family targets enabled for this project. */
   targets: (ProjectTarget | ProjectObservedTarget)[];
-  status: "ready" | "loading" | "unavailable";
+  status: "ready" | "loading" | "unavailable" | "incomplete";
   reason?: string;
 }
 
@@ -170,6 +170,7 @@ export function useProjectColumns(
   const index = new Map<string, Map<string, ProjectColumnCopy[]>>();
   const notices: ReactNode[] = [];
   const loading = new Set<string>();
+  const incomplete = new Set<string>();
   locators.forEach(({ project, target }, position) => {
     const query = queries[position];
     if (query.isPending) {
@@ -177,6 +178,7 @@ export function useProjectColumns(
       return;
     }
     if (query.isError || !query.data || query.data.family === "configs") {
+      if (observed) incomplete.add(project.id);
       notices.push(
         <li key={`${project.id}:${target.harness}:error`} className="project-notice">
           <span>{isProjectRemote(query.error) ? copy.notices.unavailable(project.name, "available only when connected locally")
@@ -196,6 +198,7 @@ export function useProjectColumns(
       );
     }
     if (inventory.issues?.length) {
+      if (observed) incomplete.add(project.id);
       notices.push(
         <li key={`${project.id}:${target.harness}:issues`} className="project-notice">
           <details>
@@ -238,7 +241,8 @@ export function useProjectColumns(
 
   const columns: ProjectColumn[] = plan.map(({ project, targets }) => ({
     project, targets,
-    status: project.rootStatus !== "available" ? "unavailable" : loading.has(project.id) ? "loading" : "ready",
+    status: project.rootStatus !== "available" ? "unavailable" : loading.has(project.id) ? "loading"
+      : incomplete.has(project.id) ? "incomplete" : "ready",
     reason: project.rootStatus !== "available" ? projectRootLabels[project.rootStatus] : undefined,
   }));
 
@@ -584,6 +588,16 @@ function ProjectCell({ model, column, slug, name, installable }: {
 
   if (column.status === "loading") {
     return <span className="matrix-harness-target" data-state="empty" role="img" aria-label={copy.columns.loading(project.name)}>…</span>;
+  }
+
+  if (isObservedProjectFamily(model.family) && (column.status === "unavailable" || column.status === "incomplete")) {
+    const unknown = copy.columns.unknownPresence(name, project.name);
+    const label = column.reason ? `${unknown}. ${copy.columns.unavailable(project.name, column.reason)}` : unknown;
+    return (
+      <UiTooltip content={label}>
+        <span className="matrix-harness-target" data-state="empty" role="img" aria-label={label}>?</span>
+      </UiTooltip>
+    );
   }
 
   // Only a project with a loaded, recovery-free inventory for this family can take an install.

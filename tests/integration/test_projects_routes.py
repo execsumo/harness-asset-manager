@@ -201,6 +201,7 @@ class ProjectRoutesTests(unittest.IsolatedAsyncioTestCase):
             (root / ".codex/config.toml").write_text(
                 '[mcp_servers."Mixed_Name"]\ncommand="codex-private-command"\n'
                 '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype="command"\ncommand="codex-private-stop"\n'
+                '[[hooks.Stop.hooks]]\ntype="command"\ncommand="codex-private-other-stop"\n'
             )
             (root / ".codex/hooks.json").write_text(json.dumps({"hooks": {"Stop": [{"hooks": [
                 {"type": "command", "command": "codex-private-stop"},
@@ -237,13 +238,16 @@ class ProjectRoutesTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len({item["id"] for item in opaque}), 3)
             self.assertEqual((await get(f"{base}/inventory/codex/mcp"))["items"][0]["id"], "Mixed_Name")
             codex_hooks = await get(f"{base}/inventory/codex/hooks")
-            self.assertEqual({item["name"] for item in codex_hooks["items"]}, {"Stop · 1", "SessionStart · 1"})
+            by_name = {item["name"]: item for item in codex_hooks["items"]}
+            self.assertEqual(len(codex_hooks["items"]), 3)
+            self.assertEqual(set(by_name), {"Stop · 1", "Stop · 2", "SessionStart · 1"})
+            self.assertEqual(by_name["Stop · 1"]["relativePath"], ".codex/hooks.json")
+            self.assertEqual(by_name["Stop · 2"]["relativePath"], ".codex/config.toml")
             (root / ".codex/hooks.json").rename(root / ".codex/hooks.disabled.json")
             inline = await get(f"{base}/inventory/codex/hooks")
-            self.assertEqual(inline["items"], [{
-                **next(item for item in codex_hooks["items"] if item["name"] == "Stop · 1"),
-                "relativePath": ".codex/config.toml",
-            }])
+            self.assertCountEqual(inline["items"], [
+                {**by_name["Stop · 1"], "relativePath": ".codex/config.toml"}, by_name["Stop · 2"],
+            ])
             (root / ".codex/hooks.disabled.json").rename(root / ".codex/hooks.json")
             remote = await asgi_request(
                 app, "GET", f"{base}/inventory/claude/hooks", client=("192.0.2.10", 50000),

@@ -73,6 +73,13 @@ export const projectKeys = {
     [...projectKeys.checkout(scope.projectId), "edit", harness, family, slug ?? null] as const,
 };
 
+export function isProjectInventoryKeyForFamily(key: readonly unknown[], family: ProjectFamily): boolean {
+  const [root, scope, projectId, kind, harness, queryFamily] = key;
+  return key.length === 6 && root === projectKeys.all[0] && scope === "checkout"
+    && typeof projectId === "string" && kind === "inventory" && (harness === "claude" || harness === "codex")
+    && queryFamily === family;
+}
+
 export const projectFamilies = {
   skills: { segment: "skills", label: "Skills" },
   agents: { segment: "agents", label: "Agents" },

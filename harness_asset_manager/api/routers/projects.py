@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 from pathlib import PurePosixPath
 from typing import cast
@@ -350,6 +351,7 @@ def _observed_inventory(
     if harness not in project.enabled_harnesses:
         raise MutationError("That harness is disabled for this project.", 422)
     items: dict[str, ProjectObservedAsset] = {}
+    counts: Counter[str] = Counter()
     issues: list[ProjectInventoryIssue] = []
     with registry.open_registered_checkout(project) as root_fd:
         recovery_required = _inventory_recovery_required(container, project)
@@ -359,7 +361,14 @@ def _observed_inventory(
             if result.issue is not None:
                 issues.append(ProjectInventoryIssue(relativePath=target.relative_path, reason=result.issue))
             for item in result.items:
-                items.setdefault(item.id, ProjectObservedAsset(id=item.id, name=item.name, relativePath=target.relative_path))
+                if item.id in items:
+                    continue
+                name = item.name
+                # Number safe fallback labels across both Codex sources, after deduplicating identities.
+                if item.numbered:
+                    counts[name] += 1
+                    name = f"{name} · {counts[name]}"
+                items[item.id] = ProjectObservedAsset(id=item.id, name=name, relativePath=target.relative_path)
     return ProjectObservedInventory(
         scope=scope, harness=harness, family=family, items=[items[key] for key in sorted(items)],
         recoveryRequired=recovery_required, issues=issues,

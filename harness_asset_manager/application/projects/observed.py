@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tomllib
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -41,6 +41,7 @@ _HOOK_EVENTS = frozenset({
 class ObservedIdentity:
     id: str
     name: str
+    numbered: bool = False
 
 
 @dataclass(frozen=True)
@@ -96,7 +97,6 @@ def _observe_hooks(
 ) -> Observation:
     mapper = ClaudeCodeHooksMapper() if target.harness == "claude" else CodexHooksMapper()
     items: dict[str, ObservedIdentity] = {}
-    counts: Counter[str] = Counter()
     specs_by_command: dict[str, list[HookSpec]] = defaultdict(list)
     for spec in specs:
         specs_by_command[spec.command].append(spec)
@@ -137,6 +137,5 @@ def _observe_hooks(
                 asset_id = "project-hook:" + hashlib.sha256(identity.encode("ascii")).hexdigest()
                 if asset_id not in items:
                     label = event if event in _HOOK_EVENTS else "Project hook"
-                    counts[label] += 1
-                    items[asset_id] = ObservedIdentity(asset_id, f"{label} · {counts[label]}")
+                    items[asset_id] = ObservedIdentity(asset_id, label, numbered=True)
     return Observation(tuple(items.values()), "Some hook declarations have an invalid shape." if invalid else None)

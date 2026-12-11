@@ -2,9 +2,10 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { okJson } from "../../test/fetch";
+import { errorJson, okJson } from "../../test/fetch";
 import { renderWithAppProviders } from "../../test/render";
-import { projectFamilyFromSegment, type ProjectObservedInventory, type ProjectRegistry } from "./model";
+import { useUnmanageHookMutation } from "../hooks/api/management-queries";
+import { projectFamilyFromSegment, projectKeys, type ProjectObservedInventory, type ProjectRegistry } from "./model";
 import {
   arrangeMatrixRows, ProjectColumnCells, ProjectColumnHeaders, ProjectOnlyMatrixRow,
   useProjectColumns, type ProjectColumnFamily, type ProjectSortKey,
@@ -47,7 +48,10 @@ function Matrix({ family, search = "", includeUser = false }: {
   </>;
 }
 
-function load(family: ProjectObservedInventory["family"], override?: Partial<ProjectObservedInventory>) {
+function load(family: ProjectObservedInventory["family"], override?: Partial<ProjectObservedInventory>, {
+  missingAlpha = false, failAlpha = false, allowUnmanage = false,
+} = {}) {
+  let unmanaged = false;
   const registry = {
     projects, targets: [], transferWritesAvailable: true, userImportWritesAvailable: true,
     observedTargets: (family === "hooks" ? [".codex/hooks.json", ".codex/config.toml"] : [".codex/config.toml"])
@@ -55,22 +59,80 @@ function load(family: ProjectObservedInventory["family"], override?: Partial<Pro
   } satisfies ProjectRegistry;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
-    if (path === "/api/projects") return okJson(registry);
+    if (path === "/api/projects") return okJson({ ...registry, projects: projects.map((project) => (
+      missingAlpha && project.id === "alpha" ? { ...project, rootStatus: "missing" } : project
+    )) });
+    if (allowUnmanage && path === `/api/hooks/${encodeURIComponent(sharedId)}/unmanage` && init?.method === "POST") {
+      unmanaged = true;
+      return okJson({ ok: true });
+    }
     const match = /^\/api\/projects\/(alpha|beta)\/inventory\/codex\/(hooks|mcp)$/.exec(path);
     if (!match || (init?.method ?? "GET") !== "GET") throw new Error(`Unexpected request ${path}`);
     const id = match[1];
+    if (failAlpha && id === "alpha") return errorJson("Could not read project inventory");
+    const items = id === "alpha" ? alphaItems : betaItems;
     return okJson({ scope: { kind: "project", projectId: id }, harness: "codex", family,
-      items: id === "alpha" ? alphaItems : betaItems, recoveryRequired: false, issues: [], ...override });
+      items: unmanaged ? items.map((item) => item.id === sharedId
+        ? { ...item, id: "project-hook:fallback", name: "Stop · 1" } : item) : items,
+      recoveryRequired: false, issues: [], ...override });
   });
-  vi.stubGlobal("fetch", fetchMock);
+  vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock);
   return fetchMock;
 }
 
 const matrixRows = () => within(screen.getByRole("table")).getAllByRole("row").slice(1);
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => vi.restoreAllMocks());
 
 describe("read-only project matrix", () => {
+  it("refreshes scoped project inventories when a User hook loses its managed identity", async () => {
+    load("hooks", undefined, { allowUnmanage: true });
+    function UnmanageHook() {
+      const mutation = useUnmanageHookMutation();
+      return <button type="button" onClick={() => mutation.mutate(sharedId)}>Unmanage User hook</button>;
+    }
+    const { queryClient } = renderWithAppProviders(<><UnmanageHook /><Matrix family="hooks" includeUser /></>);
+    const scope = { kind: "project", projectId: "inactive" } as const;
+    const hookKey = projectKeys.inventory({ scope, harness: "claude", family: "hooks" });
+    const mcpKey = projectKeys.inventory({ scope, harness: "claude", family: "mcp" });
+    const editKey = projectKeys.edit({ scope, harness: "claude", family: "skills" }, "hooks");
+    for (const key of [hookKey, mcpKey, editKey]) queryClient.setQueryData(key, {});
+    const linked = await screen.findByRole("button", { name: "Open Alpha Hook in Alpha (Codex CLI)" });
+    expect(linked.closest("tr")).toHaveTextContent("User Hook");
+
+    fireEvent.click(screen.getByRole("button", { name: "Unmanage User hook" }));
+
+    const [alpha, beta] = await Promise.all(["Alpha", "Beta"].map((project) =>
+      screen.findByRole("button", { name: `Open Stop · 1 in ${project} (Codex CLI)` })));
+    expect(alpha.closest("tr")).toBe(beta.closest("tr"));
+    expect(alpha.closest("tr")).not.toHaveTextContent("User Hook");
+    expect(queryClient.getQueryState(hookKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(mcpKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(editKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(projectKeys.registry)?.isInvalidated).toBe(false);
+  });
+
+  it.each([
+    { missingAlpha: true },
+    { failAlpha: true },
+    {},
+  ])("distinguishes unknown presence from verified absence (%j)", async (options) => {
+    load("hooks", options.missingAlpha || options.failAlpha ? undefined : {
+      issues: [{ relativePath: ".codex/config.toml", reason: "Invalid configuration" }],
+    }, options);
+    renderWithAppProviders(<Matrix family="hooks" includeUser />);
+    const alpha = await screen.findAllByRole("img", { name: /^Could not verify whether .+ is in Alpha/ });
+    expect(alpha[0]).toHaveTextContent("?");
+    expect(screen.queryByRole("img", { name: /^User Only is not in Alpha/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Open Alpha Hook in Beta (Codex CLI)" })).toBeVisible();
+    if (options.missingAlpha || options.failAlpha) {
+      expect(screen.getByRole("img", { name: "User Only is not in Beta" })).toBeVisible();
+    } else {
+      expect(screen.getByRole("button", { name: "Open Alpha Hook in Alpha (Codex CLI)" })).toBeVisible();
+      expect(screen.getByRole("img", { name: "Could not verify whether User Only is in Beta" })).toBeVisible();
+    }
+  });
+
   it("keeps the same ID in two columns and opens the exact project's safe metadata", async () => {
     const fetchMock = load("hooks");
     renderWithAppProviders(<Matrix family="hooks" />);

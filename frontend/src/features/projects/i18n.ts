@@ -11,6 +11,7 @@ const englishProjectsCopy = {
     syncFrom: (slug: string, project: string, harness: string) => `Sync ${slug} in ${project} (${harness}) from source`,
     installTooltip: (project: string) => `Install into ${project}`,
     notInProject: (slug: string, project: string) => `${slug} is not in ${project}`,
+    unknownPresence: (name: string, project: string) => `Could not verify whether ${name} is in ${project}`,
     writesOff: "Allow project asset changes in Settings to install here.",
     assetSettings: "Asset change settings",
     assetSettingsFor: (name: string) => `Asset change settings for ${name}`,
