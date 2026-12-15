@@ -287,6 +287,16 @@ describe("Skills unified inventory page", () => {
     await waitFor(() => expect(hooks.onManageSkill).toHaveBeenCalledWith("local:untracked-skill"));
   });
 
+  it("reports failed bulk adoption and keeps the failed skill selected for retry", async () => {
+    hooks.onManageSkill.mockRejectedValueOnce(new Error("User store unavailable."));
+    renderPage("/skills?status=untracked");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all visible skills" }));
+    const toolbar = screen.getByRole("toolbar", { name: "Bulk actions" });
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Adopt" }));
+    expect(await screen.findByText("Adopted 0 of 1 skills. 1 skill could not be adopted. User store unavailable.")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Deselect Untracked Skill" })).toBeChecked();
+  });
+
   it("deletes a selected untracked skill after confirmation", async () => {
     renderPage();
 

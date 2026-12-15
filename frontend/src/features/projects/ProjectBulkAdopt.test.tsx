@@ -15,7 +15,7 @@ const assetSlugs = Array.from({ length: 38 }, (_, index) => `skill-${String(inde
 type EffectBody = Pick<ProjectUserImportRequest, "source" | "destination">;
 type ApplyBehavior = (body: EffectBody) => Response | undefined;
 
-function openReview(slugs: string[], { apply, previewFailure, sharedSources }: {
+function openReview(slugs: string[], { apply, previewFailure, sharedSources = true }: {
   apply?: ApplyBehavior;
   previewFailure?: boolean;
   sharedSources?: boolean;
@@ -62,7 +62,7 @@ function openReview(slugs: string[], { apply, previewFailure, sharedSources }: {
     }} enabled userCount={0} clearUsers={vi.fn()} />
   </StrictMode>);
   queryClient.setQueryData(skillsListKey, []);
-  fireEvent.click(screen.getByRole("button", { name: `Adopt project assets (${slugs.length})` }));
+  fireEvent.click(screen.getByRole("button", { name: `${sharedSources ? "Review project adoption" : "Adopt project assets"} (${slugs.length})` }));
   const dialog = within(screen.getByRole("dialog", { name: "Adopt project assets" }));
   return { dialog, queryClient, attempts, fetchMock, adopted };
 }
@@ -93,9 +93,9 @@ describe("bulk project adoption review regressions", () => {
 
   it("adopts the full selection in one run and retries only the failed assets", async () => {
     const { dialog, adopted, attempts, fetchMock } = openReview(assetSlugs, {
+      sharedSources: false,
       apply: ({ destination }) => destination.slug === "skill-38" ? errorJson("User slug already exists.", { status: 409 }) : undefined,
     });
-    fireEvent.click(dialog.getByRole("button", { name: "Adopt 38 assets" }));
     const status = await dialog.findByText("Adopted 37 assets into your User library. 1 could not be adopted.");
     expect(status).toHaveFocus();
     expect(dialog.getByText("User slug already exists.")).toBeVisible();

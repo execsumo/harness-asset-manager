@@ -83,14 +83,13 @@ export function MatrixView({
   const arranged = projectColumns
     ? arrangeMatrixRows(sortedRows, (row) => row.name, skillProjectSlug, projectOnly, sort, projectColumns)
     : sortedRows.map((row) => ({ kind: "user" as const, entry: row, name: row.name, slug: skillProjectSlug(row) }));
-  // The header acts on one scope at a time; either kind can still be selected individually.
   const selectableRows = sortedRows.filter(
     (row) => !pendingStructuralActions?.has(row.skillRef),
   );
   const selectProjects = projectScope || (sortedRows.length === 0 && projectOnly.length > 0);
   const allSelection = matrixSelection(selectProjects ? [] : selectableRows.map((row) => row.skillRef),
-    checkedRefs, onToggleChecked, selectProjects ? projectSelection : undefined);
-  const selectionLabel = selectProjects ? "visible project skills" : projectOnly.length > 0 ? "visible User skills" : "visible skills";
+    checkedRefs, onToggleChecked, projectSelection);
+  const selectionLabel = selectProjects ? "visible project skills" : "visible skills";
 
   const requestSort = (key: SortKey | ProjectSortKey) => {
     setSort((current) => {

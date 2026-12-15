@@ -251,8 +251,8 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
                 {importSourcePath ? <dd><code className="project-path">{importSourcePath}</code></dd> : null}</div>
               <div><dt>Destination</dt><dd>{importing ? "User library" : describeLocator(option.destination, projects, true)}</dd>
                 {preview || collision ? <dd><code className="project-path">{preview?.destinationPath ?? collision?.destinationPath}</code></dd> : null}</div>
-              {option.operation !== "copy_preferences" ? <div><dt>Revision</dt>
-                <dd><code>{option.operation === "resync" ? pin?.revision : option.revision ?? (preview?.operation === "import_to_user" ? preview.pin.revision : undefined)}</code></dd></div> : null}
+              {!importing && option.operation !== "copy_preferences" ? <div><dt>Revision</dt>
+                <dd><code>{option.operation === "resync" ? pin?.revision : option.revision}</code></dd></div> : null}
             </dl>
             {importing ? <label className="project-editor__field">
               User slug
@@ -310,6 +310,11 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
 }
 
 function PreviewDetails({ preview }: { preview: ProjectActionPreview }) {
+  if (preview.operation === "import_to_user") {
+    const count = preview.fileChanges?.length ?? 0;
+    return count ? <p>{count === 1 ? "1 file will be copied." : `${count} files will be copied.`}</p> : null;
+  }
+
   return (
     <section className="section-stack" aria-label="Preview">
       <p>{effects[preview.effect]}</p>

@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { errorMessage } from "../../api/http";
@@ -9,16 +9,11 @@ import { BulkActionBar } from "../../components/BulkActionBar";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { LoadingSpinner } from "../../components/LoadingSpinner";
 import { useToast } from "../../components/Toast";
-import { invalidateAgentsQueries } from "../agents/public";
-import { invalidateSkillsQueries } from "../skills/public";
-import { invalidateSlashCommandQueries } from "../slash-commands/public";
-import { previewMatches, sameLocator, userImportRequest } from "./actions";
-import { projectEffectWriter } from "./api";
 import { canImportCopy, type ProjectColumnsModel, type ProjectCopy, type ProjectOnlyEntry, type ProjectRowSelection } from "./ProjectColumns";
 import { projectHarnessLabels, projectSlugPattern, PROJECT_SETTINGS_PATH } from "./model";
+import { adoptProjectAsset, invalidateUserImportQueries } from "./userImport";
 
 const slugRegex = new RegExp(`^${projectSlugPattern}$`);
-const invalidate = { agents: invalidateAgentsQueries, skills: invalidateSkillsQueries, slash_commands: invalidateSlashCommandQueries };
 
 type Candidate = { slug: string; sources: ProjectCopy[] };
 type Draft = Candidate & { sourceIndex: number; userSlug: string };
@@ -56,10 +51,12 @@ export function useProjectBulkSelection(model: ProjectColumnsModel, visible: rea
   };
 }
 
-export function ProjectBulkActions({ bulk, enabled, userCount, clearUsers }: {
+export function ProjectBulkActions({ bulk, enabled, userCount, clearUsers, userAdoption }: {
   bulk: ReturnType<typeof useProjectBulkSelection>; enabled: boolean; userCount: number; clearUsers: () => void;
+  userAdoption?: ReactNode;
 }) {
-  const [review, setReview] = useState<Candidate[]>();
+  const [review, setReview] = useState<{ candidates: Candidate[]; startImmediately: boolean }>();
+  const startImmediately = bulk.chosen.every(({ slug, sources }) => slugRegex.test(slug) && sources.length === 1);
   const trigger = useRef<HTMLButtonElement>(null);
   const focusFallback = useRef<HTMLElement | null>(null);
   return <>
@@ -72,23 +69,24 @@ export function ProjectBulkActions({ bulk, enabled, userCount, clearUsers }: {
           onClick={(event) => {
             focusFallback.current = event.currentTarget.closest("main")?.querySelector<HTMLElement>(".matrix-table thead [role=checkbox]")
               ?? document.querySelector<HTMLElement>(".matrix-table thead [role=checkbox]");
-            setReview(bulk.chosen);
-          }}>Adopt project assets ({bulk.chosen.length})</button>
+            setReview({ candidates: bulk.chosen, startImmediately });
+          }}>{startImmediately ? "Adopt project assets" : "Review project adoption"} ({bulk.chosen.length})</button>
           : <Link to={PROJECT_SETTINGS_PATH}>Turn on Imports to User</Link>}
-        {userCount > 0 ? <span>Only project rows are included. Deselect them to use User actions.</span> : null}
+        {userAdoption}
+        {userCount > 0 ? <button type="button" className="bulk-bar__action" onClick={bulk.clear}>Deselect project rows</button> : null}
       </>} /> : null}
-    {review && <BulkAdoptDialog candidates={review} enabled={enabled} onApplied={bulk.remove}
+    {review && <BulkAdoptDialog {...review} enabled={enabled} onApplied={bulk.remove}
       onClose={() => setReview(undefined)} restoreFocus={() => (trigger.current ?? focusFallback.current)?.focus()} />}
   </>;
 }
 
-function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus }: {
-  candidates: Candidate[]; enabled: boolean; onApplied: (slugs: string[]) => void; onClose: () => void; restoreFocus: () => void;
+function BulkAdoptDialog({ candidates, startImmediately, enabled, onApplied, onClose, restoreFocus }: {
+  candidates: Candidate[]; startImmediately: boolean; enabled: boolean; onApplied: (slugs: string[]) => void; onClose: () => void; restoreFocus: () => void;
 }) {
   const client = useQueryClient();
   const { toast } = useToast();
   const [drafts, setDrafts] = useState<Draft[]>(() => candidates.map((item) => ({ ...item, sourceIndex: 0, userSlug: item.slug })));
-  const [adopting, setAdopting] = useState(false);
+  const [adopting, setAdopting] = useState(startImmediately);
   const [processed, setProcessed] = useState(0);
   const [banner, setBanner] = useState<string | null>(null);
   const [errorBySlug, setErrorBySlug] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -173,32 +171,19 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
     setErrorBySlug(new Map());
     const applied: string[] = [];
     const failures = new Map<string, string>();
-    const attemptedFamilies = new Set<keyof typeof invalidate>();
+    const attemptedFamilies = new Set<keyof typeof invalidateUserImportQueries>();
     try {
       // Keep at most one preview outstanding so large selections don't exhaust or expire server tokens.
       for (const { slug, sources, sourceIndex, userSlug } of drafts) {
         if (controller.signal.aborted) break;
-        const { asset, inventory, project } = sources[sourceIndex];
-        const request = userImportRequest(asset, userSlug);
+        const copy = sources[sourceIndex];
         try {
-          const preview = await projectEffectWriter.preview(project.id, request, controller.signal);
-          if (preview.operation !== "import_to_user" || !previewMatches(request, preview, inventory)
-            || (asset.pin && preview.pin.sourceId !== asset.pin.sourceId) || !preview.token
-            || !(Date.parse(preview.expiresAt) > Date.now())) {
-            throw new Error("The preview is invalid or expired.");
-          }
-          if (controller.signal.aborted) break;
-          if (!(Date.parse(preview.expiresAt) > Date.now())) {
-            throw new Error("The preview expired. Retry this asset.");
-          }
-          attemptedFamilies.add(asset.locator.family);
-          const result = await projectEffectWriter.apply(project.id, { token: preview.token }, request);
-          if (!result.affected.some(({ locator, resultingDigest }) => sameLocator(locator, preview.destination)
-            && resultingDigest === preview.pin.installedDigest)) {
-            throw new Error("HAM could not verify the result. Check the User library before retrying.");
-          }
+          await adoptProjectAsset(copy, userSlug, controller.signal, () => {
+            attemptedFamilies.add(copy.asset.locator.family);
+          });
           applied.push(slug);
         } catch (error) {
+          if (controller.signal.aborted) break;
           failures.set(slug, errorMessage(error, "Could not adopt asset."));
         }
         if (!controller.signal.aborted) setProcessed(applied.length + failures.size);
@@ -221,9 +206,20 @@ function BulkAdoptDialog({ candidates, enabled, onApplied, onClose, restoreFocus
       applying.current = false;
       setAdopting(false);
       // An apply can write successfully even when its response is lost or unverifiable.
-      for (const family of attemptedFamilies) void invalidate[family](client);
+      for (const family of attemptedFamilies) void invalidateUserImportQueries[family](client);
     }
   }
+
+  const startOnOpen = useEffectEvent(() => {
+    if (enabled) void adoptSelection();
+    else setAdopting(false);
+  });
+  useEffect(() => {
+    if (!startImmediately) return;
+    // Wait until the progress dialog is mounted; cancel the Strict Mode trial mount.
+    const timer = window.setTimeout(() => startOnOpen(), 0);
+    return () => window.clearTimeout(timer);
+  }, [startImmediately]);
 
   const stopDismiss = (event: Event) => { if (applying.current) event.preventDefault(); };
   const actionLabel = banner

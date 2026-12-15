@@ -10,7 +10,7 @@ import { UiTooltip } from "../../components/ui/UiTooltip";
 import { isProjectRemote, readProjectInventory, useProjectRegistry } from "./api";
 import { useProjectsCopy } from "./i18n";
 import { CreateProjectDocument, ProjectDetailSheet, ProjectDocumentDetail } from "./ProjectEditors";
-import { ProjectUserImport, ProjectUserImportDialog } from "./ProjectEffects";
+import { ProjectAdoptButton, ProjectUserImport, ProjectUserImportDialog } from "./ProjectEffects";
 import { ProjectInstallForm, ProjectPinnedTransfers } from "./ProjectTransfers";
 import {
   PROJECT_SETTINGS_PATH, projectHarnessLabels, projectKeys, projectLocationRevision, projectRootLabels,
@@ -701,9 +701,9 @@ export function ProjectOnlyMatrixRow({ model, entry, harnessCount, selection }: 
       <td className="matrix-table__cell matrix-table__cell--compact" />
       <td className="matrix-table__cell matrix-table__cell--coverage">
         {source ? model.registry?.userImportWritesAvailable ? (
-          <button type="button" className="action-pill action-pill--accent permission-adopt-btn"
-            aria-label={copy.columns.adoptFrom(entry.slug, source.project.name, projectHarnessLabels[source.target.harness])}
-            onClick={(event) => model.openCopy(source, event.currentTarget, "import")}>{copy.columns.adopt}</button>
+          <ProjectAdoptButton copy={source} label={copy.columns.adopt}
+            description={copy.columns.adoptFrom(entry.slug, source.project.name, projectHarnessLabels[source.target.harness])}
+            onCollision={(trigger) => model.openCopy(source, trigger, "import")} />
         ) : (
           <Link className="project-notice__action" to={PROJECT_SETTINGS_PATH}>{copy.columns.importSettings}</Link>
         ) : null}

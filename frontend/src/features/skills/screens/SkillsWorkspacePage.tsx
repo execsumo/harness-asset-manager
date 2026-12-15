@@ -97,6 +97,7 @@ export default function SkillsWorkspacePage() {
   const { filters, updateFilters } = useSkillsInUseSession();
   const [selectedUntrackedRefs, setSelectedUntrackedRefs] = useState<ReadonlySet<string>>(() => new Set());
   const [pendingUntrackedAction, setPendingUntrackedAction] = useState<"adopt" | null>(null);
+  const [adoptionError, setAdoptionError] = useState<string | null>(null);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const copy = useSkillsCopy();
   const common = useCommonCopy();
@@ -304,15 +305,25 @@ export default function SkillsWorkspacePage() {
       .map((row) => row.skillRef);
     if (refs.length === 0) return;
     setPendingUntrackedAction("adopt");
+    setAdoptionError(null);
+    const adopted = new Set<string>();
+    let firstError: string | undefined;
     try {
       for (const ref of refs) {
         try {
           await onManageSkill(ref);
-        } catch {
-          // The workspace error banner already surfaces the failure; continue with the rest.
+          adopted.add(ref);
+        } catch (error) {
+          firstError ??= error instanceof Error ? error.message : "Try again.";
         }
       }
-      removeUntrackedSelection(new Set(refs));
+      removeUntrackedSelection(adopted);
+      const failed = refs.length - adopted.size;
+      if (failed) {
+        setAdoptionError(`Adopted ${adopted.size} of ${refs.length} skills. ${failed} ${failed === 1 ? "skill" : "skills"} could not be adopted. ${firstError ?? ""}`);
+      } else {
+        toast(`Adopted ${adopted.size} ${adopted.size === 1 ? "skill" : "skills"}.`);
+      }
     } finally {
       setPendingUntrackedAction(null);
     }
@@ -416,9 +427,20 @@ export default function SkillsWorkspacePage() {
     setSelectedUntrackedRefs(new Set());
   }
 
+  const userAdoption = selectedAdoptableUntrackedCount > 0 ? (
+    <button type="button" className="bulk-bar__action" onClick={() => void handleAdoptSelected()}
+      disabled={pendingUntrackedAction !== null || multiSelectPending !== null}>
+      {pendingUntrackedAction === "adopt" ? <LoadingSpinner size="sm" label={copy.review.adoptingSelected} /> : <Plus size={15} />}
+      {projectBulk.chosen.length > 0 ? `Adopt untracked skills (${selectedAdoptableUntrackedCount})`
+        : selectedAdoptableUntrackedCount === selectedCount ? copy.review.adoptSelected
+          : `${copy.review.adoptSelected} (${selectedAdoptableUntrackedCount})`}
+    </button>
+  ) : null;
+
   return (
     <>
-      {actionErrorMessage ? <ErrorBanner message={actionErrorMessage} onDismiss={dismissActionError} /> : null}
+      {adoptionError ? <ErrorBanner message={adoptionError} onDismiss={() => { setAdoptionError(null); dismissActionError(); }} />
+        : actionErrorMessage ? <ErrorBanner message={actionErrorMessage} onDismiss={dismissActionError} /> : null}
       {!actionErrorMessage && hasData && queryErrorMessage ? <ErrorBanner message={queryErrorMessage} /> : null}
 
       <div className="page-chrome">
@@ -557,7 +579,7 @@ export default function SkillsWorkspacePage() {
       {projectColumns.overlay}
 
       <ProjectBulkActions bulk={projectBulk} enabled={projectColumns.registry?.userImportWritesAvailable === true}
-        userCount={selectedCount} clearUsers={clearUserSelection} />
+        userCount={selectedCount} clearUsers={clearUserSelection} userAdoption={userAdoption} />
       {!projectBulk.chosen.length && selectedCount > 0 ? (
         <BulkActionBar
           selectedCount={selectedCount}
@@ -586,19 +608,7 @@ export default function SkillsWorkspacePage() {
                     {statusFilter === "archived" ? "Unarchive" : "Archive"}
                   </button>
                 ) : null}
-                {selectedAdoptableUntrackedCount > 0 ? (
-              <button
-                type="button"
-                className="bulk-bar__action"
-                onClick={() => void handleAdoptSelected()}
-                disabled={pendingUntrackedAction !== null || multiSelectPending !== null}
-              >
-                {pendingUntrackedAction === "adopt" ? <LoadingSpinner size="sm" label={copy.review.adoptingSelected} /> : <Plus size={15} />}
-                {selectedAdoptableUntrackedCount === selectedCount
-                  ? copy.review.adoptSelected
-                  : `${copy.review.adoptSelected} (${selectedAdoptableUntrackedCount})`}
-              </button>
-                ) : null}
+                {userAdoption}
               </>
             ) : null
           }
