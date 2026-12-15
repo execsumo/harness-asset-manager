@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import fixture from "../../../../tests/fixtures/projects/mock-responses.json";
 import { errorJson, okJson } from "../../test/fetch";
 import { createTestQueryClient, renderWithAppProviders } from "../../test/render";
-import type { ProjectRecoveryTransaction } from "./lifecycle";
+import { projectRecoveryKey, type ProjectRecoveryTransaction } from "./lifecycle";
 import { LEGACY_PROJECT_SETTINGS_PATH, projectKeys, type ProjectRegistry } from "./model";
 import { ProjectRecoveryPanel } from "./ProjectRecoveryPanel";
 import { ProjectsSettingsSection } from "./ProjectsSettingsSection";
@@ -72,6 +72,32 @@ describe("Settings → Projects section", () => {
     expect(within(section).getByRole("button", { name: `Unregister ${beta.name}` })).toHaveClass("project-text-action--danger");
     expect(within(section).getByRole("button", { name: "Add project" })).toHaveClass("action-pill");
     expect(within(section).queryByRole("button", { name: /^Relink/ })).not.toBeInTheDocument();
+  });
+
+  it("verifies a changed filesystem ID in place only after confirmation", async () => {
+    const deviceChangeReview = "a".repeat(64);
+    let project: typeof alpha = { ...alpha, rootStatus: "device_changed", deviceChangeReview };
+    const { fetchMock } = renderSettings(async (_path, init) => {
+      if (init?.method === "POST") {
+        project = { ...alpha, rootStatus: "available", locationRevision: 1 };
+        return okJson(project);
+      }
+      return okJson({ ...registry, projects: [project] });
+    });
+    expect(await screen.findByText("Filesystem ID changed")).toBeVisible();
+    expect(screen.queryByText("Checkout replaced")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: `Verify checkout for ${alpha.name}` }));
+    const dialog = within(await screen.findByRole("dialog", { name: `Verify ${alpha.name}` }));
+    expect(dialog.getByText(alpha.root)).toBeVisible();
+    expect(dialog.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    fireEvent.click(dialog.getByRole("button", { name: "Verify checkout" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByText("Filesystem ID changed")).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([path, init]) =>
+      [path, JSON.parse(String(init?.body))])).toEqual([
+      [`/api/projects/${alpha.id}/relink`, { root: alpha.root, deviceChangeReview }],
+    ]);
   });
 
   it("shows one muted line and the Add button when nothing is registered", async () => {
@@ -410,7 +436,7 @@ describe("project recovery panel", () => {
     expect(originalSignal?.aborted).toBe(true);
     await act(async () => finish(recoveryResponse(manual)));
     expect(screen.queryByText(manual.guidance)).not.toBeInTheDocument();
-    expect(queryClient.getQueryData([...projectKeys.checkout(beta.id), "recovery", 0])).toEqual({
+    expect(queryClient.getQueryData(projectRecoveryKey(beta))).toEqual({
       transactions: [transaction], guidance: null,
     });
     fireEvent.click(button);
@@ -436,7 +462,7 @@ describe("project recovery panel", () => {
     rerender(<ProjectRecoveryPanel project={beta} showEmpty />);
     expect(await screen.findByText("No interrupted changes found.")).toBeVisible();
     await act(async () => finish(errorJson("The files changed after review.", { status: 409 })));
-    expect(queryClient.getQueryState([...projectKeys.checkout(alpha.id), "recovery", 0])?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(projectRecoveryKey(alpha))?.isInvalidated).toBe(true);
     expect(fetchMock.mock.calls.filter(([path]) => path === recoveryPath(alpha.id))).toHaveLength(1);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });

@@ -31,7 +31,7 @@ import sys
 import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Literal
 from uuid import UUID, uuid4
@@ -486,7 +486,7 @@ class JournaledPublisher:
 
     def __init__(
         self, root: Path, root_identity: FileIdentity, storage: Path, storage_identity: FileIdentity, *,
-        user_store: tuple[Path, FileIdentity] | None = None,
+        user_store: tuple[Path, FileIdentity] | None = None, project: bool = False,
     ) -> None:
         root_key = _portable(root.parts)
         storage_key = _portable(storage.parts)
@@ -502,6 +502,7 @@ class JournaledPublisher:
         self._root_identity = root_identity
         self._storage = storage
         self._storage_identity = storage_identity
+        self._project = project
         self._reserved = storage_key[len(root_key):] if storage_key[:len(root_key)] == root_key else ()
         self._user_store = (user_store[0].relative_to(root).parts, user_store[1]) if user_store else None
 
@@ -745,14 +746,14 @@ class JournaledPublisher:
             try:
                 with _directory(storage, name) as tx:
                     if self._complete(tx):
-                        self._load(tx)
+                        self._load(tx, completed_project=self._project)
                         continue
             except (OSError, ValueError, MutationError):
                 pass
             result.append(transaction_id)
         return tuple(sorted(result))
 
-    def _load(self, tx: int) -> _Intent:
+    def _load(self, tx: int, *, completed_project: bool = False) -> _Intent:
         info = os.fstat(tx)
         if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
             raise _recovery()
@@ -763,10 +764,16 @@ class JournaledPublisher:
         if probe is None or probe.stamp.digest != "sha256:" + names[0][len("intent-"):]:
             raise _recovery()
         intent = _INTENT.validate_json(probe.content, strict=True)
-        if (
-            intent.version != 1 or intent.root != self._root_identity or intent.storage != self._storage_identity
-            or intent.transaction != _identity(tx) or not 0 < len(intent.steps) <= _MAX_STEPS
-        ):
+        saved = (intent.root, intent.storage, intent.transaction)
+        current = (self._root_identity, self._storage_identity, _identity(tx))
+        # Only the read-only scan of completed project journals may accept a
+        # consistent device remap. Review, confirmation, and replay remain exact.
+        completed_remap = completed_project and all(
+            old.device == intent.root.device and new.device == self._root_identity.device
+            and old.birth_ns is not None and old == replace(new, device=old.device)
+            for old, new in zip(saved, current, strict=True)
+        )
+        if intent.version != 1 or (saved != current and not completed_remap) or not 0 < len(intent.steps) <= _MAX_STEPS:
             raise _recovery()
         paths = tuple(PurePosixPath(step.path) for step in intent.steps)
         self._check_targets(paths)

@@ -35,11 +35,15 @@ export function projectLifecycleMessage(error: unknown, fallback: string): strin
 }
 
 export function canRelinkProject(project: Project) {
-  return project.rootStatus === "missing" || project.rootStatus === "replaced";
+  return ["missing", "replaced", "device_changed"].includes(project.rootStatus);
 }
 
-export async function relinkProject(client: QueryClient, projectId: string, root: string): Promise<void> {
-  const project = await postJson<ProjectLocation>(`${projectResource(projectId)}/relink`, { root });
+export async function relinkProject(
+  client: QueryClient, projectId: string, root: string, deviceChangeReview?: string,
+): Promise<void> {
+  const project = await postJson<ProjectLocation>(`${projectResource(projectId)}/relink`, {
+    root, ...(deviceChangeReview ? { deviceChangeReview } : {}),
+  });
   if (project?.id !== projectId) throw new Error("The relink response did not match this project.");
   const registry = { queryKey: projectKeys.registry, exact: true };
   const checkout = { queryKey: projectKeys.checkout(projectId) };
@@ -52,7 +56,7 @@ export async function relinkProject(client: QueryClient, projectId: string, root
 }
 
 export function projectRecoveryKey(project: ProjectLocation) {
-  return [...projectKeys.checkout(project.id), "recovery", project.locationRevision ?? 0] as const;
+  return [...projectKeys.checkout(project.id), "recovery", project.locationRevision ?? 0, project.rootStatus, project.deviceChangeReview ?? null] as const;
 }
 
 export function useProjectRecovery(project: ProjectLocation) {

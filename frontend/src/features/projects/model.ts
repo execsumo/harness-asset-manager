@@ -98,6 +98,7 @@ export const projectRootLabels = {
   available: "Available",
   missing: "Checkout missing",
   replaced: "Checkout replaced",
+  device_changed: "Filesystem ID changed",
   unavailable: "Checkout unavailable",
 } satisfies Record<Project["rootStatus"], string>;
 

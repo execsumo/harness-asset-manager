@@ -6,6 +6,7 @@ import stat
 import subprocess
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
+from hashlib import sha256
 from pathlib import Path
 from typing import Iterator, Literal
 from uuid import UUID, uuid4
@@ -18,7 +19,7 @@ from harness_asset_manager.harness.catalog import (
     ProjectHarness,
 )
 
-RootStatus = Literal["available", "missing", "replaced", "unavailable"]
+RootStatus = Literal["available", "missing", "replaced", "device_changed", "unavailable"]
 _LOCK_TIMEOUT = 5.0
 
 
@@ -42,6 +43,20 @@ class CheckoutIdentity:
     root: FileIdentity
     marker: FileIdentity
     git_dir: FileIdentity
+
+    def device_number_changed(self, current: CheckoutIdentity) -> bool:
+        # Require a single consistent remap, with birth times (not just inode numbers).
+        previous_entries = (self.root, self.marker, self.git_dir)
+        current_entries = (current.root, current.marker, current.git_dir)
+        return (
+            self.root.device != current.root.device
+            and all(
+                (old.device != self.root.device and old == new)
+                or (old.device == self.root.device and new.device == current.root.device
+                    and old.birth_ns is not None and old == replace(new, device=old.device))
+                for old, new in zip(previous_entries, current_entries, strict=True)
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -260,6 +275,8 @@ class ProjectRegistry:
                         raise MutationError("Checkout has moved. Relink the registered project to its new location.", 409)
                     return project, False
                 if project.root == root:
+                    if project.identity.device_number_changed(identity):
+                        raise MutationError("Use Verify checkout in Settings to keep the existing registration.", 409)
                     raise MutationError("Checkout identity changed. Unregister it before registering again.", 409)
             project = Project(uuid4(), root, identity, name, harnesses)
             projects[project.id] = project
@@ -283,7 +300,7 @@ class ProjectRegistry:
             raise MutationError("Expected an accessible, verified Git checkout root.", 422) from None
         return root, identity
 
-    def relink(self, project_id: UUID, path: str) -> Project:
+    def relink(self, project_id: UUID, path: str, *, device_change_review: str | None = None) -> Project:
         self.get(project_id)
         with self._edit() as projects:
             project = self._require(projects, project_id)
@@ -293,16 +310,48 @@ class ProjectRegistry:
                 for other in projects.values()
             ):
                 raise MutationError("That checkout location belongs to another registered project.", 409)
-            if project.identity != identity:
-                raise MutationError("Select the original Git checkout at its new location.", 409)
-            if root == project.root:
-                return project
-            if self.status(project) == "available":
-                raise MutationError("The registered checkout is still available at its current location.", 409)
-            updated = replace(project, root=root, location_revision=project.location_revision + 1)
+            if device_change_review is not None:
+                if (
+                    root != project.root or not project.identity.device_number_changed(identity)
+                    or self.device_change_review(project, identity) != device_change_review
+                ):
+                    raise self._stale_device_review()
+                self._require_verifiable_recovery(project, identity)
+                # Journal inspection may take time. Recheck the path immediately before persisting.
+                if self.inspect_status(project) != ("device_changed", identity):
+                    raise self._stale_device_review()
+            else:
+                if project.identity != identity:
+                    raise MutationError("Select the original Git checkout at its new location.", 409)
+                if root == project.root:
+                    return project
+                if self.status(project) == "available":
+                    raise MutationError("The registered checkout is still available at its current location.", 409)
+            updated = replace(project, root=root, identity=identity, location_revision=project.location_revision + 1)
             projects[project_id] = updated
             self._save(projects)
             return updated
+
+    @staticmethod
+    def _stale_device_review() -> MutationError:
+        return MutationError(
+            "The checkout changed since you reviewed it. Close this dialog and review it again in Settings.",
+            409, code="stale_preview",
+        )
+
+    def _require_verifiable_recovery(self, project: Project, identity: CheckoutIdentity) -> None:
+        # Only safely verified completed journals may be ignored; never alter retained files.
+        from .publication_storage import PublicationStorage
+
+        try:
+            pending = PublicationStorage(self._path.parent).pending(project.id, project.root, identity.root)
+        except (MutationError, OSError, ValueError):
+            pending = None
+        if pending != ():
+            raise MutationError(
+                "Retained project transactions need manual review before verification. Do not unregister or delete backups.",
+                409, code="recovery_required",
+            )
 
     def update(self, project_id: UUID, name: str | None, enabled_harnesses: tuple[str, ...] | None) -> Project:
         harnesses = _enabled_harnesses(enabled_harnesses) if enabled_harnesses is not None else None
@@ -326,24 +375,39 @@ class ProjectRegistry:
             del projects[project_id]
             self._save(projects)
 
+    @staticmethod
+    def device_change_review(project: Project, candidate: CheckoutIdentity) -> str:
+        return sha256(repr((project, candidate)).encode("utf-8")).hexdigest()
+
     def status(self, project: Project) -> RootStatus:
+        return self.inspect_status(project)[0]
+
+    def inspect_status(self, project: Project) -> tuple[RootStatus, CheckoutIdentity | None]:
         try:
             with open_directory(project.root) as fd:
-                if FileIdentity.from_stat(os.fstat(fd)) != project.identity.root:
-                    return "replaced"
+                root = FileIdentity.from_stat(os.fstat(fd))
+                device_changed = root.device != project.identity.root.device
+                if root != replace(project.identity.root, device=root.device):
+                    return "replaced", None
                 try:
-                    marker = os.stat(".git", dir_fd=fd, follow_symlinks=False)
-                    if FileIdentity.from_stat(marker) != project.identity.marker:
-                        return "replaced"
-                    return "available" if _checkout_identity(project.root, fd) == project.identity else "replaced"
+                    marker = FileIdentity.from_stat(os.stat(".git", dir_fd=fd, follow_symlinks=False))
+                    expected_marker = replace(project.identity.marker, device=root.device) if device_changed else project.identity.marker
+                    if marker != expected_marker:
+                        return "replaced", None
+                    current = _checkout_identity(project.root, fd)
+                    if current == project.identity:
+                        return "available", None
+                    if project.identity.device_number_changed(current):
+                        return "device_changed", current
+                    return "replaced", None
                 except FileNotFoundError:
-                    return "replaced"
+                    return "replaced", None
         except FileNotFoundError:
-            return "missing"
+            return "missing", None
         except NotADirectoryError:
-            return "replaced"
+            return "replaced", None
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-            return "unavailable"
+            return "unavailable", None
 
     @contextmanager
     def open_checkout(self, project_id: UUID, harness: ProjectHarness, family: ProjectFamily) -> Iterator[int]:

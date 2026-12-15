@@ -6226,6 +6226,17 @@
       "ProjectRecord": {
         "additionalProperties": false,
         "properties": {
+          "deviceChangeReview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Devicechangereview"
+          },
           "enabledHarnesses": {
             "items": {
               "enum": [
@@ -6261,6 +6272,7 @@
               "available",
               "missing",
               "replaced",
+              "device_changed",
               "unavailable"
             ],
             "title": "Rootstatus",
@@ -6407,6 +6419,18 @@
       "ProjectRelink": {
         "additionalProperties": false,
         "properties": {
+          "deviceChangeReview": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Devicechangereview"
+          },
           "root": {
             "maxLength": 4096,
             "minLength": 1,

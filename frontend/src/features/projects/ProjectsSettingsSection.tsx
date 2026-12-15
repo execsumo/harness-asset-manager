@@ -35,7 +35,7 @@ export function ProjectsSettingsSection() {
   // `?add=1` (from the old /settings/projects?add=1 link) opens the Add dialog.
   const adding = addingState || params.get("add") === "1";
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [relinkingId, setRelinkingId] = useState<string | null>(null);
+  const [relinking, setRelinking] = useState<Project | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const returnFocus = useRef<HTMLButtonElement | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -46,7 +46,6 @@ export function ProjectsSettingsSection() {
     : undefined;
   const editing = projects?.find((project) => project.id === editingId);
   const removing = projects?.find((project) => project.id === removingId);
-  const relinking = projects?.find((project) => project.id === relinkingId);
   const mutationError = change.isError ? errorMessage(change.error, copy.settings.changeFailed) : null;
 
   useEffect(() => {
@@ -127,8 +126,11 @@ export function ProjectsSettingsSection() {
                 <div className="settings-row__controls">
                   <ProjectHarnessLogos harnesses={project.enabledHarnesses} />
                   {canRelinkProject(project) ? (
-                    <button type="button" className="project-text-action" aria-label={copy.settings.relinkLabel(project.name)}
-                      onClick={(event) => openFrom(event, () => setRelinkingId(project.id))}>{copy.settings.relink}</button>
+                    <button type="button" className="project-text-action"
+                      aria-label={project.rootStatus === "device_changed" ? `Verify checkout for ${project.name}` : copy.settings.relinkLabel(project.name)}
+                      onClick={(event) => openFrom(event, () => setRelinking(project))}>
+                      {project.rootStatus === "device_changed" ? "Verify checkout" : copy.settings.relink}
+                    </button>
                   ) : null}
                   <button type="button" className="project-text-action" aria-label={copy.settings.editLabel(project.name)}
                     onClick={(event) => openFrom(event, () => setEditingId(project.id))}>{copy.settings.edit}</button>
@@ -152,7 +154,7 @@ export function ProjectsSettingsSection() {
           onSave={saveProject} />
       ) : null}
       {relinking ? <ProjectRelinkDialog key={relinking.id} project={relinking}
-        onClose={() => setRelinkingId(null)} onRestoreFocus={restoreFocus} /> : null}
+        onClose={() => setRelinking(null)} onRestoreFocus={restoreFocus} /> : null}
       <ConfirmActionDialog open={Boolean(removing)} title={copy.settings.unregisterTitle(removing?.name ?? "project")}
         description={copy.settings.unregisterDescription}
         confirmLabel={copy.settings.unregister} pendingLabel={copy.settings.unregisterPending} isPending={change.isPending}

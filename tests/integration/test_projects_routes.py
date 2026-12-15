@@ -4,6 +4,8 @@ import json
 import os
 import sys
 import unittest
+from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -23,7 +25,11 @@ from harness_asset_manager.application.projects.lockfile import (
 from harness_asset_manager.application.projects.publication_storage import (
     PublicationStorage,
 )
-from harness_asset_manager.application.projects.registry import Project, registry_path
+from harness_asset_manager.application.projects.registry import (
+    FileIdentity,
+    Project,
+    registry_path,
+)
 from harness_asset_manager.errors import MutationError
 from tests.integration.test_api_token import asgi_request
 from tests.support.app_harness import AppTestHarness
@@ -115,6 +121,92 @@ class ProjectRoutesTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([file_snapshot(path) for path in (root, state)], before)
             user_after = await request("GET", "/api/settings")
             self.assertEqual((user_after[0], json.loads(user_after[2])), (200, json.loads(user_before[2])))
+
+    async def test_verify_device_change_preserves_registration_and_guards_recovery(self) -> None:
+        original_from_stat = FileIdentity.from_stat
+
+        def with_birth_time(info: os.stat_result) -> FileIdentity:
+            observed = original_from_stat(info)
+            return replace(observed, birth_ns=1) if observed.birth_ns is None else observed
+
+        with (
+            AppTestHarness(api_token="fixture-token") as harness,
+            patch.object(FileIdentity, "from_stat", side_effect=with_birth_time),
+        ):
+            app = harness.server.server.config.app
+            root = (harness.spec.home / "checkout").resolve()
+            root.mkdir()
+            git(root, "init", "-q")
+            registry = harness.container.projects
+            project, _ = registry.register(str(root), "Fixture", ("claude",))
+            paths = harness.container.paths
+            saved = registry_path(paths.state_dir, paths.data_dir, paths.default_data_dir)
+            assert saved is not None
+            storage = PublicationStorage(saved.parent)
+            publisher = storage.journal_for(project.id, root, project.identity.root)
+            completed_id = publisher.apply((Write(PurePosixPath("example.txt"), project.identity.root, None, b"example"),))
+            scope = saved.parent / "project-publication" / project.id.hex
+            archive = scope / completed_id.hex
+            (intent_path,) = archive.glob("intent-*")
+            intent = json.loads(intent_path.read_bytes())
+            for key in ("root", "storage", "transaction"):
+                intent[key]["device"] -= 1
+            intent_bytes = json.dumps(intent).encode()
+            intent_path.unlink()
+            (archive / f"intent-{sha256(intent_bytes).hexdigest()}").write_bytes(intent_bytes)
+            archive_before = file_snapshot(archive)
+            self.assertEqual(storage.pending(uuid4(), root, replace(project.identity.root, device=-1)), ())
+            payload = json.loads(saved.read_text())
+            for entry in payload["projects"][0]["identity"].values():
+                entry["device"] -= 1
+            saved.write_text(json.dumps(payload))
+            before = saved.read_bytes()
+            detail = f"/api/projects/{project.id}"
+
+            async def request(method: str, path: str, body: dict | None = None):
+                return await asgi_request(
+                    app, method, path, headers={"Host": "localhost", "Content-Type": "application/json"},
+                    body=json.dumps(body) if body is not None else None,
+                )
+
+            listing = await request("GET", "/api/projects")
+            observed = json.loads(listing[2])["projects"][0]
+            self.assertEqual(observed["rootStatus"], "device_changed")
+            self.assertIn("Verify the checkout", (await request("GET", detail + "/recovery"))[2])
+            self.assertEqual((await request("POST", detail + "/relink", {"root": str(root)}))[0], 409)
+            self.assertEqual(saved.read_bytes(), before)
+
+            retained = scope / uuid4().hex
+            retained.mkdir(mode=0o700)
+            verification = {"root": str(root), "deviceChangeReview": observed["deviceChangeReview"]}
+            stale = await request("POST", detail + "/relink", {**verification, "deviceChangeReview": "0" * 64})
+            self.assertEqual(stale[0], 409)
+            self.assertEqual(json.loads(stale[2])["code"], "stale_preview")
+            recovery = json.loads((await request("GET", detail + "/recovery"))[2])
+            self.assertEqual(recovery["transactions"][0]["transactionId"], str(UUID(hex=retained.name)))
+            self.assertEqual(recovery["transactions"][0]["status"], "manual")
+            blocked = await request("POST", detail + "/relink", verification)
+            self.assertEqual((blocked[0], json.loads(blocked[2])["code"]), (409, "recovery_required"))
+            self.assertTrue(retained.is_dir())
+            self.assertEqual(saved.read_bytes(), before)
+            retained.rmdir()
+
+            verified = await request("POST", detail + "/relink", verification)
+            self.assertEqual(verified[0], 200, verified[2])
+            self.assertEqual(json.loads(verified[2]), {
+                "id": str(project.id), "root": str(root), "name": "Fixture", "enabledHarnesses": ["claude"],
+                "rootStatus": "available", "locationRevision": 1, "deviceChangeReview": None,
+            })
+            self.assertEqual(registry.get(project.id).identity, project.identity)
+            self.assertEqual(publisher.pending(), ())
+            self.assertEqual(file_snapshot(archive), archive_before)
+
+            root.rename(root.with_name("original"))
+            root.mkdir()
+            git(root, "init", "-q")
+            listing = await request("GET", "/api/projects")
+            self.assertEqual(json.loads(listing[2])["projects"][0]["rootStatus"], "replaced")
+            self.assertEqual((await request("POST", detail + "/relink", verification))[0], 409)
 
     async def test_inventory_reads_pins_issues_and_allowlisted_preferences_without_writes(self) -> None:
         with AppTestHarness(api_token="fixture-token") as harness:
