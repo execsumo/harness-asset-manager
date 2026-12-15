@@ -24,7 +24,7 @@ class PublicationStorage:
     def journal_for(
         self, project_id: UUID | None, root: Path, root_identity: FileIdentity,
     ) -> JournaledPublisher:
-        return self._journal("user" if project_id is None else project_id.hex, root, root_identity)
+        return self._journal("user" if project_id is None else project_id.hex, root, root_identity, project=project_id is not None)
 
     @contextmanager
     def existing_project_journal(
@@ -32,7 +32,7 @@ class PublicationStorage:
     ) -> Iterator[JournaledPublisher]:
         """Open project recovery state without allocating new storage."""
         with self._open_scope(project_id.hex, root_identity, create=False) as (directory, identity):
-            yield JournaledPublisher(root, root_identity, directory, identity)
+            yield JournaledPublisher(root, root_identity, directory, identity, project=True)
 
     def user_import_journal(
         self, root: Path, root_identity: FileIdentity, *, store_key: str | None = None,
@@ -41,25 +41,25 @@ class PublicationStorage:
         with self._open_scope(_user_import_scope(store_key), root_identity, create=True) as (directory, identity):
             return JournaledPublisher(root, root_identity, directory, identity, user_store=user_store)
 
-    def _journal(self, scope: str, root: Path, root_identity: FileIdentity) -> JournaledPublisher:
+    def _journal(self, scope: str, root: Path, root_identity: FileIdentity, *, project: bool) -> JournaledPublisher:
         with self._open_scope(scope, root_identity, create=True) as (directory, identity):
-            return JournaledPublisher(root, root_identity, directory, identity)
+            return JournaledPublisher(root, root_identity, directory, identity, project=project)
 
     def pending(
         self, project_id: UUID | None, root: Path, root_identity: FileIdentity,
     ) -> tuple[UUID, ...]:
-        return self._pending("user" if project_id is None else project_id.hex, root, root_identity)
+        return self._pending("user" if project_id is None else project_id.hex, root, root_identity, project=project_id is not None)
 
     def pending_user_imports(self, root: Path, root_identity: FileIdentity, *, store_key: str | None = None) -> tuple[UUID, ...]:
         return self._pending(_user_import_scope(store_key), root, root_identity)
 
-    def _pending(self, scope: str, root: Path, root_identity: FileIdentity) -> tuple[UUID, ...]:
+    def _pending(self, scope: str, root: Path, root_identity: FileIdentity, *, project: bool = False) -> tuple[UUID, ...]:
         with ExitStack() as stack:
             try:
                 directory, identity = stack.enter_context(self._open_scope(scope, root_identity, create=False))
             except FileNotFoundError:
                 return ()
-            return JournaledPublisher(root, root_identity, directory, identity).pending()
+            return JournaledPublisher(root, root_identity, directory, identity, project=project).pending()
 
     @contextmanager
     def _open_scope(
@@ -71,6 +71,7 @@ class PublicationStorage:
                 fd = stack.enter_context(open_directory(self._local_directory))
                 if create and os.fstat(fd).st_dev != root_identity.device:
                     raise MutationError("A same-filesystem recovery directory is unavailable.", 422)
+                shared_device = None
                 for name in (_DIRECTORY, scope):
                     if create:
                         try:
@@ -83,10 +84,16 @@ class PublicationStorage:
                     stack.callback(os.close, fd)
                     info = os.fstat(fd)
                     if (
-                        info.st_dev != root_identity.device or info.st_uid != os.geteuid()
+                        info.st_uid != os.geteuid()
                         or stat.S_IMODE(info.st_mode) != 0o700
                     ):
                         raise MutationError("Publication storage is not private and on the target filesystem.", 422)
+                    if name == _DIRECTORY:
+                        shared_device = info.st_dev
+                    if (create or name == scope) and info.st_dev != root_identity.device:
+                        raise MutationError("Publication storage is not on the target filesystem.", 422)
+                if shared_device != root_identity.device:
+                    raise MutationError("Publication storage is not on the target filesystem.", 422)
             except FileNotFoundError:
                 if not create:
                     raise

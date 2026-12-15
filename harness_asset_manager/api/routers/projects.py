@@ -102,12 +102,14 @@ def _registry(container: BackendContainer = Depends(get_container)) -> ProjectRe
 
 
 def _present(registry: ProjectRegistry, project: Project) -> ProjectRecord:
+    status, candidate = registry.inspect_status(project)
     return ProjectRecord(
         id=project.id,
         root=str(project.root),
         name=project.name,
         enabledHarnesses=project.enabled_harnesses,
-        rootStatus=registry.status(project),
+        rootStatus=status,
+        deviceChangeReview=registry.device_change_review(project, candidate) if candidate is not None else None,
         locationRevision=project.location_revision,
     )
 
@@ -251,17 +253,33 @@ async def update_project(
 async def relink_project(
     project_id: UUID, request: Request, body: ProjectRelink, registry: ProjectRegistry = Depends(_registry),
 ) -> ProjectRecord:
-    return await run_project_registry_mutation(request, lambda: _present(registry, registry.relink(project_id, body.root)))
+    return await run_project_registry_mutation(
+        request, lambda: _present(registry, registry.relink(project_id, body.root, device_change_review=body.deviceChangeReview)),
+    )
 
 
 @router.get("/{project_id}/recovery", response_model=ProjectRecovery)
 def project_recovery(project_id: UUID, container: ProjectSnapshotContainer) -> ProjectRecovery:
     registry = container.projects
     project = registry.get(project_id)
-    if registry.status(project) != "available":
-        return ProjectRecovery(
-            transactions=[], guidance="Relink the original checkout to review any retained transactions.",
-        )
+    status, candidate = registry.inspect_status(project)
+    if candidate is not None:
+        try:
+            pending = _publication_storage(container).pending(project.id, project.root, candidate.root)
+        except (OSError, ValueError, MutationError):
+            return ProjectRecovery(transactions=[], guidance="Recovery storage could not be inspected safely. " + _RETAIN_FILES)
+        if not pending:
+            return ProjectRecovery(transactions=[], guidance="Verify the checkout to keep the current registration.")
+        return ProjectRecovery(transactions=[
+            ProjectRecoveryTransaction(
+                transactionId=transaction_id, purpose="unknown", status="manual", relativePaths=[],
+                retainedPath=f"project-publication/{project.id.hex}/{transaction_id.hex}",
+                guidance="The filesystem ID changed. " + _RETAIN_FILES,
+            )
+            for transaction_id in pending
+        ], guidance="Review the retained transactions before verifying this checkout.")
+    if status != "available":
+        return ProjectRecovery(transactions=[], guidance="Relink the original checkout to review any retained transactions.")
     try:
         storage = _publication_storage(container)
         with (

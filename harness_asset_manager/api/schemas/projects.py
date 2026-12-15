@@ -44,6 +44,7 @@ class ProjectUpdate(ProjectModel):
 
 class ProjectRelink(ProjectModel):
     root: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
+    deviceChangeReview: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
 
 
 class ProjectRecord(ProjectModel):
@@ -52,6 +53,7 @@ class ProjectRecord(ProjectModel):
     name: str
     enabledHarnesses: tuple[ProjectHarness, ...]
     rootStatus: RootStatus
+    deviceChangeReview: str | None = None
     locationRevision: int = Field(default=0, ge=0)
 
 

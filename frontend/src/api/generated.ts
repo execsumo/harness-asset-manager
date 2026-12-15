@@ -4213,6 +4213,8 @@ export interface components {
         };
         /** ProjectRecord */
         ProjectRecord: {
+            /** Devicechangereview */
+            deviceChangeReview?: string | null;
             /** Enabledharnesses */
             enabledHarnesses: ("claude" | "codex")[];
             /**
@@ -4233,7 +4235,7 @@ export interface components {
              * Rootstatus
              * @enum {string}
              */
-            rootStatus: "available" | "missing" | "replaced" | "unavailable";
+            rootStatus: "available" | "missing" | "replaced" | "device_changed" | "unavailable";
         };
         /** ProjectRecovery */
         ProjectRecovery: {
@@ -4289,6 +4291,8 @@ export interface components {
         };
         /** ProjectRelink */
         ProjectRelink: {
+            /** Devicechangereview */
+            deviceChangeReview?: string | null;
             /** Root */
             root: string;
         };
