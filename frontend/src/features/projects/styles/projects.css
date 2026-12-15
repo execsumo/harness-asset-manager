@@ -572,3 +572,15 @@
     }
   }
 }
+
+@layer features {
+  .adopt-dialog__failures {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .adopt-dialog__failures .adopt-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,11 +1,11 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { X } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { errorMessage } from "../../api/http";
 import { BulkActionBar } from "../../components/BulkActionBar";
+import { BulkAdoptionDialog } from "../../components/BulkAdoptionDialog";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { LoadingSpinner } from "../../components/LoadingSpinner";
 import { useToast } from "../../components/Toast";
@@ -221,103 +221,86 @@ function BulkAdoptDialog({ candidates, startImmediately, enabled, onApplied, onC
     return () => window.clearTimeout(timer);
   }, [startImmediately]);
 
-  const stopDismiss = (event: Event) => { if (applying.current) event.preventDefault(); };
   const actionLabel = banner
     ? `Adopt ${drafts.length} remaining`
     : `Adopt ${drafts.length} ${drafts.length === 1 ? "asset" : "assets"}`;
 
-  return <Dialog.Root open onOpenChange={(open) => { if (!open && !applying.current) onClose(); }}>
-    <Dialog.Portal>
-      <Dialog.Overlay className="dialog-overlay" />
-      <Dialog.Content className="dialog-content adopt-dialog" onEscapeKeyDown={stopDismiss} onInteractOutside={stopDismiss}
-        onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus(); }}>
-        <div className="dialog-header dialog-header--split">
-          <div>
-            <Dialog.Title className="dialog-title">Adopt project assets</Dialog.Title>
-            <Dialog.Description className="dialog-subtitle">
-              Copy selected assets into your User library. Existing User assets and project files won't change.
-            </Dialog.Description>
-          </div>
-          <Dialog.Close className="dialog-close-btn" aria-label="Close" disabled={adopting}>
-            <X size={16} aria-hidden="true" />
-          </Dialog.Close>
-        </div>
+  return <BulkAdoptionDialog title="Adopt project assets"
+    description="Copy selected assets into your User library. Existing User assets and project files won't change."
+    pending={adopting} canClose={() => !applying.current} onClose={onClose} restoreFocus={restoreFocus}>
+    {!enabled && <ErrorBanner message="Turn on Imports to User in Settings to continue." />}
+    {adopting ? <p role="status" className="adopt-dialog__status">Adopting assets: {processed} of {drafts.length} processed.</p> : null}
+    {rowErrors.size > 0 ? <ErrorBanner message={`Fix ${rowErrors.size} ${rowErrors.size === 1 ? "User slug" : "User slugs"} before adopting.`} /> : null}
+    {banner ? (
+      <p ref={statusRef} tabIndex={-1} role="status" className="adopt-dialog__status" data-tone="warning">
+        {banner}
+      </p>
+    ) : null}
 
-        {!enabled && <ErrorBanner message="Turn on Imports to User in Settings to continue." />}
-        {adopting ? <p role="status" className="adopt-dialog__status">Adopting assets: {processed} of {drafts.length} processed.</p> : null}
-        {rowErrors.size > 0 ? <ErrorBanner message={`Fix ${rowErrors.size} ${rowErrors.size === 1 ? "User slug" : "User slugs"} before adopting.`} /> : null}
-        {banner ? (
-          <p ref={statusRef} tabIndex={-1} role="status" className="adopt-dialog__status" data-tone="warning">
-            {banner}
-          </p>
-        ) : null}
-
-        <form className="dialog-form adopt-dialog__form" onSubmit={(event) => event.preventDefault()}>
-          {(singleSharedSource || sharedMultiSources.length >= 2) ? (
-            <div className="adopt-dialog__meta">
-              {singleSharedSource ? (
-                <span>Source: <strong>{singleSharedSource}</strong></span>
-              ) : sharedMultiSources.length >= 2 ? (
-                <label className="adopt-dialog__shared-source">
-                  <span>Source</span>
-                  <select className="form-field__select adopt-row__source" aria-label="Source for all"
-                    disabled={adopting} value={selectedSharedKey} onChange={(event) => applySharedSource(event.currentTarget.value)}>
-                    {!selectedSharedKey && <option value="">Mixed sources</option>}
-                    {sharedMultiSources.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-                  </select>
-                </label>
-              ) : null}
-            </div>
+    <form className="dialog-form adopt-dialog__form" onSubmit={(event) => event.preventDefault()}>
+      {(singleSharedSource || sharedMultiSources.length >= 2) ? (
+        <div className="adopt-dialog__meta">
+          {singleSharedSource ? (
+            <span>Source: <strong>{singleSharedSource}</strong></span>
+          ) : sharedMultiSources.length >= 2 ? (
+            <label className="adopt-dialog__shared-source">
+              <span>Source</span>
+              <select className="form-field__select adopt-row__source" aria-label="Source for all"
+                disabled={adopting} value={selectedSharedKey} onChange={(event) => applySharedSource(event.currentTarget.value)}>
+                {!selectedSharedKey && <option value="">Mixed sources</option>}
+                {sharedMultiSources.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
           ) : null}
+        </div>
+      ) : null}
 
-          <div className="adopt-dialog__cols" aria-hidden="true">
-            <span>Asset</span>
-            <span>User slug</span>
-          </div>
+      <div className="adopt-dialog__cols" aria-hidden="true">
+        <span>Asset</span>
+        <span>User slug</span>
+      </div>
 
-          <div ref={listRef} className="adopt-dialog__list ui-scrollbar">
-            {drafts.map(({ slug, sources, sourceIndex, userSlug }) => {
-              const validationError = rowErrors.get(slug);
-              const serverError = errorBySlug.get(slug);
-              const rowError = validationError ?? serverError;
-              return (
-                <div key={slug} className="adopt-row" data-invalid={Boolean(rowError) || undefined}>
-                  <div className="adopt-row__asset">
-                    <span className="adopt-row__name" title={slug}>{slug}</span>
-                    {sources.length > 1 ? (
-                      <select className="form-field__select adopt-row__source" aria-label={`Source for ${slug}`}
-                        disabled={adopting} value={sourceIndex}
-                        onChange={(event) => updateDraft(slug, { sourceIndex: Number(event.currentTarget.value) })}>
-                        {sources.map((copy, index) => <option key={sourceKey(copy)} value={index}>{sourceLabel(copy)}</option>)}
-                      </select>
-                    ) : !singleSharedSource && sources[0] ? (
-                      <span className="adopt-row__source-tag">{sourceLabel(sources[0])}</span>
-                    ) : null}
-                  </div>
-                  <input className="form-field__input adopt-row__input" aria-label={`User slug for ${slug}`}
-                    value={userSlug} disabled={adopting} required maxLength={128} pattern={projectSlugPattern}
-                    aria-invalid={Boolean(rowError) || undefined}
-                    onChange={(event) => updateDraft(slug, { userSlug: event.currentTarget.value })} />
-                  {rowError ? <p className="adopt-row__error" role="alert">{rowError}</p> : null}
-                </div>
-              );
-            })}
-          </div>
+      <div ref={listRef} className="adopt-dialog__list ui-scrollbar">
+        {drafts.map(({ slug, sources, sourceIndex, userSlug }) => {
+          const validationError = rowErrors.get(slug);
+          const serverError = errorBySlug.get(slug);
+          const rowError = validationError ?? serverError;
+          return (
+            <div key={slug} className="adopt-row" data-invalid={Boolean(rowError) || undefined}>
+              <div className="adopt-row__asset">
+                <span className="adopt-row__name" title={slug}>{slug}</span>
+                {sources.length > 1 ? (
+                  <select className="form-field__select adopt-row__source" aria-label={`Source for ${slug}`}
+                    disabled={adopting} value={sourceIndex}
+                    onChange={(event) => updateDraft(slug, { sourceIndex: Number(event.currentTarget.value) })}>
+                    {sources.map((copy, index) => <option key={sourceKey(copy)} value={index}>{sourceLabel(copy)}</option>)}
+                  </select>
+                ) : !singleSharedSource && sources[0] ? (
+                  <span className="adopt-row__source-tag">{sourceLabel(sources[0])}</span>
+                ) : null}
+              </div>
+              <input className="form-field__input adopt-row__input" aria-label={`User slug for ${slug}`}
+                value={userSlug} disabled={adopting} required maxLength={128} pattern={projectSlugPattern}
+                aria-invalid={Boolean(rowError) || undefined}
+                onChange={(event) => updateDraft(slug, { userSlug: event.currentTarget.value })} />
+              {rowError ? <p className="adopt-row__error" role="alert">{rowError}</p> : null}
+            </div>
+          );
+        })}
+      </div>
 
-          <div className="dialog-footer">
-            <Dialog.Close asChild>
-              <button className="btn btn-secondary" type="button" disabled={adopting}>
-                {banner ? "Done" : "Cancel"}
-              </button>
-            </Dialog.Close>
-            <button className="btn btn-primary" type="button" disabled={!enabled || !valid || adopting} aria-busy={adopting}
-              onClick={() => void adoptSelection()}>
-              {adopting ? <LoadingSpinner size="sm" label="Adopting assets" /> : null}
-              {adopting ? "Adopting…" : actionLabel}
-            </button>
-          </div>
-        </form>
-      </Dialog.Content>
-    </Dialog.Portal>
-  </Dialog.Root>;
+      <div className="dialog-footer">
+        <Dialog.Close asChild>
+          <button className="btn btn-secondary" type="button" disabled={adopting}>
+            {banner ? "Done" : "Cancel"}
+          </button>
+        </Dialog.Close>
+        <button className="btn btn-primary" type="button" disabled={!enabled || !valid || adopting} aria-busy={adopting}
+          onClick={() => void adoptSelection()}>
+          {adopting ? <LoadingSpinner size="sm" label="Adopting assets" /> : null}
+          {adopting ? "Adopting…" : actionLabel}
+        </button>
+      </div>
+    </form>
+  </BulkAdoptionDialog>;
 }

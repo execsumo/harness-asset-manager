@@ -129,12 +129,13 @@ export function usePermissionsManagementController() {
   );
 
   const handlePromotePermission = useCallback(
-    async (id: string, observedHarness?: string | null): Promise<void> => {
+    async (id: string, observedHarness?: string | null, reportError = true): Promise<void> => {
       try {
         await pendingPermissionRegistry.run(id, async () => {
           await promoteMutation.mutateAsync({ id, observedHarness: observedHarness ?? null });
         });
       } catch (error) {
+        if (!reportError) throw error;
         setActionErrorMessage(error instanceof Error ? error.message : "Could not adopt permission");
       }
     },

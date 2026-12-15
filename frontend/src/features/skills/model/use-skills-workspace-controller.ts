@@ -182,12 +182,12 @@ export function useSkillsWorkspaceController(): SkillsWorkspaceController {
     );
   }
 
-  async function handleManageSkillFromList(skillRef: string): Promise<void> {
+  async function handleManageSkillFromList(skillRef: string, reportError = true): Promise<void> {
     await runStructuralAction(
       skillRef,
       "manage",
       () => manageMutation.mutateAsync({ skillRef }),
-      true,
+      reportError,
     );
   }
 
@@ -199,14 +199,11 @@ export function useSkillsWorkspaceController(): SkillsWorkspaceController {
     await runToggleSkill(skillRef, harness, currentState, true);
   }
 
-  async function handleManageAll(): Promise<void> {
+  async function handleManageAll() {
     setPendingBulkAction("manage-all");
     setActionErrorMessage("");
     try {
-      await manageAllMutation.mutateAsync();
-    } catch (error) {
-      setActionErrorMessage(error instanceof Error ? error.message : "Unable to manage all skills.");
-      throw error;
+      return await manageAllMutation.mutateAsync();
     } finally {
       setPendingBulkAction(null);
     }
@@ -633,7 +630,7 @@ const context: SkillsWorkspaceContextValue = {
     selectedSkillRef,
     multiSelectedRefs,
     multiSelectPending,
-    onManageAll: () => void handleManageAll(),
+    onManageAll: handleManageAll,
     onManageSkill: handleManageSkillFromList,
     onOpenSkill: handleOpenSkill,
     onToggleCell: handleToggleCell,

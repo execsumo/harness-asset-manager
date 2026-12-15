@@ -1,3 +1,4 @@
+import { useBulkAdoption } from "../../../components/BulkAdoptionDialog";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -68,7 +69,6 @@ export default function PermissionsPage() {
   const [search, setSearch] = useState("");
   const [checkedIds, setCheckedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [bulkPending, setBulkPending] = useState<MultiSelectAction | null>(null);
-  const [adoptingSelected, setAdoptingSelected] = useState(false);
   const [bulkErrorMessage, setBulkErrorMessage] = useState("");
   const copy = usePermissionsCopy();
   const common = useCommonCopy();
@@ -330,19 +330,16 @@ export default function PermissionsPage() {
       ),
     }));
 
-  const handleAdoptSelected = useCallback(async () => {
-    const ids = entries
-      .filter((entry) => entry.kind === "unmanaged" && checkedIds.has(entry.id))
-      .map((entry) => entry.id);
-    if (ids.length === 0) return;
-    setAdoptingSelected(true);
-    try {
-      for (const id of ids) await handlePromotePermission(id);
-      clearChecked();
-    } finally {
-      setAdoptingSelected(false);
-    }
-  }, [checkedIds, clearChecked, entries, handlePromotePermission]);
+  const bulkAdoption = useBulkAdoption("permission", "permissions");
+  function removeAdopted(ids: ReadonlySet<string>) {
+    setCheckedIds((current) => new Set([...current].filter((id) => !ids.has(id))));
+  }
+
+  function handleAdoptSelected(trigger: HTMLElement) {
+    const items = entries.filter((entry) => entry.kind === "unmanaged" && checkedIds.has(entry.id))
+      .map(({ id }) => ({ id, label: id }));
+    void bulkAdoption.start(trigger, items, ({ id }) => handlePromotePermission(id, null, false), removeAdopted);
+  }
 
   const setDetailId = useCallback(
     (id: string | null) => {
@@ -406,6 +403,7 @@ export default function PermissionsPage() {
 
   return (
     <>
+      {bulkAdoption.dialog}
       <div className="page-chrome">
         <PageHeader
           title={copy.inUse.title}
@@ -590,10 +588,10 @@ export default function PermissionsPage() {
               <button
                 type="button"
                 className="bulk-bar__action"
-                onClick={() => void handleAdoptSelected()}
-                disabled={adoptingSelected || bulkPending !== null}
+                onClick={(event) => handleAdoptSelected(event.currentTarget)}
+                disabled={bulkAdoption.pending || bulkPending !== null}
               >
-                {adoptingSelected ? (
+                {bulkAdoption.pending ? (
                   <LoadingSpinner size="sm" label={copy.inUse.adoptingSelected} />
                 ) : (
                   <Plus size={15} aria-hidden="true" />

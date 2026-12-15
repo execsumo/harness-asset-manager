@@ -1,3 +1,4 @@
+import { useBulkAdoption } from "../../../components/BulkAdoptionDialog";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -102,7 +103,6 @@ export default function McpInUsePage() {
   const [selectedUntrackedNames, setSelectedUntrackedNames] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [adoptingSelected, setAdoptingSelected] = useState(false);
   const [bulkHarnessPending, setBulkHarnessPending] = useState<MultiSelectAction | null>(null);
   const [chooseConfigName, setChooseConfigName] = useState<string | null>(null);
   const setTagsMutation = useSetMcpServerTagsMutation();
@@ -262,29 +262,17 @@ export default function McpInUsePage() {
     });
   }, []);
 
-  const handleAdoptSelected = useCallback(async () => {
-    const names = entries
-      .filter((entry) => {
-        if (entry.kind !== "unmanaged" || !selectedUntrackedNames.has(entry.name)) return false;
-        const group = groupMap.get(entry.name);
-        return group ? group.identical : true;
-      })
-      .map((entry) => entry.name);
-    if (names.length === 0) return;
-    setAdoptingSelected(true);
-    try {
-      for (const name of names) {
-        try {
-          await handleAdoptConfig(name);
-        } catch {
-          // Handled by controller actionErrorMessage
-        }
-      }
-      setSelectedUntrackedNames(new Set());
-    } finally {
-      setAdoptingSelected(false);
-    }
-  }, [entries, groupMap, handleAdoptConfig, selectedUntrackedNames]);
+  const bulkAdoption = useBulkAdoption("MCP server", "MCP servers");
+  function removeAdopted(ids: ReadonlySet<string>) {
+    setSelectedUntrackedNames((current) => new Set([...current].filter((id) => !ids.has(id))));
+  }
+
+  function handleAdoptSelected(trigger: HTMLElement) {
+    const items = entries.filter((entry) => entry.kind === "unmanaged" && selectedUntrackedNames.has(entry.name)
+      && (groupMap.get(entry.name)?.identical ?? true))
+      .map((entry) => ({ id: entry.name, label: entry.displayName }));
+    void bulkAdoption.start(trigger, items, ({ id }) => handleAdoptConfig(id, {}, false), removeAdopted);
+  }
 
   const identicalServers = useMemo(() => {
     return entries.filter((e) => {
@@ -295,15 +283,10 @@ export default function McpInUsePage() {
   }, [entries, groupMap]);
   const identicalCount = identicalServers.length;
 
-  const onAdoptIdenticalServers = useCallback(async () => {
-    for (const server of identicalServers) {
-      try {
-        await handleAdoptConfig(server.name);
-      } catch {
-        // Handled by controller
-      }
-    }
-  }, [handleAdoptConfig, identicalServers]);
+  function onAdoptIdenticalServers(trigger: HTMLElement) {
+    const items = identicalServers.map(({ name, displayName }) => ({ id: name, label: displayName }));
+    void bulkAdoption.start(trigger, items, ({ id }) => handleAdoptConfig(id, {}, false), removeAdopted);
+  }
 
   const findEntry = useCallback(
     (name: string): McpInventoryEntryDto | null =>
@@ -562,6 +545,7 @@ export default function McpInUsePage() {
 
   return (
     <>
+      {bulkAdoption.dialog}
       <div className="page-chrome">
         <PageHeader
           title={copy.inUse.title}
@@ -572,9 +556,8 @@ export default function McpInUsePage() {
                 <button
                   type="button"
                   className="action-pill action-pill--md action-pill--accent"
-                  onClick={() => {
-                    void onAdoptIdenticalServers();
-                  }}
+                  onClick={(event) => onAdoptIdenticalServers(event.currentTarget)}
+                  disabled={bulkAdoption.pending}
                 >
                   {copy.review.adoptIdentical(identicalCount)}
                 </button>
@@ -785,10 +768,10 @@ export default function McpInUsePage() {
             <button
               type="button"
               className="bulk-bar__action"
-              onClick={() => void handleAdoptSelected()}
-              disabled={adoptingSelected || multiSelectPending !== null}
+              onClick={(event) => handleAdoptSelected(event.currentTarget)}
+              disabled={bulkAdoption.pending || multiSelectPending !== null}
             >
-              {adoptingSelected ? (
+              {bulkAdoption.pending ? (
                 <LoadingSpinner size="sm" label={copy.inUse.adoptingSelected || "Adopting selected servers..."} />
               ) : (
                 <Plus size={15} />

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
+import { useBulkAdoption } from "../../../components/BulkAdoptionDialog";
 import { BulkActionBar, type BulkHarnessState } from "../../../components/BulkActionBar";
 import { ArchiveBulkAction } from "../../../components/ArchiveBulkAction";
 import { ConfirmActionDialog } from "../../../components/ConfirmActionDialog";
@@ -46,7 +47,6 @@ export default function SlashCommandsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [selectedRefs, setSelectedRefs] = useState<ReadonlySet<string>>(() => new Set());
-  const [adoptingSelected, setAdoptingSelected] = useState(false);
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const setTagsMutation = useSetSlashCommandTagsMutation();
   const archiveMutation = useSetSlashCommandArchivedMutation();
@@ -172,22 +172,19 @@ export default function SlashCommandsPage() {
     setSearchParams(params, { replace: true });
   }, [searchParams, setSearchParams]);
 
-  const handleAdoptSelected = useCallback(async () => {
-    const selectedRows = entries.flatMap((entry) => {
-      if (entry.kind === "unmanaged" && selectedRefs.has(entry.id) && primaryReviewAction(entry.review) === "import") {
-        return [entry.review];
-      }
-      return [];
-    });
-    if (selectedRows.length === 0) return;
-    setAdoptingSelected(true);
-    try {
-      for (const row of selectedRows) await controller.handleReviewAction(row, "import");
-      setSelectedRefs(new Set());
-    } finally {
-      setAdoptingSelected(false);
-    }
-  }, [controller, entries, selectedRefs]);
+  const bulkAdoption = useBulkAdoption("slash command", "slash commands");
+  function removeAdopted(ids: ReadonlySet<string>) {
+    setSelectedRefs((current) => new Set([...current].filter((id) => !ids.has(id))));
+  }
+
+  function handleAdoptSelected(trigger: HTMLElement) {
+    const items = entries.flatMap((entry) => entry.kind === "unmanaged" && selectedRefs.has(entry.id)
+      && primaryReviewAction(entry.review) === "import"
+      ? [{ id: entry.id, label: entry.review.name, row: entry.review }] : []);
+    void bulkAdoption.start(trigger, items, async ({ row }) => {
+      await controller.handleReviewAction(row, "import", false);
+    }, removeAdopted);
+  }
 
   const selectedCount = selectedRefs.size;
   const selectedManagedEntries = useMemo(
@@ -239,6 +236,7 @@ export default function SlashCommandsPage() {
 
   return (
     <>
+      {bulkAdoption.dialog}
       <div className="page-chrome">
         <PageHeader
           title={title}
@@ -408,10 +406,10 @@ export default function SlashCommandsPage() {
               <button
                 type="button"
                 className="bulk-bar__action"
-                onClick={() => void handleAdoptSelected()}
-                disabled={adoptingSelected || controller.bulkPending !== null}
+                onClick={(event) => handleAdoptSelected(event.currentTarget)}
+                disabled={bulkAdoption.pending || controller.bulkPending !== null}
               >
-                {adoptingSelected ? (
+                {bulkAdoption.pending ? (
                   <LoadingSpinner size="sm" label="Adopting selected commands..." />
                 ) : (
                   <Plus size={15} />

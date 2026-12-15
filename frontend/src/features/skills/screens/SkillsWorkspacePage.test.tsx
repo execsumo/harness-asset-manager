@@ -284,7 +284,7 @@ describe("Skills unified inventory page", () => {
     expect(within(toolbar).getByRole("button", { name: "Adopt" })).toBeInTheDocument();
 
     fireEvent.click(within(toolbar).getByRole("button", { name: "Adopt" }));
-    await waitFor(() => expect(hooks.onManageSkill).toHaveBeenCalledWith("local:untracked-skill"));
+    await waitFor(() => expect(hooks.onManageSkill).toHaveBeenCalledWith("local:untracked-skill", false));
   });
 
   it("reports failed bulk adoption and keeps the failed skill selected for retry", async () => {
@@ -293,7 +293,10 @@ describe("Skills unified inventory page", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Select all visible skills" }));
     const toolbar = screen.getByRole("toolbar", { name: "Bulk actions" });
     fireEvent.click(within(toolbar).getByRole("button", { name: "Adopt" }));
-    expect(await screen.findByText("Adopted 0 of 1 skills. 1 skill could not be adopted. User store unavailable.")).toBeVisible();
+    const dialog = within(await screen.findByRole("dialog", { name: "Adopt skills" }));
+    expect(await dialog.findByText("Adopted 0 of 1 skill. 1 could not be adopted.")).toBeVisible();
+    expect(dialog.getByText("User store unavailable.")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Done" }));
     expect(screen.getByRole("checkbox", { name: "Deselect Untracked Skill" })).toBeChecked();
   });
 

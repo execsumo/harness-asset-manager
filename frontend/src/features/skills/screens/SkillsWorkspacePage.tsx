@@ -1,3 +1,4 @@
+import { useBulkAdoption } from "../../../components/BulkAdoptionDialog";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -96,8 +97,6 @@ export default function SkillsWorkspacePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { filters, updateFilters } = useSkillsInUseSession();
   const [selectedUntrackedRefs, setSelectedUntrackedRefs] = useState<ReadonlySet<string>>(() => new Set());
-  const [pendingUntrackedAction, setPendingUntrackedAction] = useState<"adopt" | null>(null);
-  const [adoptionError, setAdoptionError] = useState<string | null>(null);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const copy = useSkillsCopy();
   const common = useCommonCopy();
@@ -299,34 +298,11 @@ export default function SkillsWorkspacePage() {
     });
   }
 
-  async function handleAdoptSelected() {
-    const refs = sortedRows
-      .filter((row) => selectedUntrackedRefs.has(row.skillRef) && row.actions.canManage)
-      .map((row) => row.skillRef);
-    if (refs.length === 0) return;
-    setPendingUntrackedAction("adopt");
-    setAdoptionError(null);
-    const adopted = new Set<string>();
-    let firstError: string | undefined;
-    try {
-      for (const ref of refs) {
-        try {
-          await onManageSkill(ref);
-          adopted.add(ref);
-        } catch (error) {
-          firstError ??= error instanceof Error ? error.message : "Try again.";
-        }
-      }
-      removeUntrackedSelection(adopted);
-      const failed = refs.length - adopted.size;
-      if (failed) {
-        setAdoptionError(`Adopted ${adopted.size} of ${refs.length} skills. ${failed} ${failed === 1 ? "skill" : "skills"} could not be adopted. ${firstError ?? ""}`);
-      } else {
-        toast(`Adopted ${adopted.size} ${adopted.size === 1 ? "skill" : "skills"}.`);
-      }
-    } finally {
-      setPendingUntrackedAction(null);
-    }
+  const bulkAdoption = useBulkAdoption("skill", "skills");
+  function handleAdoptSelected(trigger: HTMLElement) {
+    const items = sortedRows.filter((row) => selectedUntrackedRefs.has(row.skillRef) && row.actions.canManage)
+      .map((row) => ({ id: row.skillRef, label: row.name }));
+    void bulkAdoption.start(trigger, items, ({ id }) => onManageSkill(id, false), removeUntrackedSelection);
   }
 
   const selectedAdoptableUntrackedCount = useMemo(
@@ -428,9 +404,9 @@ export default function SkillsWorkspacePage() {
   }
 
   const userAdoption = selectedAdoptableUntrackedCount > 0 ? (
-    <button type="button" className="bulk-bar__action" onClick={() => void handleAdoptSelected()}
-      disabled={pendingUntrackedAction !== null || multiSelectPending !== null}>
-      {pendingUntrackedAction === "adopt" ? <LoadingSpinner size="sm" label={copy.review.adoptingSelected} /> : <Plus size={15} />}
+    <button type="button" className="bulk-bar__action" onClick={(event) => handleAdoptSelected(event.currentTarget)}
+      disabled={bulkAdoption.pending || multiSelectPending !== null}>
+      {bulkAdoption.pending ? <LoadingSpinner size="sm" label={copy.review.adoptingSelected} /> : <Plus size={15} />}
       {projectBulk.chosen.length > 0 ? `Adopt untracked skills (${selectedAdoptableUntrackedCount})`
         : selectedAdoptableUntrackedCount === selectedCount ? copy.review.adoptSelected
           : `${copy.review.adoptSelected} (${selectedAdoptableUntrackedCount})`}
@@ -439,8 +415,8 @@ export default function SkillsWorkspacePage() {
 
   return (
     <>
-      {adoptionError ? <ErrorBanner message={adoptionError} onDismiss={() => { setAdoptionError(null); dismissActionError(); }} />
-        : actionErrorMessage ? <ErrorBanner message={actionErrorMessage} onDismiss={dismissActionError} /> : null}
+      {bulkAdoption.dialog}
+      {actionErrorMessage ? <ErrorBanner message={actionErrorMessage} onDismiss={dismissActionError} /> : null}
       {!actionErrorMessage && hasData && queryErrorMessage ? <ErrorBanner message={queryErrorMessage} /> : null}
 
       <div className="page-chrome">
@@ -456,8 +432,11 @@ export default function SkillsWorkspacePage() {
               <button
                 type="button"
                 className="action-pill action-pill--md action-pill--accent"
-                disabled={pendingBulkAction !== null || untrackedCount === 0}
-                onClick={onManageAll}
+                disabled={bulkAdoption.pending || pendingBulkAction !== null || untrackedCount === 0}
+                onClick={(event) => void bulkAdoption.startBatch(event.currentTarget, async () => {
+                  const { managedCount, failures } = await onManageAll();
+                  return { adopted: managedCount, failures: failures.map(({ skillRef, name, error }) => ({ id: skillRef, label: name, reason: error })) };
+                })}
               >
                 {pendingBulkAction === "manage-all" ? <LoadingSpinner size="sm" label={copy.review.adoptingAllSkills} /> : null}
                 {copy.review.adoptAllEligible}
@@ -583,7 +562,7 @@ export default function SkillsWorkspacePage() {
       {!projectBulk.chosen.length && selectedCount > 0 ? (
         <BulkActionBar
           selectedCount={selectedCount}
-          pending={multiSelectPending ?? pendingUntrackedAction}
+          pending={multiSelectPending}
           onClear={clearUserSelection}
           showHarnessActions={selectedManagedCount > 0 && statusFilter !== "archived"}
           onEnableAll={onMultiSelectEnableAll}

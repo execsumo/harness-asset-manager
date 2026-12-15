@@ -140,18 +140,20 @@ export function useSlashCommandsController() {
   async function handleReviewAction(
     row: SlashCommandReviewDto,
     action = primaryReviewAction(row),
+    report = true,
   ): Promise<boolean> {
     if (!action) return false;
-    setActionError("");
+    if (report) setActionError("");
     try {
       if (action === "import") {
         await importMutation.mutateAsync({ target: row.target, name: row.name });
       } else {
         await resolveMutation.mutateAsync({ target: row.target, name: row.name, action });
       }
-      toast(reviewSuccessMessage(action));
+      if (report) toast(reviewSuccessMessage(action));
       return true;
     } catch (error) {
+      if (!report) throw error;
       setActionError(error instanceof Error ? error.message : "Unable to update slash command review item.");
       return false;
     }
