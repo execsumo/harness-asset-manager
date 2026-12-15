@@ -51,8 +51,9 @@ class CheckoutIdentity:
         return (
             self.root.device != current.root.device
             and all(
-                old.device == self.root.device and new.device == current.root.device
-                and old.birth_ns is not None and old.birth_ns == new.birth_ns and old.inode == new.inode
+                (old.device != self.root.device and old == new)
+                or (old.device == self.root.device and new.device == current.root.device
+                    and old.birth_ns is not None and old == replace(new, device=old.device))
                 for old, new in zip(previous_entries, current_entries, strict=True)
             )
         )
@@ -314,8 +315,11 @@ class ProjectRegistry:
                     root != project.root or not project.identity.device_number_changed(identity)
                     or self.device_change_review(project, identity) != device_change_review
                 ):
-                    raise MutationError("The checkout no longer matches the filesystem ID change you reviewed.", 409)
+                    raise self._stale_device_review()
                 self._require_verifiable_recovery(project, identity)
+                # Journal inspection may take time. Recheck the path immediately before persisting.
+                if self.inspect_status(project) != ("device_changed", identity):
+                    raise self._stale_device_review()
             else:
                 if project.identity != identity:
                     raise MutationError("Select the original Git checkout at its new location.", 409)
@@ -327,6 +331,13 @@ class ProjectRegistry:
             projects[project_id] = updated
             self._save(projects)
             return updated
+
+    @staticmethod
+    def _stale_device_review() -> MutationError:
+        return MutationError(
+            "The checkout changed since you reviewed it. Close this dialog and review it again in Settings.",
+            409, code="stale_preview",
+        )
 
     def _require_verifiable_recovery(self, project: Project, identity: CheckoutIdentity) -> None:
         # Only safely verified completed journals may be ignored; never alter retained files.

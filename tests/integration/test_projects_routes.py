@@ -181,7 +181,7 @@ class ProjectRoutesTests(unittest.IsolatedAsyncioTestCase):
             verification = {"root": str(root), "deviceChangeReview": observed["deviceChangeReview"]}
             stale = await request("POST", detail + "/relink", {**verification, "deviceChangeReview": "0" * 64})
             self.assertEqual(stale[0], 409)
-            self.assertIn("no longer matches", stale[2])
+            self.assertEqual(json.loads(stale[2])["code"], "stale_preview")
             recovery = json.loads((await request("GET", detail + "/recovery"))[2])
             self.assertEqual(recovery["transactions"][0]["transactionId"], str(UUID(hex=retained.name)))
             self.assertEqual(recovery["transactions"][0]["status"], "manual")
