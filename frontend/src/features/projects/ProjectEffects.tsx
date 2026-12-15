@@ -1,14 +1,12 @@
 import { useRef, useState } from "react";
 
-import { userImportRequest, type ProjectEffectRequest, type ProjectPreferenceKey, type ProjectUserImportRequest } from "./actions";
+import { userImportRequest, type ProjectEffectRequest, type ProjectPreferenceKey } from "./actions";
 import { projectEffectWriter } from "./api";
 import { ProjectActionDialog, ProjectActionPicker } from "./ProjectActions";
 import {
-  projectSlugPattern, type ProjectAsset, type ProjectAssetsInventory, type ProjectInventory,
+  type ProjectAsset, type ProjectAssetsInventory, type ProjectInventory,
   type ProjectRegistry, type ProjectTarget,
 } from "./model";
-
-const slugRegex = new RegExp(`^${projectSlugPattern}$`);
 
 export function ProjectPreferenceCopies({ inventory, target, registry }: {
   inventory: Extract<ProjectInventory, { family: "configs" }>;
@@ -35,43 +33,22 @@ export function ProjectPreferenceCopies({ inventory, target, registry }: {
   return <ProjectActionPicker options={options} inventory={inventory} projects={registry.projects} writer={projectEffectWriter} />;
 }
 
-export function ProjectUserImport({ asset, inventory, registry, initiallyOpen = false }: {
-  asset: ProjectAsset;
-  inventory: ProjectAssetsInventory;
-  registry: ProjectRegistry;
-  initiallyOpen?: boolean;
+type UserImportSource = { asset: ProjectAsset; inventory: ProjectAssetsInventory; registry: ProjectRegistry; sourcePath: string };
+
+export function ProjectUserImportDialog({ asset, inventory, registry, sourcePath, onClose, restoreFocus }: UserImportSource & {
+  onClose: () => void; restoreFocus: () => void;
 }) {
-  const [open, setOpen] = useState(initiallyOpen);
-  const [slug, setSlug] = useState(asset.locator.slug);
-  const [review, setReview] = useState<ProjectUserImportRequest>();
+  return <ProjectActionDialog option={userImportRequest(asset, asset.locator.slug)} inventory={inventory} writer={projectEffectWriter}
+    projects={registry.projects} importSourcePath={sourcePath} expectedSourceId={asset.pin?.sourceId} previewOnOpen
+    onClose={onClose} restoreFocus={restoreFocus} />;
+}
+
+export function ProjectUserImport(props: UserImportSource) {
+  const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const reviewTrigger = useRef<HTMLButtonElement>(null);
-
-  function startReview() {
-    if (!slugRegex.test(slug)) return;
-    setReview(userImportRequest(asset, slug));
-  }
-
-  return (
-    <div className="section-stack">
-      <div><button ref={trigger} type="button" className="action-pill action-pill--md" aria-expanded={open}
-        onClick={() => setOpen(!open)}>Import to User</button></div>
-      {open ? (
-        <form className="project-links" onSubmit={(event) => { event.preventDefault(); startReview(); }}>
-          <label className="project-editor__field">
-            User slug
-            <input className="text-input" value={slug} required maxLength={128} pattern={projectSlugPattern}
-              onChange={(event) => setSlug(event.currentTarget.value)} />
-          </label>
-          <button ref={reviewTrigger} type="submit" className="action-pill action-pill--md action-pill--accent"
-            disabled={!slugRegex.test(slug)}>Review import</button>
-          <button type="button" className="action-pill action-pill--md"
-            onClick={() => { setOpen(false); trigger.current?.focus(); }}>Cancel import</button>
-        </form>
-      ) : null}
-      {review ? <ProjectActionDialog option={review} inventory={inventory} writer={projectEffectWriter}
-        projects={registry.projects} expectedSourceId={asset.pin?.sourceId} previewOnOpen onClose={() => setReview(undefined)}
-        restoreFocus={() => reviewTrigger.current?.focus()} /> : null}
-    </div>
-  );
+  return <>
+    <div><button ref={trigger} type="button" className="action-pill action-pill--md" aria-haspopup="dialog"
+      onClick={() => setOpen(true)}>Import to User</button></div>
+    {open ? <ProjectUserImportDialog {...props} onClose={() => setOpen(false)} restoreFocus={() => trigger.current?.focus()} /> : null}
+  </>;
 }

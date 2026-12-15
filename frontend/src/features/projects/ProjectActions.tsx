@@ -13,9 +13,10 @@ import {
   previewMatches, projectAnchor, sameLocator, type ProjectActionLocator, type ProjectActionPreview,
   type ProjectActionRequest, type ProjectPreferenceKey, type ProjectWriter,
 } from "./actions";
-import { projectHarnessLabels, projectKeys, type ProjectInventory, type ProjectRegistry } from "./model";
+import { projectHarnessLabels, projectKeys, projectSlugPattern, type ProjectInventory, type ProjectRegistry } from "./model";
 import { ProjectTransferCollision } from "./transferApi";
 
+const slugRegex = new RegExp(`^${projectSlugPattern}$`);
 const labels = { install: "Install", update: "Sync from source", resync: "Restore pinned revision", import_to_user: "Import to User", copy_preferences: "Copy preferences" };
 const effects = { create: "Create", replace: "Replace", link: "Link existing files", patch: "Patch selected preferences", no_change: "No changes" };
 
@@ -80,13 +81,14 @@ type Step = { kind: "choose"; error?: string } | { kind: "previewing" }
   | { kind: "collision"; details: ProjectTransferCollision["details"] }
   | { kind: "applying"; preview: ProjectActionPreview };
 
-export function ProjectActionDialog({ option, inventory, writer, projects, expectedSourceId, previewOnOpen = false, onClose, restoreFocus }: {
+export function ProjectActionDialog({ option, inventory, writer, projects, expectedSourceId, previewOnOpen = false, importSourcePath, onClose, restoreFocus }: {
   option: ProjectActionRequest;
   inventory: ProjectInventory;
   writer: ProjectWriter;
   projects: ProjectRegistry["projects"];
   expectedSourceId?: string;
   previewOnOpen?: boolean;
+  importSourcePath?: string;
   onClose: () => void;
   restoreFocus: () => void;
 }) {
@@ -94,6 +96,9 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
   const { toast } = useToast();
   const [step, setStep] = useState<Step>({ kind: "choose" });
   const [selectedKeys, setSelectedKeys] = useState<ProjectPreferenceKey[]>([]);
+  const importing = option.operation === "import_to_user";
+  const [userSlug, setUserSlug] = useState(importing ? option.destination.slug : "");
+  const validSlug = slugRegex.test(userSlug);
   const [confirmed, setConfirmed] = useState(false);
   const attempt = useRef<AbortController | null>(null);
   const applyPending = useRef(false);
@@ -129,7 +134,10 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
   function requestPreview() {
     if (step.kind !== "choose" || attempt.current) return;
     let request = option;
-    if (option.operation === "copy_preferences") {
+    if (option.operation === "import_to_user") {
+      if (!validSlug) return;
+      request = { ...option, destination: { ...option.destination, slug: userSlug } };
+    } else if (option.operation === "copy_preferences") {
       if (!selectedKeys.length) return;
       request = { ...option, source: { ...option.source, keys: selectedKeys }, destination: { ...option.destination, keys: selectedKeys } };
     }
@@ -232,17 +240,28 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
         <Dialog.Content className="dialog-content project-editor" onEscapeKeyDown={preventWhileApplying}
           onInteractOutside={preventWhileApplying} onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus(); }}>
           <Dialog.Title className="dialog-title">{actionLabel(option)}</Dialog.Title>
-          <Dialog.Description className="dialog-description">Review the source and destination before applying this change.</Dialog.Description>
+          <Dialog.Description className="dialog-description">
+            {importing ? "Copy this asset into your User library. The project files won't change." : "Review the source and destination before applying this change."}
+          </Dialog.Description>
           <div className="section-stack">
             <dl className="project-facts">
               <div><dt>Source</dt><dd>{option.source ? describeLocator(option.source, projects, true) : (
                 <>{option.operation === "resync" ? "Pinned snapshot" : "Mapped origin"}{pin ? <> · <code>{pin.sourceId}</code></> : null}</>
-              )}</dd></div>
-              <div><dt>Destination</dt><dd>{describeLocator(option.destination, projects, true)}</dd>
+              )}</dd>
+                {importSourcePath ? <dd><code className="project-path">{importSourcePath}</code></dd> : null}</div>
+              <div><dt>Destination</dt><dd>{importing ? "User library" : describeLocator(option.destination, projects, true)}</dd>
                 {preview || collision ? <dd><code className="project-path">{preview?.destinationPath ?? collision?.destinationPath}</code></dd> : null}</div>
               {option.operation !== "copy_preferences" ? <div><dt>Revision</dt>
                 <dd><code>{option.operation === "resync" ? pin?.revision : option.revision ?? (preview?.operation === "import_to_user" ? preview.pin.revision : undefined)}</code></dd></div> : null}
             </dl>
+            {importing ? <label className="project-editor__field">
+              User slug
+              <input className="text-input" value={userSlug} required maxLength={128} pattern={projectSlugPattern}
+                disabled={applying || step.kind === "previewing"} onChange={(event) => {
+                  setUserSlug(event.currentTarget.value);
+                  setStep({ kind: "choose" });
+                }} />
+            </label> : null}
             {option.operation === "copy_preferences" && !preview ? (
               <fieldset className="project-editor__fields" disabled={step.kind !== "choose"}>
                 <legend>Preferences to copy</legend>
@@ -276,11 +295,11 @@ export function ProjectActionDialog({ option, inventory, writer, projects, expec
               </button></Dialog.Close>
               {preview ? (preview.effect !== "no_change" ? <button type="button" className="btn btn-primary"
                 disabled={applying || (needsConfirmation && !confirmed)} aria-busy={applying} onClick={() => void applyPreview()}>
-                {applying ? "Applying…" : "Apply change"}
+                {importing ? (applying ? "Importing…" : "Import asset") : (applying ? "Applying…" : "Apply change")}
               </button> : null) : collision ? null : (
                 <button type="button" className="btn btn-primary" aria-busy={step.kind === "previewing"}
-                  disabled={step.kind === "previewing" || (option.operation === "copy_preferences" && !selectedKeys.length)}
-                  onClick={() => void requestPreview()}>{step.kind === "previewing" ? "Loading preview…" : "Preview change"}</button>
+                  disabled={step.kind === "previewing" || (importing && !validSlug) || (option.operation === "copy_preferences" && !selectedKeys.length)}
+                  onClick={requestPreview}>{step.kind === "previewing" ? "Loading preview…" : importing ? "Review import" : "Preview change"}</button>
               )}
             </div>
           </div>

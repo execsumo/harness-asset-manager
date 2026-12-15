@@ -10,7 +10,7 @@ import { UiTooltip } from "../../components/ui/UiTooltip";
 import { isProjectRemote, readProjectInventory, useProjectRegistry } from "./api";
 import { useProjectsCopy } from "./i18n";
 import { CreateProjectDocument, ProjectDetailSheet, ProjectDocumentDetail } from "./ProjectEditors";
-import { ProjectUserImport } from "./ProjectEffects";
+import { ProjectUserImport, ProjectUserImportDialog } from "./ProjectEffects";
 import { ProjectInstallForm, ProjectPinnedTransfers } from "./ProjectTransfers";
 import {
   PROJECT_SETTINGS_PATH, projectHarnessLabels, projectKeys, projectLocationRevision, projectRootLabels,
@@ -291,10 +291,16 @@ export function useProjectColumns(
     ? copies(overlay.copy.asset.id, overlay.copy.project.id).filter(isObservedCopy)
       .find(({ target }) => target.harness === overlay.copy.target.harness)
     : undefined;
+  // Follow the current inventory after a write or refetch.
+  const currentCopy = overlay?.kind === "copy" && !observed
+    ? copies(overlay.copy.asset.locator.slug, overlay.copy.project.id)
+      .find((entry): entry is ProjectCopy => !isObservedCopy(entry) && entry.target.harness === overlay.copy.target.harness)
+    : undefined;
+  const importUnavailable = overlay?.kind === "copy" && overlay.action === "import"
+    && (!registry?.userImportWritesAvailable || !currentCopy || !canImportCopy(currentCopy));
   const staleOverlay = (overlayViews !== null && (!transfersEnabled || overlayViews.length === 0))
-    || (overlay?.kind === "observed" && !observedCopy) || (overlay?.kind === "copy" && observed);
-  // An install or create sheet whose project lost every usable inventory closes instead of
-  // waiting invisibly and reappearing on a later refetch.
+    || (overlay?.kind === "observed" && !observedCopy) || (overlay?.kind === "copy" && observed) || importUnavailable;
+  // Close unavailable overlays instead of letting them reappear after a later refetch.
   useEffect(() => {
     if (staleOverlay) setOverlay(null);
   }, [staleOverlay]);
@@ -304,13 +310,14 @@ export function useProjectColumns(
     overlayNode = (
       <ProjectObservedDetail copy={observedCopy} onClose={close} restoreFocus={restoreFocus} />
     );
-  } else if (overlay?.kind === "copy" && registry && !observed) {
-    // Read the freshest copy so the sheet follows refetches after a write.
-    const current = copies(overlay.copy.asset.locator.slug, overlay.copy.project.id)
-      .find((entry): entry is ProjectCopy => !isObservedCopy(entry) && entry.target.harness === overlay.copy.target.harness) ?? overlay.copy;
-    overlayNode = (
-      <ProjectCopyDetail key={JSON.stringify([current.asset.locator, projectLocationRevision(current.project), current.project.root])}
-        copy={current} registry={registry} reader={reader} action={overlay.action}
+  } else if (overlay?.kind === "copy" && registry && !observed && !importUnavailable) {
+    const current = currentCopy ?? overlay.copy;
+    const key = JSON.stringify([current.asset.locator, projectLocationRevision(current.project), current.project.root]);
+    overlayNode = overlay.action === "import" ? (
+      <ProjectUserImportDialog key={key} asset={current.asset} inventory={current.inventory} registry={registry}
+        sourcePath={`${current.project.root}/${projectDocumentRelativePath(current.asset)}`} onClose={close} restoreFocus={restoreFocus} />
+    ) : (
+      <ProjectCopyDetail key={key} copy={current} registry={registry} reader={reader} action={overlay.action}
         onClose={close} restoreFocus={restoreFocus} />
     );
   } else if (overlay?.kind === "install" && registry && transfersEnabled) {
@@ -388,11 +395,15 @@ function ProjectObservedDetail({ copy, onClose, restoreFocus }: {
   );
 }
 
+function projectDocumentRelativePath(asset: ProjectAsset): string {
+  return asset.locator.family === "skills" ? `${asset.relativePath}/SKILL.md` : asset.relativePath;
+}
+
 function ProjectCopyDetail({ copy, registry, reader, action, onClose, restoreFocus }: {
   copy: ProjectCopy;
   registry: ProjectRegistry;
   reader: ProjectInventoryReader;
-  action?: "import" | "sync";
+  action?: "sync";
   onClose: () => void;
   restoreFocus: () => void;
 }) {
@@ -416,13 +427,13 @@ function ProjectCopyDetail({ copy, registry, reader, action, onClose, restoreFoc
         <p className="settings-row__sub">{text.assetReadOnly} <Link to={PROJECT_SETTINGS_PATH}>{text.assetSettings}</Link></p>
       ) : null}
       {canImportCopy(copy) ? registry.userImportWritesAvailable ? (
-        <ProjectUserImport asset={asset} inventory={inventory} registry={registry} initiallyOpen={action === "import"} />
+        <ProjectUserImport asset={asset} inventory={inventory} registry={registry} sourcePath={`${project.root}/${projectDocumentRelativePath(asset)}`} />
       ) : (
         <p className="settings-row__sub">{text.importsOff} <Link to={PROJECT_SETTINGS_PATH}>{text.importSettings}</Link></p>
       ) : null}
       {asset.localStatus !== "missing" && asset.localStatus !== "invalid" && asset.localStatus !== "collision" ? (
         <ProjectDocumentDetail project={project} locator={{ ...asset.locator, scope: inventory.scope }}
-          relativePath={asset.locator.family === "skills" ? `${asset.relativePath}/SKILL.md` : asset.relativePath}
+          relativePath={projectDocumentRelativePath(asset)}
           editable={registry.transferWritesAvailable === true && writable} />
       ) : <code className="project-path">{asset.relativePath}</code>}
     </ProjectDetailSheet>

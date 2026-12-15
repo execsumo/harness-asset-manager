@@ -258,7 +258,7 @@ describe("project columns in a family matrix", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open demo in Project B (Claude Code) — Locally modified" }));
     const dialog = within(await screen.findByRole("dialog", { name: "demo · Project" }));
     expect(dialog.getByText("Locally modified")).toBeVisible();
-    expect(await dialog.findByText(/Destination: Project · Project B/)).toBeVisible();
+    expect(await dialog.findByText("Project file:")).toBeVisible();
     for (const name of ["Sync from source", "Reconnect source", "Import to User"]) {
       expect(dialog.queryByRole("button", { name })).not.toBeInTheDocument();
     }
@@ -598,15 +598,19 @@ describe("project column writes", () => {
     expect(dialog.getByRole("combobox", { name: "Source for second" })).toHaveValue("1");
   });
 
-  it("imports a clean project copy into the User library only after review", async () => {
-    const source = fixture.pinnedInventory.items[0].locator;
-    const destination = { ...source, scope: { kind: "user" }, slug: "project-demo" };
+  it("opens Adopt directly at the source and User destination, and requires confirmation", async () => {
+    const asset = fixture.pinnedInventory.items[0];
+    const source = asset.locator;
+    const first = { ...source, scope: { kind: "user" } };
+    const destination = { ...first, slug: "project-demo" };
     const reviewed = { ...fixture.installPreview, operation: "import_to_user", effect: "create",
-      destination, destinationPath: "/example/user/skills/project-demo", pin: fixture.pinnedInventory.items[0].pin };
+      destination, destinationPath: "/example/user/skills/project-demo", pin: asset.pin };
     const resource = `/api/projects/${projectA.id}/import-to-user`;
-    const writes = vi.fn<FetchHandler>(async (input) => {
+    const writes = vi.fn<FetchHandler>(async (input, init) => {
       const path = String(input);
-      if (path === `${resource}/preview`) return okJson(reviewed);
+      const body = JSON.parse(String(init?.body));
+      if (path === `${resource}/preview`) return okJson({ ...reviewed, destination: body.destination,
+        destinationPath: `/example/user/skills/${body.destination.slug}` });
       if (path === `${resource}/apply`) return okJson({ affected: [{ locator: destination, resultingDigest: reviewed.pin.installedDigest }] });
       throw new Error(`Unexpected request ${path}`);
     });
@@ -623,14 +627,22 @@ describe("project column writes", () => {
     expect(action).toHaveClass("action-pill--accent");
     expect(within(row).getByRole("checkbox", { name: "Select project asset demo" })).toBeVisible();
     fireEvent.click(action);
-    fireEvent.change(screen.getByRole("textbox", { name: "User slug" }), { target: { value: "project-demo" } });
-    fireEvent.click(screen.getByRole("button", { name: "Review import" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Import to User" }));
-    expect(await dialog.findByText(reviewed.destinationPath)).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "demo · Project" })).not.toBeInTheDocument();
+    expect(dialog.getByText("Source").parentElement).toHaveTextContent(`${projectA.root}/${asset.relativePath}/SKILL.md`);
+    expect(dialog.getByText("Destination").parentElement).toHaveTextContent("User library");
+    expect(await dialog.findByText("/example/user/skills/demo")).toBeVisible();
     expect(writes.mock.calls.map(([path]) => path)).toEqual([`${resource}/preview`]);
-    fireEvent.click(dialog.getByRole("button", { name: "Apply change" }));
+
+    fireEvent.change(dialog.getByRole("textbox", { name: "User slug" }), { target: { value: "project-demo" } });
+    expect(dialog.queryByRole("button", { name: "Import asset" })).not.toBeInTheDocument();
+    expect(dialog.queryByText("/example/user/skills/demo")).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "Review import" }));
+    expect(await dialog.findByText(reviewed.destinationPath)).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Import asset" }));
     expect(await screen.findByText("Imported to the User library.")).toBeVisible();
     expect(writes.mock.calls.map(([path, init]) => [path, JSON.parse(String(init?.body))])).toEqual([
+      [`${resource}/preview`, { operation: "import_to_user", source, destination: first, revision: reviewed.pin.revision }],
       [`${resource}/preview`, { operation: "import_to_user", source, destination, revision: reviewed.pin.revision }],
       [`${resource}/apply`, { token: reviewed.token, confirmed: true, source, destination }],
     ]);

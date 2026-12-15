@@ -10,7 +10,7 @@ import { ProjectBulkActions } from "./ProjectBulkAdopt";
 import type { ProjectCopy } from "./ProjectColumns";
 
 const skillsListKey = ["skills", "list"] as const;
-const assetSlugs = Array.from({ length: 22 }, (_, index) => `skill-${String(index + 1).padStart(2, "0")}`);
+const assetSlugs = Array.from({ length: 38 }, (_, index) => `skill-${String(index + 1).padStart(2, "0")}`);
 
 type EffectBody = Pick<ProjectUserImportRequest, "source" | "destination">;
 type ApplyBehavior = (body: EffectBody) => Response | undefined;
@@ -91,32 +91,35 @@ describe("bulk project adoption review regressions", () => {
     expect(adopted).toHaveBeenCalledExactlyOnceWith(["demo"]);
   });
 
-  it("keeps partial failures in the same batch and retains their errors through another successful batch", async () => {
-    const { dialog, adopted, attempts } = openReview(assetSlugs, {
-      apply: ({ destination }) => destination.slug === "skill-22" ? errorJson("User slug already exists.", { status: 409 }) : undefined,
+  it("adopts the full selection in one run and retries only the failed assets", async () => {
+    const { dialog, adopted, attempts, fetchMock } = openReview(assetSlugs, {
+      apply: ({ destination }) => destination.slug === "skill-38" ? errorJson("User slug already exists.", { status: 409 }) : undefined,
     });
-    const batch = dialog.getByRole("combobox", { name: "Batch" });
-    fireEvent.change(batch, { target: { value: "1" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Adopt 2 assets" }));
-    const failure = await dialog.findByText("User slug already exists.");
-    expect(failure).toBeVisible();
-    expect(batch).toHaveValue("1");
-    expect(adopted).toHaveBeenNthCalledWith(1, ["skill-21"]);
-    expect(dialog.getByRole("status")).toHaveFocus();
-
-    fireEvent.change(batch, { target: { value: "0" } });
-    fireEvent.click(dialog.getByRole("button", { name: "Adopt 20 assets" }));
-    const status = await dialog.findByText("Adopted 20 assets into your User library. 1 remaining.");
+    fireEvent.click(dialog.getByRole("button", { name: "Adopt 38 assets" }));
+    const status = await dialog.findByText("Adopted 37 assets into your User library. 1 could not be adopted.");
     expect(status).toHaveFocus();
-    expect(adopted).toHaveBeenNthCalledWith(2, assetSlugs.slice(0, 20));
     expect(dialog.getByText("User slug already exists.")).toBeVisible();
-    const input = dialog.getByRole("textbox", { name: "User slug for skill-22" });
+    expect(adopted).toHaveBeenNthCalledWith(1, assetSlugs.slice(0, 37));
+    expect(attempts.map(({ destination }) => destination.slug)).toEqual(assetSlugs);
+    expect(fetchMock.mock.calls.map(([url]) => String(url).split("/").pop())).toEqual(
+      assetSlugs.flatMap(() => ["preview", "apply"]),
+    );
+    const input = dialog.getByRole("textbox", { name: "User slug for skill-38" });
     fireEvent.change(input, { target: { value: "renamed" } });
     expect(dialog.queryByText("User slug already exists.")).not.toBeInTheDocument();
-    fireEvent.click(dialog.getByRole("button", { name: "Adopt 1 asset" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Adopt 1 remaining" }));
     expect(await screen.findByText("Adopted 1 asset into your User library.")).toBeVisible();
-    expect(adopted).toHaveBeenNthCalledWith(3, ["skill-22"]);
+    expect(adopted).toHaveBeenNthCalledWith(2, ["skill-38"]);
     expect(attempts.at(-1)?.destination.slug).toBe("renamed");
+    expect(attempts).toHaveLength(39);
+  });
+
+  it("blocks duplicate User slugs anywhere in the selection", () => {
+    const { dialog, fetchMock } = openReview(assetSlugs);
+    fireEvent.change(dialog.getByRole("textbox", { name: "User slug for skill-38" }), { target: { value: "skill-01" } });
+    expect(dialog.getByRole("button", { name: "Adopt 38 assets" })).toBeDisabled();
+    expect(dialog.getByText("Fix 2 User slugs before adopting.")).toBeVisible();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("clears only errors for rows actually changed by a shared source edit", async () => {
