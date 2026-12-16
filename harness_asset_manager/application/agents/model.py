@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Literal, Mapping
 
 from harness_asset_manager.errors import MutationError
+from harness_asset_manager.harness.contracts import AgentRenderFormat
 
 
 class AgentParseError(ValueError):
@@ -286,7 +287,7 @@ class AgentTarget:
     root_path: Path
     output_dir: Path
     file_glob: str
-    render_format: Literal["markdown", "codex_toml"]
+    render_format: AgentRenderFormat
     docs_url: str
     installed: bool
     unavailable_reason: str | None = None

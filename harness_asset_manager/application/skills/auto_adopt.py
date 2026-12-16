@@ -13,6 +13,7 @@ from harness_asset_manager.portable_paths import is_sync_artifact
 
 from .inventory import InventoryEntry, SkillInventory
 from .mutations import SkillsMutationService
+from .policy import read_only_sighting
 from .read_models import SkillsReadModelService
 
 
@@ -87,6 +88,10 @@ class SkillsAutoAdoptService:
                         enabled = {
                             adapter.harness for adapter in self.read_models.enabled_installed_adapters()
                         }
+                        # fx can already load this skill from another harness's root.
+                        # Do not create an ambiguous second $name during automatic adoption.
+                        if any(s.harness == "fx" and read_only_sighting(s.harness, s.scope) for s in entry.sightings):
+                            enabled.discard("fx")
                         for harness in self.default_harnesses():
                             if harness in enabled:
                                 self.mutations.enable_managed_package(package_path, harness)
@@ -117,7 +122,11 @@ class SkillsAutoAdoptService:
 
     @staticmethod
     def _unsafe_reason(entry: InventoryEntry) -> str | None:
-        sightings = [sighting for sighting in entry.sightings if sighting.kind == "harness"]
+        sightings = [
+            sighting for sighting in entry.sightings
+            if sighting.kind == "harness"
+            and not (sighting.harness == "fx" and read_only_sighting(sighting.harness, sighting.scope))
+        ]
         if not sightings:
             return "no harness copy was found"
         for sighting in sightings:

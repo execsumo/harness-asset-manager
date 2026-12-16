@@ -6,9 +6,14 @@ from typing import Callable, Mapping
 
 import tomli_w
 
+from harness_asset_manager.application.materialized_binding import (
+    MaterializedBinding,
+    directory_revision,
+)
 from harness_asset_manager.atomic_files import atomic_write_text
 from harness_asset_manager.errors import MutationError
 
+from .fx_profile import PROFILE_FILE, PROMPT_FILE, FxProfile, valid_fx_profile_name
 from .model import AgentDefinition, AgentParseError, AgentTarget
 
 # Marker for harnesses whose format differs from the store's, so the file must be
@@ -40,11 +45,39 @@ class AgentHarnessAdapter:
     def renders(self) -> bool:
         return self.target.render_format != "markdown"
 
+    @property
+    def materialized(self) -> bool:
+        return self.target.render_format == "fx_profile"
+
     def binding_path(self, slug: str) -> Path:
+        if self.materialized:
+            return self.target.output_dir / slug / PROFILE_FILE
         suffix = ".toml" if self.renders else ".md"
         return self.target.output_dir / f"{slug}{suffix}"
 
+    def slug_for(self, path: Path) -> str:
+        return path.parent.name if self.materialized else path.stem
+
+    def occupied(self, slug: str) -> bool:
+        path = self.binding_path(slug)
+        if self.materialized:
+            path = path.parent
+        return path.exists() or path.is_symlink()
+
+    def is_current_fx_profile(self, agent: AgentDefinition) -> bool:
+        path = self.binding_path(agent.slug)
+        try:
+            MaterializedBinding(path.parent).require_clean()
+            native, expected = FxProfile.read(path), FxProfile.from_agent(agent)
+            return (native.description, native.options, native.prompt.strip()) == (
+                expected.description, expected.options, expected.prompt.strip(),
+            )
+        except (OSError, ValueError, MutationError):
+            return False
+
     def owns(self, path: Path) -> bool:
+        if self.materialized:
+            return MaterializedBinding(path.parent).marked()
         if self.renders:
             return _has_marker(path)
         if not path.is_symlink():
@@ -67,6 +100,11 @@ class AgentHarnessAdapter:
     def enable(self, agent: AgentDefinition) -> None:
         self._require_supported()
         path = self.binding_path(agent.slug)
+        if self.materialized:
+            if not valid_fx_profile_name(agent.slug):
+                raise MutationError("fx profile names allow 1–64 lowercase letters, digits, dashes or underscores; main is reserved", status=400)
+            MaterializedBinding(path.parent).write(FxProfile.from_agent(agent).write)
+            return
         if self.renders:
             if path.exists() and not _has_marker(path):
                 raise MutationError(
@@ -95,6 +133,9 @@ class AgentHarnessAdapter:
     def disable(self, slug: str) -> None:
         self._require_supported()
         path = self.binding_path(slug)
+        if self.materialized:
+            MaterializedBinding(path.parent).remove()
+            return
         if not path.exists() and not path.is_symlink():
             return
         if self.renders:
@@ -116,7 +157,19 @@ class AgentHarnessAdapter:
             raise MutationError(f"no unmanaged agent at {path}", status=404)
         if self.owns(path):
             raise MutationError(f"refusing to delete an agent managed by Harness Asset Manager: {path}")
-        path.unlink()
+        if self.materialized:
+            # Refuse to remove a profile folder that has unrelated files or links.
+            self.fx_adoption_revision(path)
+            path.with_name(PROMPT_FILE).unlink(missing_ok=True)
+            path.unlink()
+            path.parent.rmdir()
+        else:
+            path.unlink()
+
+    def fx_adoption_revision(self, path: Path) -> str:
+        if path.parent.is_symlink() or set(item.name for item in path.parent.iterdir()) - {PROFILE_FILE, PROMPT_FILE}:
+            raise MutationError(f"{path.parent} contains files HAM cannot take ownership of", status=409)
+        return directory_revision(path.parent)
 
     def unmanaged_paths(self) -> tuple[Path, ...]:
         """Files in this harness's agents dir that we do not own."""
@@ -126,6 +179,7 @@ class AgentHarnessAdapter:
             path
             for path in sorted(self.target.output_dir.glob(self.target.file_glob))
             if not path.is_symlink() and not self.owns(path)
+            and (not self.materialized or (valid_fx_profile_name(path.parent.name) and not path.parent.is_symlink()))
         )
 
     def orphaned_links(self) -> tuple[Path, ...]:

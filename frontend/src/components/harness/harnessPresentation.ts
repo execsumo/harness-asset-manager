@@ -6,8 +6,9 @@ import agyLogo from "../../assets/harness-logos/agy-logo.svg";
 import droidLogo from "../../assets/harness-logos/droid-logo.png";
 import hermesLogo from "../../assets/harness-logos/hermes-logo.png";
 import piLogo from "../../assets/harness-logos/pi-logo.svg";
+import fxLogo from "../../assets/harness-logos/fx-logo.svg";
 
-export type HarnessLogoKey = "claude" | "codex" | "cursor" | "hermes" | "opencode" | "agy" | "droid" | "pi";
+export type HarnessLogoKey = "claude" | "codex" | "cursor" | "hermes" | "opencode" | "agy" | "droid" | "pi" | "fx";
 
 interface HarnessPresentation {
   logoSrc: string;
@@ -42,6 +43,10 @@ const HARNESS_LOGO_ASSETS: Record<HarnessLogoKey, HarnessPresentation> = {
   droid: {
     logoSrc: droidLogo,
     variant: "droid",
+  },
+  fx: {
+    logoSrc: fxLogo,
+    variant: "fx",
   },
   pi: {
     logoSrc: piLogo,

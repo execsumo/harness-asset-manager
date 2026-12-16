@@ -15,6 +15,7 @@ from .policy import (
     can_manage,
     cell_state,
     display_status,
+    read_only_sighting,
     stop_managing_status,
 )
 
@@ -201,7 +202,7 @@ def deletable_harness_labels(entry: InventoryEntry, columns: tuple[InventoryColu
         for sighting in entry.sightings
         if sighting.kind == "harness"
         and sighting.harness is not None
-        and sighting.scope != "plugin"
+        and not read_only_sighting(sighting.harness, sighting.scope)
         and not sighting.detail
         and sighting.path is not None
     }

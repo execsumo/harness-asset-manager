@@ -15,9 +15,11 @@ from harness_asset_manager.harness.catalog import mcp_agent_binding_capability
 from harness_asset_manager.harness.hermes_profiles import hermes_profile_name
 from harness_asset_manager.hashing import hash_file
 
+from ..materialized_binding import MaterializedBinding
 from ..mcp.mappers import get_mapper
 from ..mcp.store import McpServerStore
 from .adapters import GENERATED_MARKER, AgentHarnessAdapter, parse_codex_agent
+from .fx_profile import METADATA_KEY, FxProfile
 from .hermes_profile import ensure_profile
 from .inventory import TargetResolver
 from .ledger import AgentBindingLedger, build_record
@@ -25,6 +27,7 @@ from .model import (
     AgentAdoptConflict,
     AgentAdoptionValidationError,
     AgentDefinition,
+    AgentParseError,
     AgentTarget,
     McpAgentBinding,
 )
@@ -245,6 +248,12 @@ class AgentMutationService:
             if on_conflict not in ("keep_store", "replace_store"):
                 raise MutationError(f"unknown conflict resolution: {on_conflict}")
 
+        if adapter.materialized:
+            try:
+                return self._adopt_fx(adapter, slug, ref, keep_store=collides and on_conflict == "keep_store")
+            except AgentParseError as error:
+                raise MutationError(str(error), status=400) from error
+
         if not (collides and on_conflict == "keep_store"):
             missing_fields = self._missing_adoption_fields(adapter, harness_path)
             if missing_fields:
@@ -270,6 +279,46 @@ class AgentMutationService:
         # from the file we just wrote, so a later clobber is measured against the
         # content this harness actually received.
         self._enable(adapter, harness, self._require_agent(slug))
+        if self.asset_tags is not None:
+            existing_tags = self.asset_tags.get_tags("agents", ref)
+            if existing_tags:
+                self.asset_tags.set_tags("agents", slug, existing_tags)
+        return slug
+
+    def _adopt_fx(
+        self, adapter: AgentHarnessAdapter, slug: str, ref: str, *, keep_store: bool,
+    ) -> str:
+        path = adapter.binding_path(slug)
+        revision = adapter.fx_adoption_revision(path)
+        binding = MaterializedBinding(path.parent)
+        if keep_store:
+            agent = self._require_agent(slug)
+            # Validate the store profile before taking ownership of an occupied folder.
+            FxProfile.from_agent(agent)
+            document = None
+        else:
+            native = FxProfile.read(path)
+            document = render_agent_document(
+                name=slug, description=native.description, prompt=native.prompt,
+                extra_metadata=[(METADATA_KEY, dict(native.options))],
+            )
+        lock = file_lock(self.reconcile_lock_path) if self.reconcile_lock_path else nullcontext()
+        with lock:
+            if self.archive and self.archive.is_archived("agents", slug):
+                raise MutationError("unarchive the agent before adopting it", status=409)
+            binding.claim(revision)
+            try:
+                if document is not None:
+                    self.store.write_raw(slug, document)
+                if keep_store:
+                    self._enable_locked(adapter, adapter.target.id, self._require_agent(slug))
+                else:
+                    self.ledger.upsert(slug, build_record(
+                        harness=adapter.target.id, store_path=self.store.path_for(slug), rendered_path=path,
+                    ))
+            except Exception:
+                binding.remove(keep_copy=True)
+                raise
         if self.asset_tags is not None:
             existing_tags = self.asset_tags.get_tags("agents", ref)
             if existing_tags:
@@ -335,7 +384,7 @@ class AgentMutationService:
         for target in self.targets:
             adapter = self.adapters[target.id]
             for path in adapter.unmanaged_paths():
-                ref = f"{target.id}/{path.stem}"
+                ref = f"{target.id}/{adapter.slug_for(path)}"
                 try:
                     adopted.append(self.adopt(ref))
                 except AgentAdoptConflict:
@@ -725,7 +774,9 @@ class AgentMutationService:
         content = agent.path.read_text(encoding="utf-8")
         for _target, adapter in enabled_bindings:
             path = adapter.binding_path(slug)
-            if adapter.renders:
+            if adapter.materialized:
+                MaterializedBinding(path.parent).remove(keep_copy=True)
+            elif adapter.renders:
                 if path.exists():
                     text = path.read_text(encoding="utf-8")
                     lines = text.splitlines(keepends=True)

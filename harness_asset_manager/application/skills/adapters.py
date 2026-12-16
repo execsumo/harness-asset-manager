@@ -5,11 +5,20 @@ import json
 import shutil
 from concurrent.futures import Executor, ThreadPoolExecutor
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, ContextManager
 from uuid import uuid4
 
+from harness_asset_manager.application.materialized_binding import (
+    MARKER,
+    MaterializedBinding,
+    directory_revision,
+)
+from harness_asset_manager.config_document import (
+    ConfigDocumentError,
+    load_config_document,
+)
 from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness import (
     FileTreeAvailability,
@@ -250,6 +259,10 @@ class FileTreeSkillsAdapter(SkillsHarnessAdapter):
         candidate = self._binding_path(package_dir, scope=scope, include_discovery=include_discovery)
         return candidate.exists() or candidate.is_symlink()
 
+    def owns_binding(self, package_path: Path, *, scope: str | None = None) -> bool:
+        path = self.binding_path(package_path.name, scope=scope)
+        return path.is_symlink() and path.resolve() == package_path.resolve()
+
     def binding_path(self, package_dir: str, *, scope: str | None = None) -> Path:
         return self._binding_path(package_dir, scope=scope)
 
@@ -465,6 +478,106 @@ class FileTreeSkillsAdapter(SkillsHarnessAdapter):
         return tuple(selected)
 
 
+class MaterializedSkillsAdapter(FileTreeSkillsAdapter):
+    """fx's native skills root rejects links; compatibility sightings are read-only."""
+
+    def __init__(self, *, home: Path, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._home = home
+
+    def _binding_path(self, package_dir: str, *, scope: str | None = None, include_discovery: bool = True) -> Path:
+        return self._default_binding_path(package_dir, scope=scope)
+
+    def scan(self, **kwargs) -> SkillsHarnessScan:
+        if not self._is_installed():
+            return SkillsHarnessScan(harness=self.harness, label=self.label, logo_key=self.logo_key, installed=False)
+        scan = super().scan(**kwargs)
+        authorities = [self._home.resolve()]
+        settings_path = self.managed_root.parent / "settings.json"
+        try:
+            settings = load_config_document(settings_path.read_text(encoding="utf-8"), file_format="json")
+            configured = settings.get("skill_symlink_authorities")
+            if isinstance(configured, list):
+                authorities.extend(
+                    Path(path).resolve() for path in configured[:32]
+                    if isinstance(path, str) and Path(path).is_absolute() and ".." not in Path(path).parts
+                )
+        except (OSError, ValueError, ConfigDocumentError):
+            pass
+        skills = []
+        for observation in scan.skills:
+            path = observation.package.root_path
+            if observation.scope != "canonical":
+                if path.is_symlink() and not any(_link_target_is_under(path, root) for root in authorities):
+                    continue
+                skills.append(replace(observation, classification="unmanaged"))
+            elif not path.is_symlink() and not (path / "SKILL.md").is_symlink():
+                binding = MaterializedBinding(path)
+                if binding.marked():
+                    try:
+                        binding.require_clean()
+                        detail = ""
+                    except (OSError, ValueError, MutationError):
+                        detail = "edited-copy"
+                    skills.append(replace(observation, classification="managed", detail=detail))
+                else:
+                    skills.append(observation)
+        return replace(scan, skills=tuple(skills))
+
+    def enable_shared_package(self, package_path: Path, *, scope: str | None = None) -> None:
+        self._install(package_path, self.binding_path(package_path.name, scope=scope))
+
+    def is_current_copy(self, package_path: Path, *, scope: str | None = None) -> bool:
+        binding = MaterializedBinding(self.binding_path(package_path.name, scope=scope))
+        try:
+            return binding.require_clean() == directory_revision(package_path)
+        except (OSError, ValueError, MutationError):
+            return False
+
+    def _install(self, source: Path, target: Path, *, adopt: bool = False) -> None:
+        directory_revision(source)  # Reject linked and special files before copying.
+        if not (source / "SKILL.md").is_file():
+            raise MutationError(f"Missing SKILL.md at {source}", status=409)
+        def populate(stage: Path) -> None:
+            shutil.copytree(
+                source, stage, dirs_exist_ok=True, symlinks=True,
+                ignore=lambda directory, _names: {MARKER} if Path(directory) == source else set(),
+            )
+
+        MaterializedBinding(target).write(populate, adopt=adopt)
+
+    def adopt_local_copy(self, existing_dir: Path, package_path: Path, *, scope: str | None = None) -> None:
+        if existing_dir != self.binding_path(package_path.name, scope=scope):
+            raise MutationError("fx can only take ownership of a skill at its native name", status=409)
+        self._install(package_path, existing_dir, adopt=True)
+
+    def disable_shared_package(self, package_dir: str, *, scope: str | None = None) -> None:
+        MaterializedBinding(self.binding_path(package_dir, scope=scope)).remove()
+
+    def owns_binding(self, package_path: Path, *, scope: str | None = None) -> bool:
+        return MaterializedBinding(self.binding_path(package_path.name, scope=scope)).marked()
+
+    def prepare_remove(self, package_dir: str, *, scope: str | None = None, package_path: Path | None = None) -> None:
+        path = self.binding_path(package_dir, scope=scope)
+        if path.exists() or path.is_symlink():
+            MaterializedBinding(path).require_clean()
+
+    def remove_binding(self, package_dir: str, *, scope: str | None = None, package_path: Path | None = None) -> None:
+        self.disable_shared_package(package_dir, scope=scope)
+
+    def prepare_materialize(self, package_dir: str, expected_target: Path, *, scope: str | None = None) -> None:
+        self.prepare_remove(package_dir, scope=scope)
+
+    def materialize_binding(self, package_dir: str, source_path: Path, *, scope: str | None = None) -> None:
+        self.enable_shared_package(source_path, scope=scope)
+        MaterializedBinding(self.binding_path(package_dir, scope=scope)).remove(keep_copy=True)
+
+    def prepare_remove_local_copy(self, path: Path) -> None:
+        if path.parent != self.managed_root or MaterializedBinding(path).marked():
+            raise MutationError(f"fx does not own the unmanaged skill at {path}", status=409)
+        super().prepare_remove_local_copy(path)
+
+
 @dataclass(frozen=True)
 class _ResolvedRoot:
     kind: str
@@ -573,8 +686,11 @@ def build_skills_adapters(
             if profile.dynamic_roots_resolver is not None
             else None
         )
+        adapter_type = MaterializedSkillsAdapter if profile.materialized else FileTreeSkillsAdapter
+        optional = {"home": kernel.context.home} if profile.materialized else {}
         adapters.append(
-            FileTreeSkillsAdapter(
+            adapter_type(
+                **optional,
                 harness=definition.harness,
                 label=definition.label,
                 logo_key=definition.logo_key,

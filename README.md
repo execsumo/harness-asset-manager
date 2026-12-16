@@ -64,7 +64,7 @@ unadopted alike — with a status filter to narrow the view:
 
 ## Supported Harnesses
 
-Harness Asset Manager supports **8 AI agent harnesses** across **6 asset families**:
+Harness Asset Manager supports **9 AI agent harnesses** across **7 asset families**:
 
 <table align="center">
   <tr>
@@ -98,13 +98,18 @@ Harness Asset Manager supports **8 AI agent harnesses** across **6 asset familie
       <a href="https://opencode.ai/docs">Docs</a>
     </td>
     <td align="center" valign="middle">
-      <img src="assets/harness-logos/hermes-logo.svg" alt="Hermes Agent" height="56" /><br />
-      <strong>Hermes Agent</strong><br />
-      <a href="https://hermes-agent.nousresearch.com/docs">Docs</a>
+      <img src="frontend/src/assets/harness-logos/fx-logo.svg" alt="fx" height="56" /><br />
+      <strong>fx</strong><br />
+      <a href="https://fx.sh/docs">Docs</a>
     </td>
     <td align="center" valign="middle">
       <strong>Factory Droid</strong><br />
       <a href="https://docs.factory.ai/droid-cli/overview">Docs</a>
+    </td>
+    <td align="center" valign="middle">
+      <img src="assets/harness-logos/hermes-logo.svg" alt="Hermes Agent" height="56" /><br />
+      <strong>Hermes Agent</strong><br />
+      <a href="https://hermes-agent.nousresearch.com/docs">Docs</a>
     </td>
   </tr>
 </table>
@@ -121,8 +126,9 @@ Harnesses appear in this canonical order everywhere in the app—Settings and ev
 | **Antigravity (agy)** | Yes | Yes | Yes | Yes | Partial | Yes (Denylist) |
 | **Cursor** | Yes | Yes | Yes | Yes | Yes | Yes (Denylist) |
 | **OpenCode** | Yes | Yes | Yes | Yes | Partial | No |
-| **Hermes Agent** | Yes (per-Bot¹) | Yes (Bots/Profiles¹) | Yes | Yes² (Provisional) | Not Yet | No |
+| **fx** | Yes | Yes (profiles) | Yes | No (use Skills) | Yes (opt-in) | Partial (Denylist) |
 | **Factory Droid** | Yes | Yes | Yes | Yes | Not Yet | No |
+| **Hermes Agent** | Yes (per-Bot¹) | Yes (Bots/Profiles¹) | Yes | Yes² (Provisional) | Not Yet | No |
 
 <small>
 ¹ <strong>Hermes Agent</strong> agents are represented as native Hermes <strong>Bots</strong> — one Hermes Profile per agent, each with its own identity, model routing, sessions and Skill set. Skills bind per Bot (<code>hermes:&lt;profile&gt;</code>) rather than once for the whole harness. Verified against a real Hermes v0.21.0 install. See <a href="#hermes-bots-profiles">Hermes Bots (Profiles)</a>. The older <code>$HERMES_HOME/agents/</code> Markdown convention is still maintained for separate Hermes-side tooling, but Hermes has no native loader for it.<br />
@@ -133,6 +139,9 @@ Factory Droid hooks and permissions are not currently mapped because its hook sc
 Factory Droid support is currently best-effort and targets the personal/global
 configuration under `~/.factory`. See [Factory Droid support](docs/factory-droid.md)
 for the supported asset paths, project-scope boundaries, and documentation basis.
+
+fx support is best-effort and targets the personal profile under `~/.fx` or `$FX_HOME`.
+See [fx support](docs/fx.md) for compatible skill roots, native asset paths, and limitations.
 
 Pi support is currently best-effort and targets the global agent store under
 `~/.pi/agent`. See [Pi support](docs/pi.md) for the supported resource paths and
@@ -483,6 +492,7 @@ MCP servers are stored as normalized Harness Asset Manager records, then transla
 - Antigravity (agy) uses `mcpServers` JSON entries with `serverUrl` for HTTP transports and `command`/`args`/`env` for stdio.
 - Hermes Agent uses YAML under `mcp_servers` in `~/.hermes/config.yaml` (or `$HERMES_HOME/config.yaml`).
 - Factory Droid uses JSON under `mcpServers` in `~/.factory/mcp.json`.
+- fx uses JSON under `mcpServers` in `~/.fx/mcp.json` (or `$FX_HOME/mcp.json`) for stdio and Streamable HTTP.
 
 When Harness Asset Manager finds different configs for the same MCP server, it asks you to resolve the source of truth first.
 
@@ -518,6 +528,7 @@ Hooks are stored as normalized Harness Asset Manager records using **canonical e
 - Cursor writes `~/.cursor/hooks.json`, expressing each tool category as its dedicated event (`beforeShellExecution`, `afterFileEdit`, `beforeMCPExecution`, and so on).
 - OpenCode writes `experimental.hook` entries in `opencode.json` — limited to `file_edited` (post-edit on write) and `session_completed` (stop), so coverage is partial.
 - Antigravity (agy) writes a name-keyed `~/.gemini/config/hooks.json` (discovering entries across user-level `~/.gemini/*/hooks.json` and project-level `.agents/hooks.json`), matching against tool names (`run_command`, `view_file`, …); it covers tool, stop, and (via `PreInvocation`) prompt-submit hooks, so coverage is partial.
+- fx writes command hooks to `~/.fx/hooks.json` (or `$FX_HOME/hooks.json`); the fx feature flag and file approval remain user-controlled.
 - Factory Droid hooks are not currently managed. Droid has user, project, enterprise, and legacy hook scopes with lifecycle and matcher semantics that do not map safely to HAM's canonical hook model.
 
 Because harnesses differ, not every canonical event maps to every harness. Harness Asset Manager exposes a **representability matrix** showing where each hook can sync and where it cannot, including caveats — for example, an Antigravity `user_prompt_submit` hook maps to `PreInvocation`, which fires before every model invocation rather than only on prompt submit.
@@ -549,8 +560,9 @@ The agents matrix shows the same harnesses as every other family — whichever y
 | Codex | `~/.codex/agents/` | rendered TOML |
 | Hermes | `<hermes-root>/profiles/<bot>/` (a Bot/Profile) | provisioned profile directory |
 | Factory Droid | `~/.factory/droids/` | symlink |
+| fx | `${FX_HOME:-~/.fx}/agents/<name>/` | rendered JSON profile and Markdown prompt |
 
-Most harnesses read the same Markdown format the store holds, so enabling one symlinks the store file into place — edit the agent once and every harness it is enabled for follows. **Codex** is the exception: it reads TOML with different keys (`name`, `description`, `developer_instructions`), so Harness Asset Manager renders a real file marked `# harness-asset-manager:generated`. Local edits to a rendered file are reported but never adopted — re-enabling overwrites them. **Hermes** is the other exception: an agent becomes a native Hermes **Bot** — a Profile directory HAM writes, with its own `SOUL.md` identity rendered from the store, its own model routing and its own Skill set. See [Hermes Bots (Profiles)](#hermes-bots-profiles).
+Most harnesses read the same Markdown format the store holds, so enabling one symlinks the store file into place and follows edits to the store. **Codex** instead reads TOML with different keys (`name`, `description`, `developer_instructions`), so HAM renders a real file marked `# harness-asset-manager:generated`. Local edits to that file are reported but never adopted; re-enabling overwrites them. **Hermes** uses native [Bots (Profiles)](#hermes-bots-profiles) with a `SOUL.md` identity, model routing, and Skills. **fx** uses a [native profile directory](docs/fx.md) with `profile.json` and a separate Markdown prompt; HAM refuses to overwrite local edits there.
 
 Harness Asset Manager only ever removes files it owns — a symlink into its store, or a file carrying its generated marker. Anything else in a harness's agents directory is reported as **unmanaged** for review, never overwritten. Adopting one moves it into the store (converting Codex TOML to Markdown) and installs it back; when the donor is being promoted, an incomplete donor missing its name, description, or system prompt is rejected before mutation with guidance to edit and save it before retrying. If the name is already taken in the store, Harness Asset Manager refuses to guess and asks which version to keep.
 
@@ -758,13 +770,14 @@ Denylist rules restrict shell commands, file paths, web domains, and MCP tools a
 - `web` → `api.example.com`
 - `mcp` → `server/tool`
 
-Enabling the first rule for a harness also selects that harness's no-prompt execution mode, so unlisted actions proceed and only recorded deny rules are blocked. A mode you already set yourself is kept, and your own allow, ask, and deny rules are never changed. Disabling the last rule restores the mode exactly as it was before.
+On harnesses where HAM can manage the mode, enabling the first rule also selects that harness's no-prompt execution mode, so unlisted actions proceed and only recorded deny rules are blocked. A mode you already set yourself is kept, and your own allow, ask, and deny rules are never changed. Disabling the last rule restores the mode exactly as it was before.
 
 The permissions matrix behaves like every other family view: sortable rule, harness, and applied-count columns, plus a select checkbox on each row. Managed rules support bulk apply, remove, delete, and tag; untracked rules support bulk adopt.
 
 Each harness codec translates rules into that harness's native deny surface:
 
 - Codex's native config currently supports HAM's file and web deny rules, but not shell-command or MCP deny rules.
+- fx manages patterned global denies for shell, file reads/writes and web requests. HAM does not change fx's permission mode; rules do not apply in `full-access`.
 - Cursor maps rules onto deny tokens in `~/.cursor/cli-config.json` — `Shell()`, `Read()`, `Write()`, `WebFetch()`, `Mcp()`. Multi-token shell patterns and bare-server MCP patterns are correctly reported unsupported, since Cursor's own tokens can't express either. Enabling a Cursor rule writes `approvalMode = "unrestricted"`; disabling the final rule cleans it up.
 
 Permissions support the shared managed-entry tagging controls. Permission tags are keyed by the
@@ -815,6 +828,7 @@ Every supported harness has an entry, read from its user-level config:
 | **OpenCode** | `~/.opencode/opencode.jsonc` |
 | **Hermes Agent** | `~/.hermes/config.yaml` (or `$HERMES_HOME/config.yaml`) |
 | **Factory Droid** | `~/.factory/settings.json` |
+| **fx** | `~/.fx/settings.json` (or `$FX_HOME/settings.json`) |
 
 Where a harness keeps several families in one document, the other families' keys are
 named in the catalog and withheld — in each harness's own spelling, which is not always
@@ -1144,6 +1158,7 @@ If you manage skills in a custom environment, you can override individual skill 
 | OpenCode | `HARNESS_ASSET_MANAGER_OPENCODE_ROOT` | `~/.config/opencode/skills` |
 | Hermes Agent | `HARNESS_ASSET_MANAGER_HERMES_ROOT` | `${HERMES_HOME:-~/.hermes}/skills` |
 | Factory Droid | `HARNESS_ASSET_MANAGER_FACTORY_ROOT` | `~/.factory/skills` |
+| fx | `FX_HOME` (profile root) | `~/.fx/skills` |
 | Antigravity (agy) | `HARNESS_ASSET_MANAGER_AGY_ROOT` | `~/.gemini/antigravity-cli/skills` |
 
 Note: Legacy `SKILL_MANAGER_*` env var spellings are still read as fallbacks but are deprecated.

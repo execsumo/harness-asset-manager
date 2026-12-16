@@ -129,10 +129,13 @@ Harness definitions are declared centrally in `harness_asset_manager/harness/cat
 | 4 | Antigravity | `agy` | core |
 | 5 | Cursor | `cursor` | core |
 | 6 | OpenCode | `opencode` | best effort |
-| 7 | Hermes Agent | `hermes` | best effort |
+| 7 | fx | `fx` | best effort |
 | 8 | Factory Droid | `droid` | best effort |
+| 9 | Hermes Agent | `hermes` | best effort |
 
 Every resource family resolves enabled harnesses dynamically from `catalog.py` and `settings.json`. Disabling a harness in Settings drops its column across all family matrices without requiring an app restart.
+
+fx is a global-profile integration. Config subtree writes reuse `config_document`; native skill and agent directories are materialized instead of symlinked, and a content marker guards replacement and removal. Compatibility skill roots are discovery-only. See [fx support](docs/fx.md) for the native paths and feature boundaries.
 
 ### Support tiers
 

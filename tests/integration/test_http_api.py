@@ -5,6 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
+from harness_asset_manager.harness.catalog import (
+    harness_definitions_for_family,
+    supported_harness_ids,
+)
 from harness_asset_manager.paths import APP_NAME
 from tests.support.app_harness import AppTestHarness
 from tests.support.fake_home import (
@@ -32,7 +36,7 @@ class HttpApiTests(unittest.TestCase):
                 settings["storage"]["settingsPath"],
                 str(harness.spec.xdg_data_home / APP_NAME / "settings.json"),
             )
-            self.assertEqual(len(settings["harnesses"]), 8)
+            self.assertEqual(tuple(item["harness"] for item in settings["harnesses"]), supported_harness_ids())
             opencode = next(item for item in settings["harnesses"] if item["harness"] == "opencode")
             self.assertTrue(opencode["installed"])
             self.assertTrue(opencode["supportEnabled"])
@@ -230,7 +234,7 @@ class HttpApiTests(unittest.TestCase):
 
             self.assertEqual(
                 settings["autoAdoptHarnessOptions"]["agents"],
-                ["claude", "codex", "pi", "agy", "cursor", "opencode", "droid", "hermes"],
+                [definition.harness for definition in harness_definitions_for_family("agents")],
             )
 
     def test_skills_inventory_excludes_disabled_and_undetected_harnesses(self) -> None:

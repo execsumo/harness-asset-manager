@@ -23,6 +23,7 @@ from .policy import (
     can_update,
     display_status,
     has_local_changes,
+    read_only_sighting,
 )
 from .queries import SkillsQueryService
 from .read_models import SkillsReadModelService
@@ -109,15 +110,14 @@ class SkillsMutationService:
                 if adapter.has_binding(entry.package_dir, scope=parsed.scope, include_discovery=False):
                     bindings[target] = (adapter, parsed.scope)
             for target, (adapter, scope) in bindings.items():
-                path = adapter.binding_path(entry.package_dir, scope=scope)
-                if not path.is_symlink() or path.resolve() != entry.package_path.resolve():
+                if not adapter.owns_binding(entry.package_path, scope=scope):
                     raise MutationError(f"cannot safely remove unverified binding: {target}", status=409)
             for adapter, scope in bindings.values():
                 adapter.prepare_remove(entry.package_dir, scope=scope, package_path=entry.package_path)
             for target, (adapter, scope) in bindings.items():
                 while adapter.has_binding(entry.package_dir, scope=scope, include_discovery=False):
                     path = adapter.binding_path(entry.package_dir, scope=scope)
-                    if not path.is_symlink() or path.resolve() != entry.package_path.resolve():
+                    if not adapter.owns_binding(entry.package_path, scope=scope):
                         raise MutationError(f"cannot safely remove unverified binding: {target}", status=409)
                     adapter.remove_binding(entry.package_dir, scope=scope, package_path=entry.package_path)
                     if path.is_symlink():
@@ -470,7 +470,7 @@ class SkillsMutationService:
                 if (
                     sighting.kind != "harness"
                     or sighting.harness is None
-                    or sighting.scope == "plugin"
+                    or read_only_sighting(sighting.harness, sighting.scope)
                     or sighting.detail
                     or sighting.path is None
                 ):
@@ -575,7 +575,8 @@ class SkillsMutationService:
         # Pre-flight check: ensure all required adapters are enabled and installed
         # before mutating the central store or creating bindings.
         for sighting in harness_sightings:
-            self.read_models.require_enabled_adapter(sighting.harness)
+            if not (sighting.harness == "fx" and read_only_sighting(sighting.harness, sighting.scope)):
+                self.read_models.require_enabled_adapter(sighting.harness)
         try:
             ingested = self.read_models.store.ingest(
                 source_path=harness_sightings[0].path,
@@ -590,9 +591,9 @@ class SkillsMutationService:
         adopted_copies: list[tuple[SkillsHarnessAdapter, str, str | None]] = []
         try:
             for sighting in harness_sightings:
-                adapter = self.read_models.require_enabled_adapter(sighting.harness)
-                target = BindingTarget.parse(sighting.harness)
                 if sighting.scope == "canonical":
+                    adapter = self.read_models.require_enabled_adapter(sighting.harness)
+                    target = BindingTarget.parse(sighting.harness)
                     adapter.adopt_local_copy(
                         existing_dir=sighting.path,
                         package_path=ingested,
@@ -602,7 +603,9 @@ class SkillsMutationService:
                     canonical_bound_harnesses.add(str(target))
             for sighting in harness_sightings:
                 target = BindingTarget.parse(sighting.harness)
-                if str(target) in canonical_bound_harnesses:
+                if str(target) in canonical_bound_harnesses or (
+                    target.harness == "fx" and read_only_sighting(sighting.harness, sighting.scope)
+                ):
                     continue
                 adapter = self.read_models.require_enabled_adapter(sighting.harness)
                 adapter.enable_shared_package(ingested, scope=target.scope)

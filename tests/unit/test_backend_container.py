@@ -9,6 +9,7 @@ from harness_asset_manager.application.agents.parser import parse_agent_file
 from harness_asset_manager.application.container import _migrate_legacy_layouts
 from harness_asset_manager.application.skills.manifest import SkillStoreEntry
 from harness_asset_manager.application.skills.package import fingerprint_package
+from harness_asset_manager.harness.catalog import supported_harness_ids
 from harness_asset_manager.paths import APP_NAME
 from harness_asset_manager.sources import ResolvedGitHubSkill
 from tests.support.fake_home import (
@@ -145,7 +146,7 @@ class BackendContainerServiceTests(unittest.TestCase):
                 settings["storage"]["marketplaceCachePath"],
                 str(spec.xdg_state_home / APP_NAME / "marketplace"),
             )
-            self.assertEqual(len(settings["harnesses"]), 8)
+            self.assertEqual(tuple(item["harness"] for item in settings["harnesses"]), supported_harness_ids())
             codex = next(item for item in settings["harnesses"] if item["harness"] == "codex")
             self.assertIn("managedLocation", codex)
             self.assertIn("installed", codex)

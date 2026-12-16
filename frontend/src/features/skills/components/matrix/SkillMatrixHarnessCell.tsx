@@ -39,6 +39,14 @@ export function SkillMatrixHarnessCell({
     );
   }
 
+  if (!untracked && cell.state === "found") {
+    return (
+      <span className="matrix-harness-target" data-state="observed" role="img" aria-label={`Found by ${cell.label}`}>
+        <MatrixHarnessIcon label={cell.label} logoKey={cell.logoKey} harness={cell.harness} />
+      </span>
+    );
+  }
+
   // The inventory keeps undetected harnesses in the matrix so the column set
   // stays stable, but those cells are status-only. `interactive` already
   // includes harness availability; do not let an unavailable managed cell

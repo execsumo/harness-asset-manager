@@ -23,6 +23,7 @@ from harness_asset_manager.application.permissions.read_models import (
     PermissionsReadModelService,
 )
 from harness_asset_manager.application.permissions.store import PermissionStore
+from harness_asset_manager.application.skills.adapters import MaterializedSkillsAdapter
 from harness_asset_manager.application.skills.manifest import load_skill_store_manifest
 from harness_asset_manager.application.skills.read_models import SkillsReadModelService
 from harness_asset_manager.application.skills.store import SkillStore
@@ -388,6 +389,14 @@ class BootstrapPlanner:
                     )
                     continue
 
+                if isinstance(adapter, MaterializedSkillsAdapter) and adapter.is_current_copy(store_pkg, scope=binding.scope):
+                    actions.append(BootstrapAction(
+                        family="skills", ref=ref, display_name=display_name, harness=harness,
+                        binding_target=str(binding), action="skip", target=target,
+                        reason="already-linked", detail=f"Target {target} already holds the managed copy",
+                    ))
+                    continue
+
                 legacy_targets = [
                     p
                     for p in _links_to(adapter, store_key, link_index)
@@ -579,7 +588,15 @@ class BootstrapPlanner:
                     )
                     continue
 
-                renders = adapter.renders if adapter is not None else False
+                materialized = adapter is not None and adapter.materialized
+                if materialized and adapter is not None and adapter.is_current_fx_profile(agent):
+                    actions.append(BootstrapAction(
+                        family="agents", ref=slug, display_name=display_name, harness=harness,
+                        action="skip", target=target, reason="already-linked",
+                        detail=f"Agent '{slug}' is already rendered at {target}",
+                    ))
+                    continue
+                renders = adapter.renders if adapter is not None and not materialized else False
 
                 # 4. Target already the correct binding
                 if renders:
@@ -600,7 +617,7 @@ class BootstrapPlanner:
                             )
                         )
                         continue
-                else:
+                elif not materialized:
                     if target.is_symlink():
                         try:
                             if target.resolve() == agent.path.resolve():
@@ -621,7 +638,7 @@ class BootstrapPlanner:
                             pass
 
                 # 5. Target exists, foreign content
-                if target.exists() or target.is_symlink():
+                if target.exists() or target.is_symlink() or (materialized and adapter is not None and adapter.occupied(slug)):
                     if renders:
                         store_sha = _safe_hash_text(render_codex_agent(agent))
                         baseline_sha = record.rendered_sha256

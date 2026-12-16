@@ -54,16 +54,7 @@ class ConfigsService:
         if not path.is_file():
             return {}
         doc = _read(path, profile.file_format, harness_name)
-        home_dir = str(self.kernel.context.home)
-        definition = self.kernel.definition(harness_name)
-        family_owned_keys = (
-            definition.bindings["configs"].exclusion_keys
-            if definition
-            and "configs" in definition.bindings
-            and hasattr(definition.bindings["configs"], "exclusion_keys")
-            else frozenset()
-        )
-        return extract_preferences(doc, family_owned_keys, home_dir)
+        return extract_preferences(doc, profile.exclusion_keys, str(self.kernel.context.home))
 
     def _portable_home(self) -> Path | None:
         home = getattr(getattr(self.kernel, "context", None), "home", None)
@@ -157,7 +148,10 @@ class ConfigsService:
         lock_path = path.with_suffix(path.suffix + ".lock")
         with file_lock(lock_path):
             doc = _read(path, profile.file_format, harness)
-            for key, value in record.preferences.items():
+            preferences = extract_preferences(
+                record.preferences, profile.exclusion_keys, str(self.kernel.context.home)
+            )
+            for key, value in preferences.items():
                 doc[key] = value
             atomic_write_text(
                 path,

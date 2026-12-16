@@ -4,8 +4,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from harness_asset_manager.application.asset_archive import AssetArchiveStore
+from harness_asset_manager.application.materialized_binding import MaterializedBinding
+from harness_asset_manager.errors import MutationError
 
 from .adapters import AgentHarnessAdapter, TargetResolver, parse_codex_agent
+from .fx_profile import FxProfile
 from .ledger import AgentBindingLedger, AgentBindingRecord, classify_drift, hash_file
 from .model import (
     AgentBinding,
@@ -238,14 +241,18 @@ class AgentInventoryService:
         document = harness_path.read_text(encoding="utf-8")
         if adapter.renders:
             try:
-                codex_agent = parse_codex_agent(harness_path)
+                codex_agent = parse_codex_agent(harness_path) if not adapter.materialized else None
+                fx_profile = FxProfile.read(harness_path) if adapter.materialized else None
             except AgentParseError:
                 return None
-            name = codex_agent.name
-            description = codex_agent.description
-            prompt = codex_agent.prompt
+            if fx_profile is not None:
+                name, description, prompt = slug, fx_profile.description, fx_profile.prompt
+                extra_metadata = tuple(fx_profile.options.items())
+            else:
+                assert codex_agent is not None
+                name, description, prompt = codex_agent.name, codex_agent.description, codex_agent.prompt
+                extra_metadata = tuple(codex_agent.extras.items())
             tools: tuple[str, ...] = ()
-            extra_metadata = tuple(codex_agent.extras.items())
             skills: tuple[AgentSkill, ...] = ()
             color: str | None = None
             model: str | None = None
@@ -498,6 +505,21 @@ class AgentInventoryService:
         say so; we do not adopt it automatically, because the TOML round-trip drops
         keys we do not model.
         """
+        if adapter.materialized:
+            path = adapter.binding_path(slug)
+            try:
+                MaterializedBinding(path.parent).require_clean()
+                native = FxProfile.read(path)
+                agent = self.store.get(slug)
+                if agent is not None:
+                    expected = FxProfile.from_agent(agent)
+                    if (native.description, native.prompt.strip(), native.options) != (
+                        expected.description, expected.prompt.strip(), expected.options,
+                    ):
+                        issues.append(AgentIssue(name=f"{target.id}/{slug}", reason="Re-enable the fx profile to apply store changes."))
+            except (OSError, ValueError, MutationError) as error:
+                issues.append(AgentIssue(name=f"{target.id}/{slug}", reason=str(error)))
+            return
         if not adapter.renders or record is None or record.rendered_sha256 is None:
             return
         path = adapter.binding_path(slug)
@@ -535,19 +557,21 @@ class AgentInventoryService:
         for target in targets:
             adapter = adapters[target.id]
             for path in adapter.unmanaged_paths():
-                if path.stem in managed_slugs:
+                slug = adapter.slug_for(path)
+                if slug in managed_slugs:
                     # A harness that rewrote our link into a real file (Droid does) has
                     # not created a second agent. The managed row already owns this
                     # name and reports the occupied binding, so a separate unmanaged
                     # row would show the same agent twice.
                     continue
-                ref = f"{target.id}/{path.stem}"
+                ref = f"{target.id}/{slug}"
                 entries.append(
                     self._unmanaged_entry(
                         targets,
                         target,
                         path,
                         issues,
+                        slug=slug,
                         tags=tuple(tags_map.get(ref, ())),
                         resolve_skills=resolve,
                     )
@@ -570,14 +594,17 @@ class AgentInventoryService:
         target: AgentTarget,
         path: Path,
         issues: list[AgentIssue],
+        slug: str,
         tags: tuple[str, ...] = (),
         resolve_skills: Callable[[tuple[str, ...]], tuple[AgentSkill, ...]] | None = None,
     ) -> AgentEntry:
-        slug = path.stem
         resolve = resolve_skills or self._skill_resolver()
         skills: tuple[AgentSkill, ...] = ()
         try:
-            if target.render_format == "codex_toml":
+            if target.render_format == "fx_profile":
+                native = FxProfile.read(path)
+                name, description = slug, native.description
+            elif target.render_format == "codex_toml":
                 parsed = parse_codex_agent(path)
                 name, description = parsed.name, parsed.description
             else:

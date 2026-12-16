@@ -10,6 +10,7 @@ from harness_asset_manager.application.agents.adapters import (
     render_codex_agent,
 )
 from harness_asset_manager.application.mutation_audit import MutationAuditJournal
+from harness_asset_manager.application.skills.adapters import MaterializedSkillsAdapter
 from harness_asset_manager.application.slash_commands.codecs import render_slash_command
 from harness_asset_manager.errors import MutationError
 from harness_asset_manager.harness.contracts import CommandFileBindingProfile
@@ -517,6 +518,12 @@ class BootstrapApplier:
         if action.family == "skills":
             package_dir = action.ref.removeprefix("shared:")
             store_pkg = self.skills_store.root / package_dir
+            adapter = (
+                self.skills_read_models.find_adapter(action.binding_target or action.harness)
+                if self.skills_read_models is not None else None
+            )
+            if isinstance(adapter, MaterializedSkillsAdapter):
+                return adapter.is_current_copy(store_pkg)
             if target.is_symlink():
                 try:
                     return target.resolve() == store_pkg.resolve()
@@ -529,6 +536,8 @@ class BootstrapApplier:
             if agent is None:
                 return False
             adapter = self.agents_mutations.adapters.get(action.harness)
+            if adapter is not None and adapter.materialized:
+                return adapter.is_current_fx_profile(agent)
             if adapter is not None and adapter.renders:
                 rendered_content = render_codex_agent(agent)
                 target_hash = _safe_hash(target)

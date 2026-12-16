@@ -92,6 +92,10 @@ class AgentReconcileService:
                     if harness_id not in supported_target_ids or harness_id not in adapters:
                         continue
                     adapter = adapters[harness_id]
+                    if adapter.materialized:
+                        # A native profile is a pair of files; the single-file
+                        # Codex/Markdown reconcile policy must never adopt it.
+                        continue
                     binding_path = adapter.binding_path(slug)
                     if binding_path.is_symlink():
                         # Intact symlink -> skip (no hashing)

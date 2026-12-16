@@ -111,6 +111,45 @@ def _factory_home(context) -> Path:
     return Path(override) if override else context.home / ".factory"
 
 
+def _fx_home(context) -> Path:
+    override = context.env.get("FX_HOME")
+    return Path(override) if override else context.home / ".fx"
+
+
+def _fx_context_supported(context) -> bool:
+    path = _fx_home(context)
+    try:
+        return (
+            path.is_absolute()
+            and path.resolve() not in (Path("/"), context.home.resolve())
+            and (not path.exists() or path.is_dir())
+        )
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _fx_settings(context) -> Path:
+    return _fx_home(context) / "settings.json"
+
+
+def _fx_skill_roots(context) -> tuple[FileTreeDiscoveryRoot, ...]:
+    return tuple(
+        FileTreeDiscoveryRoot(
+            kind="compat-root",
+            scope=scope,
+            label=label,
+            path_resolver=lambda _context, path=context.home / relative: path,
+        )
+        for scope, label, relative in (
+            ("opencode-compat", "OpenCode skills", ".config/opencode/skills"),
+            ("codex-compat", "Codex skills", ".codex/skills"),
+            ("claude-compat", "Claude skills", ".claude/skills"),
+            ("agents-compat", "Shared agent skills", ".agents/skills"),
+            ("claw-compat", "Claw skills", ".claw/skills"),
+        )
+    )
+
+
 def supported_harness_definitions() -> tuple[HarnessDefinition, ...]:
     return SUPPORTED_HARNESS_DEFINITIONS
 
@@ -592,6 +631,51 @@ SUPPORTED_HARNESS_DEFINITIONS: tuple[HarnessDefinition, ...] = (
                 file_glob="*.md",
                 supports_frontmatter=True,
             ),
+        },
+    ),
+    HarnessDefinition(
+        harness="fx",
+        label="fx",
+        logo_key="fx",
+        install_probe="fx",
+        context_supported=_fx_context_supported,
+        bindings={
+            "configs": ConfigSubtreeBindingProfile(
+                config_path_resolver=_fx_settings,
+                exclusion_keys=frozenset({
+                    "credential_source", "experimental", "hooks", "mcpServers", "permission",
+                    "permission_mode", "provider", "providers", "sandbox",
+                    "skill_symlink_authorities", "workspaces", "yolo_acknowledged",
+                }),
+            ),
+            "skills": FileTreeBindingProfile(
+                managed_default=lambda context: _fx_home(context) / "skills",
+                dynamic_roots_resolver=_fx_skill_roots,
+                materialized=True,
+            ),
+            "mcp": ConfigSubtreeBindingProfile(
+                config_path_resolver=lambda context: _fx_home(context) / "mcp.json",
+                subtree_path=("mcpServers",),
+                codec="fx",
+            ),
+            "hooks": ConfigSubtreeBindingProfile(
+                config_path_resolver=lambda context: _fx_home(context) / "hooks.json",
+                subtree_path=("hooks",),
+                codec="fx-hooks",
+            ),
+            "permissions": ConfigSubtreeBindingProfile(
+                config_path_resolver=_fx_settings,
+                subtree_path=("permission",),
+                codec="fx-permissions",
+            ),
+            "agents": AgentFileBindingProfile(
+                root_path_resolver=_fx_home,
+                output_dir_resolver=lambda context: _fx_home(context) / "agents",
+                file_glob="*/profile.json",
+                render_format="fx_profile",
+                docs_url="https://fx.sh/docs/configure-fx/agent-profiles",
+            ),
+            # fx's slash menu is built-in. User prompts go in Skills and use $name.
         },
     ),
     HarnessDefinition(

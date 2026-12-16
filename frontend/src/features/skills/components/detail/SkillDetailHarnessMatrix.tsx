@@ -16,7 +16,7 @@ interface SkillDetailHarnessMatrixProps {
   skillName: string;
   cells: HarnessCell[];
   linkedTargets?: string[];
-  locations?: readonly { harness?: string | null }[];
+  locations?: readonly { harness?: string | null; scope?: string | null }[];
   pendingToggleHarnesses: ReadonlySet<string>;
   pendingStructuralAction: StructuralSkillAction | null;
   onToggleCell: (cell: HarnessCell) => void;
@@ -98,6 +98,9 @@ export function SkillDetailHarnessMatrix({
               <HarnessCellAction
                 skillName={skillName}
                 cell={cell}
+                inherited={cell.harness === "fx" && (locations?.some(
+                  (location) => location.harness === "fx" && location.scope?.endsWith("-compat"),
+                ) ?? false)}
                 pending={pending}
                 disabled={structuralLocked}
                 onToggleCell={onToggleCell}
@@ -113,6 +116,7 @@ export function SkillDetailHarnessMatrix({
 interface HarnessCellActionProps {
   skillName: string;
   cell: HarnessCell;
+  inherited: boolean;
   pending: boolean;
   disabled: boolean;
   onToggleCell: (cell: HarnessCell) => void;
@@ -121,6 +125,7 @@ interface HarnessCellActionProps {
 function HarnessCellAction({
   skillName,
   cell,
+  inherited,
   pending,
   disabled,
   onToggleCell,
@@ -129,7 +134,7 @@ function HarnessCellAction({
     if (cell.state === "found") {
       return (
         <span className="detail-sheet__binding-hint">
-          Adopt this skill to manage it
+          {inherited ? "Loaded from a compatible skills directory" : "Adopt this skill to manage it"}
         </span>
       );
     }

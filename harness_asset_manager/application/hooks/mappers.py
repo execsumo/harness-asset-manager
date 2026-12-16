@@ -227,8 +227,7 @@ class ClaudeCodeHooksMapper:
                         if matched_id:
                             hook_id = matched_id
                         else:
-                            cmd_hash = hashlib.sha256(command.encode("utf-8")).hexdigest()[:16]
-                            hook_id = f"manual:{cmd_hash}"
+                            hook_id = _manual_hook_id(command if isinstance(command, str) else repr(command))
                     entries.append(
                         RawHookEntry(
                             id=hook_id,
@@ -399,6 +398,66 @@ class ClaudeCodeHooksMapper:
         if not hooks_subtree:
             document.pop("hooks", None)
         return True
+
+
+class FxHooksMapper(ClaudeCodeHooksMapper):
+    """fx uses Claude-shaped command hooks, with separate profile trust."""
+
+    def representable(self, spec: HookSpec) -> tuple[bool, str | None, str | None]:
+        supported, reason, _ = super().representable(spec)
+        if not supported:
+            return False, reason, None
+        if spec.match not in (None, "any") and spec.event not in ("pre_tool_use", "post_tool_use"):
+            return False, "This fx event does not take a portable tool matcher", None
+        if spec.timeout is not None and not 0 < spec.timeout <= 600:
+            return False, "fx hook timeouts must be between 1 and 600 seconds", None
+        if not spec.id.startswith("manual:") and not (
+            0 < len(spec.id) <= 128 and all(c.isascii() and (c.isalnum() or c in "._-") for c in spec.id)
+        ):
+            return False, "fx hook IDs allow up to 128 ASCII letters, digits, dots, dashes or underscores", None
+        return True, None, "fx 0.0.20 requires experimental.hooks and approval of new or changed hook files. HAM changes neither."
+
+    def spec_to_dict(self, spec: HookSpec) -> dict[str, object]:
+        result = super().spec_to_dict(spec)
+        if spec.id.startswith("manual:"):
+            result.pop("id", None)
+        return result
+
+    def dict_to_spec(self, event: str, match: str | None, raw: Mapping[str, object]) -> HookSpec:
+        if raw.get("type") != "command" or set(raw) - {"type", "command", "id", "timeout"}:
+            raise MutationError("This fx hook uses native options HAM cannot round-trip", status=400)
+        timeout = raw.get("timeout")
+        if timeout is not None and type(timeout) is not int:
+            raise MutationError("HAM only supports integer hook timeouts", status=400)
+        return super().dict_to_spec(event, match, raw)
+
+    def enable_hook(self, document: dict[str, object], spec: HookSpec) -> None:
+        matches = [entry for entry in self.read_entries(document, (spec,)) if entry.id == spec.id]
+        payload = self.spec_to_dict(spec)
+        if len(matches) > 1:
+            raise MutationError(f"Several fx hooks use ID {spec.id!r}", status=409)
+        if matches and (matches[0].event, matches[0].match, matches[0].payload) == (spec.event, spec.match, payload):
+            return
+        if spec.id.startswith("manual:"):
+            raise MutationError("An id-less fx hook can be adopted in place but cannot be recreated safely", status=409)
+        if matches:
+            self.disable_hook(document, spec.id, spec=spec)
+        hooks = document.setdefault("hooks", {})
+        if not isinstance(hooks, dict):
+            raise MutationError("The top-level 'hooks' key is not an object", status=409)
+        event = _CLAUDE_WRITE_EVENTS[spec.event]
+        groups = hooks.setdefault(event, [])
+        if not isinstance(groups, list):
+            raise MutationError(f"The fx hook event {event!r} is not an array", status=409)
+        matcher = _CLAUDE_WRITE_MATCHERS.get(spec.match) if spec.match else None
+        group = next((g for g in groups if isinstance(g, dict) and g.get("matcher") == matcher), None)
+        if group is None:
+            group = {"hooks": []} if matcher is None else {"matcher": matcher, "hooks": []}
+            groups.append(group)
+        entries = group.get("hooks")
+        if not isinstance(entries, list):
+            raise MutationError(f"The fx hook group in {event!r} has no handler array", status=409)
+        entries.append(payload)
 
 
 class CodexHooksMapper(ClaudeCodeHooksMapper):
@@ -1081,6 +1140,7 @@ class AntigravityHooksMapper:
 _MAPPERS: dict[str, HookMapper] = {
     "claude-code-hooks": ClaudeCodeHooksMapper(),
     "codex-hooks": CodexHooksMapper(),
+    "fx-hooks": FxHooksMapper(),
     "cursor-hooks": CursorHooksMapper(),
     "opencode-hooks": OpenCodeHooksMapper(),
     "antigravity-hooks": AntigravityHooksMapper(),

@@ -1062,11 +1062,108 @@ class CodexPermissionsMapper:
         return matches[0] if matches else None
 
 
+class FxPermissionsMapper:
+    """Manage exact deny entries without reordering fx's last-match-wins rules."""
+
+    _tools = {"shell": "bash", "file_read": "read", "file_write": "edit", "web": "web_fetch"}
+    _caveat = (
+        "Uses fx wildcard syntax. Global rules are replaced by workspace rules and ignored in "
+        "full-access mode. File read rules cover read_file only, not grep or glob."
+    )
+
+    def representable(self, spec: PermissionSpec) -> tuple[bool, str | None, str | None]:
+        if spec.decision != "deny" or spec.scope not in self._tools or not spec.pattern:
+            return False, "fx requires a patterned shell, file read/write, or web deny", None
+        return True, None, self._caveat
+
+    def spec_to_dict(self, spec: PermissionSpec) -> dict[str, object]:
+        tool = self._tools[spec.scope]
+        pattern = spec.pattern or ""
+        return {"tool": tool, "pattern": f"domain:{pattern}" if tool == "web_fetch" else pattern}
+
+    def dict_to_spec(
+        self, decision: str, scope: str, pattern: str | None, raw: Mapping[str, object],
+    ) -> PermissionSpec:
+        return PermissionSpec(self._id(raw), decision, scope, pattern)
+
+    @staticmethod
+    def _id(raw: Mapping[str, object]) -> str:
+        return _manual_rule_id(f"{raw['tool']}\0{raw['pattern']}")
+
+    def read_entries(self, document: dict[str, object], specs: Iterable[PermissionSpec] = ()) -> list[RawPermissionEntry]:
+        rules = document.get("permission")
+        if not isinstance(rules, dict):
+            return []
+        managed = {}
+        for spec in specs:
+            if self.representable(spec)[0]:
+                managed[self._id(self.spec_to_dict(spec))] = spec.id
+        result = []
+        for scope, tool in self._tools.items():
+            group = rules.get(tool)
+            if not isinstance(group, dict):
+                continue
+            for pattern, decision in group.items():
+                if decision != "deny" or (scope == "web" and not pattern.startswith("domain:")):
+                    continue
+                payload = {"tool": tool, "pattern": pattern}
+                id = self._id(payload)
+                portable_pattern = pattern.removeprefix("domain:") if scope == "web" else pattern
+                result.append(RawPermissionEntry(managed.get(id, id), decision, scope, portable_pattern, payload))
+        return result
+
+    def enable_permission(
+        self, document: dict[str, object], spec: PermissionSpec, *,
+        policy: PolicyRecord | None = None, legacy: bool = False,
+    ) -> PolicyRecord:
+        raw = self.spec_to_dict(spec)
+        tool, pattern = str(raw["tool"]), str(raw["pattern"])
+        rules = document.setdefault("permission", {})
+        if not isinstance(rules, dict):
+            raise MutationError("fx permission must be an object", status=409)
+        group = rules.setdefault(tool, {})
+        if not isinstance(group, dict) or (pattern in group and group[pattern] != "deny"):
+            raise MutationError(f"fx already has a different rule for {tool}: {pattern}", status=409)
+        # Inserting into an existing tool group cannot move it after a later catch-all.
+        # Reject a potentially overridden rule rather than moving or rewriting user rules.
+        if "*" in rules and list(rules).index("*") > list(rules).index(tool) and rules["*"] != "deny":
+            raise MutationError("A later fx wildcard rule may override this deny", status=409)
+        if pattern in group and any(
+            group[key] != "deny" for key in list(group)[list(group).index(pattern) + 1:]
+        ):
+            raise MutationError("A later fx rule may override this deny", status=409)
+        group[pattern] = "deny"
+        return policy or {}
+
+    def disable_permission(
+        self, document: dict[str, object], id: str, pattern: str | None = None, *,
+        spec: PermissionSpec | None = None, policy: PolicyRecord | None = None,
+    ) -> bool:
+        rules = document.get("permission")
+        if not isinstance(rules, dict):
+            return False
+        entry = next((entry for entry in self.read_entries(document, (spec,) if spec else ()) if entry.id == id), None)
+        if entry is None:
+            return False
+        tool = str(entry.payload["tool"])
+        group = rules[tool]
+        del group[entry.payload["pattern"]]
+        if not group:
+            del rules[tool]
+        if not rules:
+            del document["permission"]
+        return True
+
+    def denylist_empty(self, document: Mapping[str, object]) -> bool:
+        return not self.read_entries(dict(document))
+
+
 _MAPPERS: dict[str, PermissionMapper] = {
     "claude-code-permissions": ClaudeCodePermissionsMapper(),
     "antigravity-permissions": AntigravityPermissionsMapper(),
     "cursor-permissions": CursorPermissionsMapper(),
     "codex-permissions": CodexPermissionsMapper(),
+    "fx-permissions": FxPermissionsMapper(),
 }
 
 

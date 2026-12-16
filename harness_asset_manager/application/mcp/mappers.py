@@ -110,6 +110,15 @@ class PiMapper(_TypedMcpServersMapper):
         return super().dict_to_spec(name, raw, source=source)
 
 
+class FxMapper(_TypedMcpServersMapper):
+    observed_harness = "fx"
+
+    def spec_to_dict(self, spec: McpServerSpec) -> dict[str, object]:
+        if spec.transport == "sse":
+            raise MutationError("fx supports stdio and Streamable HTTP, not legacy SSE", status=400)
+        return super().spec_to_dict(spec)
+
+
 class DroidMapper(_TypedMcpServersMapper):
     """Factory Droid's ~/.factory/mcp.json mcpServers entries."""
 
@@ -381,6 +390,7 @@ _MAPPERS: dict[str, TransportMapper] = {
     "claude-code": ClaudeCodeMapper(),
     "cursor": CursorMapper(),
     "droid": DroidMapper(),
+    "fx": FxMapper(),
     "opencode": OpenCodeMapper(),
     "pi": PiMapper(),
     "codex": CodexMapper(),

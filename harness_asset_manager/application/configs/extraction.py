@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Set
 from typing import Any
 
 from .redaction import API_KEY_PREFIX_PATTERN
@@ -51,7 +52,7 @@ def _extract_recursive(data: Any, home_dir: str) -> Any:
     else:
         return data
 
-def extract_preferences(config_data: dict[str, Any], family_owned_keys: set[str], home_dir: str) -> dict[str, Any]:
+def extract_preferences(config_data: Mapping[str, Any], family_owned_keys: Set[str], home_dir: str) -> dict[str, Any]:
     preferences = {}
     
     for key, value in config_data.items():
