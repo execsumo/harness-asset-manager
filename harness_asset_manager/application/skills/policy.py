@@ -40,12 +40,16 @@ def can_update(entry: InventoryEntry) -> bool:
     return entry.kind == "managed" and not has_local_changes(entry) and entry.source.kind == "github"
 
 
+def read_only_sighting(harness: str | None, scope: str | None) -> bool:
+    return scope == "plugin" or (harness == "fx" and scope != "canonical")
+
+
 def can_delete(entry: InventoryEntry) -> bool:
     if entry.kind == "managed":
         return entry.package_dir is not None and entry.package_path is not None
     return any(
         sighting.kind == "harness"
-        and sighting.scope != "plugin"
+        and not read_only_sighting(sighting.harness, sighting.scope)
         and not sighting.detail
         and sighting.path is not None
         and (sighting.path.is_dir() or sighting.path.is_symlink())
@@ -63,18 +67,15 @@ def cell_state(entry: InventoryEntry, harness: str) -> HarnessCellState:
             s.harness is not None and harness_of(s.harness) == harness for s in entry.sightings
             if not s.detail
         ) else "empty"
-    return (
-        "enabled"
-        if any(
-            s.harness is not None
-            and harness_of(s.harness) == harness
-            and s.scope == "canonical"
-            and not s.detail
-            for s in entry.sightings
-            if s.kind == "harness"
-        )
-        else "disabled"
-    )
+    sightings = [
+        s for s in entry.sightings
+        if s.kind == "harness" and s.harness is not None and harness_of(s.harness) == harness and not s.detail
+    ]
+    if any(s.scope == "canonical" for s in sightings):
+        return "enabled"
+    if harness == "fx" and sightings:
+        return "found"  # fx can load the skill, but HAM does not own an fx binding.
+    return "disabled"
 
 
 def stop_managing_status(entry: InventoryEntry) -> StopManagingStatus | None:

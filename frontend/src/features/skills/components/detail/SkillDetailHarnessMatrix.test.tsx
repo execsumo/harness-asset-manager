@@ -43,6 +43,22 @@ describe("SkillDetailHarnessMatrix", () => {
     expect(onToggleCell).toHaveBeenCalledWith(cells[0]);
   });
 
+  it("shows a compatible fx sighting without a toggle or adoption prompt", () => {
+    render(
+      <SkillDetailHarnessMatrix
+        skillName="Imported Skill"
+        cells={[{ harness: "fx", label: "fx", logoKey: "fx", state: "found", interactive: false }]}
+        locations={[{ harness: "fx", scope: "claude-compat" }]}
+        pendingToggleHarnesses={new Set()}
+        pendingStructuralAction={null}
+        onToggleCell={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Loaded from a compatible skills directory")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByText("Adopt this skill to manage it")).not.toBeInTheDocument();
+  });
+
   it("shows each scoped Hermes Bot inside one Hermes binding", () => {
     const { container } = render(
       <SkillDetailHarnessMatrix

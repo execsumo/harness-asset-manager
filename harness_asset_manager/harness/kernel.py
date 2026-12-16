@@ -70,14 +70,14 @@ class HarnessKernelService:
         bindings: list[FamilyBinding] = []
         for definition in self._definitions:
             profile = definition.binding_for(family)
-            if profile is None:
+            if profile is None or not definition.supports_context(self.context):
                 continue
             bindings.append(FamilyBinding(definition=definition, profile=profile))
         return tuple(bindings)
 
     def binding_for(self, harness: str, family: FamilyKey) -> BindingProfile | None:
         definition = self.definition(harness)
-        if definition is None:
+        if definition is None or not definition.supports_context(self.context):
             return None
         return definition.binding_for(family)
 
@@ -86,7 +86,7 @@ class HarnessKernelService:
         for definition in self._definitions:
             skills_binding = definition.binding_for("skills")
             managed_location = None
-            if isinstance(skills_binding, FileTreeBindingProfile):
+            if isinstance(skills_binding, FileTreeBindingProfile) and definition.supports_context(self.context):
                 managed_location = skills_binding.resolve_managed_root(self.context)
             statuses.append(
                 HarnessStatus(
@@ -104,6 +104,8 @@ class HarnessKernelService:
         definition: HarnessDefinition,
         skills_binding: BindingProfile | None,
     ) -> bool:
+        if not definition.supports_context(self.context):
+            return False
         if is_cli_available(definition.install_probe, path=self.context.env.get("PATH")):
             return True
         if not isinstance(skills_binding, FileTreeBindingProfile):

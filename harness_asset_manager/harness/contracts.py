@@ -24,7 +24,7 @@ FamilyKey = Literal["skills", "mcp", "slash_commands", "hooks", "permissions", "
 #: Declared once per harness in ``catalog.py`` and derived from everywhere else, the same
 #: way column ordering already is. See ``docs`` in ``README.md`` under Supported harnesses.
 SupportTier = Literal["core", "best_effort"]
-AgentRenderFormat = Literal["markdown", "codex_toml"]
+AgentRenderFormat = Literal["markdown", "codex_toml", "fx_profile"]
 CommandFileRenderFormat = Literal["frontmatter_markdown", "cursor_plaintext"]
 CommandFileScope = Literal["global", "project"]
 FileTreeAvailability = Literal["cli", "cli_or_app"]
@@ -66,6 +66,7 @@ class FileTreeBindingProfile:
     default_category: str | None = None
     dynamic_roots_resolver: DynamicDiscoveryRootsResolver | None = None
     scoped_root_resolver: ScopedPathResolver | None = None
+    materialized: bool = False
 
     def resolve_managed_root(self, context: ResolutionContext) -> Path:
         if self.managed_default is None:
@@ -232,6 +233,10 @@ class HarnessDefinition:
     # the existing harness-level enable path instead of claiming isolation that
     # does not exist.
     mcp_agent_binding: Literal["inline", "unsupported"] = "unsupported"
+    context_supported: Callable[[ResolutionContext], bool] | None = None
+
+    def supports_context(self, context: ResolutionContext) -> bool:
+        return self.context_supported is None or self.context_supported(context)
 
     def supports_family(self, family: FamilyKey) -> bool:
         return family in self.bindings

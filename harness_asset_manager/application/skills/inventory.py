@@ -187,9 +187,11 @@ class SkillInventory:
             for observation in scan.skills:
                 shared_entry = (
                     shared_path_index.get(observation.package.resolved_path)
-                    if observation.classification == "managed"
+                    if observation.classification == "managed" or observation.harness == "fx"
                     else None
                 )
+                if shared_entry is None and observation.classification == "managed" and observation.harness == "fx":
+                    shared_entry = shared_dir_index.get(observation.package.root_path.name)
                 sighting = InventorySighting(
                     kind="harness",
                     harness=observation.harness,

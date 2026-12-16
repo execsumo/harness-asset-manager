@@ -232,3 +232,18 @@ token` works for `serve` as well as `start`, and `harnessam token --rotate` cycl
 - `main` carries the cancelled plan, the spike, and its report.
 - `feat/api-bearer-token` carries the token and auth work. Not merged to `main`.
 - `spike/swift-config-document` is merged and can be deleted locally and on `origin`.
+
+## fx integration evidence
+
+The [fx profile contract](fx.md) targets fx **0.0.20** (stable). Reproduce the
+synthetic-home integration and offline live CLI checks with:
+
+```bash
+HAM_TEST_FX="$(command -v fx)" ./.venv/bin/python -m unittest -v tests.integration.test_fx_harness
+```
+
+The live check uses disposable `HOME` and `FX_HOME` directories. It runs `fx doctor
+config skills --json`, `fx config get`, `fx permissions --json`, `fx hook list`,
+`fx mcp list --json`, and a missing-profile lookup to check native discovery. It
+does not call a model, launch an MCP server, run or approve a hook, or change your
+real fx settings.
