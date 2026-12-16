@@ -40,7 +40,8 @@ export interface SkillsWorkspaceContextValue {
   onMultiSelectDisableAll: () => Promise<void>;
   onMultiSelectEnableHarness: (harness: string) => Promise<void>;
   onMultiSelectDisableHarness: (harness: string) => Promise<void>;
-  onMultiSelectDelete: () => Promise<void>;
+  onMultiSelectDelete: (skillRefs: readonly string[]) => Promise<ReadonlySet<string>>;
+  onRetainMultiSelect: (visibleRefs: ReadonlySet<string>) => void;
   onMultiSelectStar: () => Promise<void>;
   onMultiSelectTag: (tags: string[]) => Promise<void>;
   onMultiSelectAgent: (agentRefs: string[], mode: "attach" | "detach") => Promise<void>;

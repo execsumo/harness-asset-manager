@@ -20,7 +20,8 @@ const hooks = vi.hoisted(() => ({
   onMultiSelectDisableAll: vi.fn(async () => undefined),
   onMultiSelectEnableHarness: vi.fn(async () => undefined),
   onMultiSelectDisableHarness: vi.fn(async () => undefined),
-  onMultiSelectDelete: vi.fn(async () => undefined),
+  onMultiSelectDelete: vi.fn(async (refs: readonly string[]) => new Set(refs)),
+  onRetainMultiSelect: vi.fn(),
   onMultiSelectStar: vi.fn(async () => undefined),
   onMultiSelectTag: vi.fn(async () => undefined),
   onMultiSelectAgent: vi.fn(async () => undefined),
@@ -109,6 +110,7 @@ vi.mock("../model/use-skills-workspace-controller", () => ({
       onMultiSelectEnableHarness: hooks.onMultiSelectEnableHarness,
       onMultiSelectDisableHarness: hooks.onMultiSelectDisableHarness,
       onMultiSelectDelete: hooks.onMultiSelectDelete,
+      onRetainMultiSelect: hooks.onRetainMultiSelect,
       onMultiSelectStar: hooks.onMultiSelectStar,
       onMultiSelectTag: hooks.onMultiSelectTag,
       onMultiSelectAgent: hooks.onMultiSelectAgent,
@@ -295,7 +297,7 @@ describe("Skills unified inventory page", () => {
     expect(screen.getByRole("heading", { name: "Delete 1 local skill?" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Delete$/ }));
 
-    await waitFor(() => expect(hooks.handleDeleteSkill).toHaveBeenCalledWith("local:untracked-skill"));
+    await waitFor(() => expect(hooks.onMultiSelectDelete).toHaveBeenCalledWith(["local:untracked-skill"]));
   });
 
   it("marks unlabeled skills and filters for them without treating stars as labels", () => {

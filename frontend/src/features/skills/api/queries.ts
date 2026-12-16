@@ -329,6 +329,33 @@ export function useDeleteSkillMutation() {
   });
 }
 
+export function useBulkDeleteSkillsMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (skillRefs: readonly string[]) => {
+      const deleted: string[] = [];
+      const failed: { skillRef: string; reason: string }[] = [];
+      // Serialize destructive writes and refresh once, after the entire batch.
+      for (const skillRef of skillRefs) {
+        try {
+          await deleteSkill(skillRef);
+          deleted.push(skillRef);
+        } catch (error) {
+          failed.push({ skillRef, reason: error instanceof Error ? error.message : "Unable to delete the skill." });
+        }
+      }
+      return { deleted, failed };
+    },
+    onSuccess: ({ deleted }) => {
+      for (const skillRef of deleted) {
+        queryClient.removeQueries({ queryKey: skillsKeys.detail(skillRef), exact: true });
+        queryClient.removeQueries({ queryKey: skillsKeys.sourceStatus(skillRef), exact: true });
+      }
+    },
+    onSettled: () => settleSkillsAndAgents(queryClient),
+  });
+}
+
 export function useUpdateSkillDocumentMutation() {
   const queryClient = useQueryClient();
   return useMutation({
