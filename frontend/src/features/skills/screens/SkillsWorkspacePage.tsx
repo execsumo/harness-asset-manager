@@ -76,6 +76,7 @@ export default function SkillsWorkspacePage() {
     onOpenSkill,
     onToggleCell,
     onToggleMultiSelect,
+    onRetainMultiSelect,
     onClearMultiSelect,
     onMultiSelectEnableAll,
     onMultiSelectDisableAll,
@@ -88,7 +89,6 @@ export default function SkillsWorkspacePage() {
     attachAgentsState,
     onConfirmAttachAgents,
     onCancelAttachAgents,
-    onDeleteSkill,
     onToggleStar,
     onManageAll,
     onManageSkill,
@@ -96,7 +96,7 @@ export default function SkillsWorkspacePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { filters, updateFilters } = useSkillsInUseSession();
   const [selectedUntrackedRefs, setSelectedUntrackedRefs] = useState<ReadonlySet<string>>(() => new Set());
-  const [pendingUntrackedAction, setPendingUntrackedAction] = useState<"adopt" | "delete" | null>(null);
+  const [pendingUntrackedAction, setPendingUntrackedAction] = useState<"adopt" | null>(null);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const copy = useSkillsCopy();
   const common = useCommonCopy();
@@ -266,10 +266,8 @@ export default function SkillsWorkspacePage() {
         .filter((row) => skillStatusConcept(row.displayStatus) === "inUse")
         .map((row) => row.skillRef),
     );
-    for (const ref of multiSelectedRefs) {
-      if (!visibleManagedRefs.has(ref)) onToggleMultiSelect(ref);
-    }
-  }, [multiSelectedRefs, onToggleMultiSelect, sortedRows]);
+    onRetainMultiSelect(visibleManagedRefs);
+  }, [onRetainMultiSelect, sortedRows]);
 
   const toggleChecked = useCallback(
     (skillRef: string) => {
@@ -293,7 +291,14 @@ export default function SkillsWorkspacePage() {
     [multiSelectedRefs, selectedUntrackedRefs],
   );
 
-  const handleAdoptSelected = useCallback(async () => {
+  function removeUntrackedSelection(ids: ReadonlySet<string>) {
+    setSelectedUntrackedRefs((current) => {
+      const next = new Set([...current].filter((id) => !ids.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }
+
+  async function handleAdoptSelected() {
     const refs = sortedRows
       .filter((row) => selectedUntrackedRefs.has(row.skillRef) && row.actions.canManage)
       .map((row) => row.skillRef);
@@ -307,37 +312,12 @@ export default function SkillsWorkspacePage() {
           // The workspace error banner already surfaces the failure; continue with the rest.
         }
       }
-      setSelectedUntrackedRefs((current) => new Set([...current].filter((ref) => !refs.includes(ref))));
+      removeUntrackedSelection(new Set(refs));
     } finally {
       setPendingUntrackedAction(null);
     }
-  }, [onManageSkill, selectedUntrackedRefs, sortedRows]);
+  }
 
-  const handleDeleteSelectedUntracked = useCallback(async () => {
-    const refs = sortedRows
-      .filter((row) => selectedUntrackedRefs.has(row.skillRef) && row.actions.canDelete)
-      .map((row) => row.skillRef);
-    if (refs.length === 0) return;
-    setPendingUntrackedAction("delete");
-    const failed = new Set<string>();
-    try {
-      for (const ref of refs) {
-        try {
-          await onDeleteSkill(ref);
-        } catch {
-          failed.add(ref);
-        }
-      }
-      setSelectedUntrackedRefs((current) => new Set([...current].filter((ref) => failed.has(ref))));
-    } finally {
-      setPendingUntrackedAction(null);
-    }
-  }, [onDeleteSkill, selectedUntrackedRefs, sortedRows]);
-
-  const hasDeletableUntrackedSelection = useMemo(
-    () => sortedRows.some((row) => selectedUntrackedRefs.has(row.skillRef) && row.actions.canDelete),
-    [selectedUntrackedRefs, sortedRows],
-  );
   const selectedAdoptableUntrackedCount = useMemo(
     () => sortedRows.filter((row) => selectedUntrackedRefs.has(row.skillRef) && row.actions.canManage).length,
     [selectedUntrackedRefs, sortedRows],
@@ -361,8 +341,9 @@ export default function SkillsWorkspacePage() {
     }
   };
   const selectedCount = checkedRefs.size;
-  const selectedDeletableCount = selectedManagedCount + (hasDeletableUntrackedSelection ?
-    sortedRows.filter((row) => selectedUntrackedRefs.has(row.skillRef) && row.actions.canDelete).length : 0);
+  const selectedDeletableRows = sortedRows.filter((row) => checkedRefs.has(row.skillRef) && row.actions.canDelete);
+  const selectedDeletableCount = selectedDeletableRows.length;
+  const deletesManagedSkill = selectedDeletableRows.some((row) => skillStatusConcept(row.displayStatus) === "inUse");
   const bulkHarnessOptions = data?.harnessColumns
     .filter((column) => column.installed)
     .map((column) => ({
@@ -378,12 +359,10 @@ export default function SkillsWorkspacePage() {
       ),
     }));
 
-  const handleDeleteSelected = useCallback(async (): Promise<void> => {
-    const tasks: Promise<void>[] = [];
-    if (selectedManagedCount > 0) tasks.push(onMultiSelectDelete());
-    if (selectedUntrackedRefs.size > 0) tasks.push(handleDeleteSelectedUntracked());
-    await Promise.all(tasks);
-  }, [handleDeleteSelectedUntracked, onMultiSelectDelete, selectedManagedCount, selectedUntrackedRefs.size]);
+  async function handleDeleteSelected(): Promise<void> {
+    const deleted = await onMultiSelectDelete(selectedDeletableRows.map((row) => row.skillRef));
+    removeUntrackedSelection(deleted);
+  }
 
   const clearFilters = useCallback(() => {
     setSearchParams(
@@ -624,14 +603,12 @@ export default function SkillsWorkspacePage() {
             ) : null
           }
           destructive={{
-            actionLabel: selectedManagedCount === 0 ? copy.review.deleteSelected : copy.bulk.delete,
-            confirmTitle: selectedManagedCount === 0
-              ? copy.review.deleteConfirmTitle(selectedDeletableCount)
-              : copy.bulk.confirmTitle(selectedDeletableCount),
-            confirmDescription: selectedManagedCount === 0
-              ? copy.review.deleteConfirmDescription
-              : copy.bulk.confirmDescription,
-            confirmNote: selectedManagedCount === 0 ? copy.review.deleteConfirmNote : copy.bulk.confirmNote,
+            actionLabel: deletesManagedSkill ? copy.bulk.delete : copy.review.deleteSelected,
+            confirmTitle: deletesManagedSkill
+              ? copy.bulk.confirmTitle(selectedDeletableCount)
+              : copy.review.deleteConfirmTitle(selectedDeletableCount),
+            confirmDescription: deletesManagedSkill ? copy.bulk.confirmDescription : copy.review.deleteConfirmDescription,
+            confirmNote: deletesManagedSkill ? copy.bulk.confirmNote : copy.review.deleteConfirmNote,
           }}
         />
       ) : null}

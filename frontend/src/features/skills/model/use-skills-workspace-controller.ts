@@ -17,6 +17,7 @@ import type {
   SkillsWorkspaceContextValue,
 } from "./workspace-context";
 import {
+  useBulkDeleteSkillsMutation,
   useDeleteSkillMutation,
   useManageAllSkillsMutation,
   useManageSkillMutation,
@@ -61,6 +62,7 @@ export function useSkillsWorkspaceController(): SkillsWorkspaceController {
   const updateMutation = useUpdateSkillMutation();
   const removeMutation = useUnmanageSkillMutation();
   const deleteMutation = useDeleteSkillMutation();
+  const bulkDeleteMutation = useBulkDeleteSkillsMutation();
 
   const [actionErrorMessage, setActionErrorMessage] = useState("");
   const toggleRegistry = usePendingRegistry<CellActionKey>();
@@ -274,25 +276,17 @@ export function useSkillsWorkspaceController(): SkillsWorkspaceController {
     setMultiSelectedRefs((current) => (current.size === 0 ? current : new Set()));
   }, []);
 
-  // Drop selection when a previously selected row leaves the dataset.
+  const retainMultiSelect = useCallback((visibleRefs: ReadonlySet<string>) => {
+    setMultiSelectedRefs((current) => {
+      const next = new Set([...current].filter((ref) => visibleRefs.has(ref)));
+      return next.size === current.size ? current : next;
+    });
+  }, []);
+
+  // Pruning must be idempotent: the page can also prune after the same refresh.
   useEffect(() => {
-    if (!data || multiSelectedRefs.size === 0) {
-      return;
-    }
-    const available = new Set(data.rows.map((row) => row.skillRef));
-    let changed = false;
-    const next = new Set<string>();
-    for (const ref of multiSelectedRefs) {
-      if (available.has(ref)) {
-        next.add(ref);
-      } else {
-        changed = true;
-      }
-    }
-    if (changed) {
-      setMultiSelectedRefs(next);
-    }
-  }, [data, multiSelectedRefs]);
+    if (data) retainMultiSelect(new Set(data.rows.map((row) => row.skillRef)));
+  }, [data, retainMultiSelect]);
 
   async function runMultiSelect(
     action: MultiSelectAction,
@@ -376,10 +370,35 @@ export function useSkillsWorkspaceController(): SkillsWorkspaceController {
     await handleMultiSelectHarness(harness, "disabled");
   }
 
-  async function handleMultiSelectDelete(): Promise<void> {
-    await runMultiSelect("delete", async (rows) => {
-      await Promise.all(rows.map((row) => deleteMutation.mutateAsync({ skillRef: row.skillRef })));
-    });
+  async function handleMultiSelectDelete(skillRefs: readonly string[]): Promise<ReadonlySet<string>> {
+    if (skillRefs.length === 0) return new Set();
+    const names = new Map(data?.rows.map((row) => [row.skillRef, row.name]));
+    setMultiSelectPending("delete");
+    setActionErrorMessage("");
+    try {
+      const { deleted, failed } = await bulkDeleteMutation.mutateAsync(skillRefs);
+      const deletedRefs = new Set(deleted);
+      setMultiSelectedRefs((current) => new Set([...current].filter((ref) => !deletedRefs.has(ref))));
+      if (selectedSkillRef && deletedRefs.has(selectedSkillRef)) {
+        updateSelectedSkillRef(null, true, selectedSkillRef);
+      }
+      const deletedMessage = `Deleted ${deleted.length} ${deleted.length === 1 ? "skill" : "skills"}.`;
+      if (failed.length > 0) {
+        const failureMessage = `Could not delete ${failed.length} ${failed.length === 1 ? "skill" : "skills"}`;
+        setActionErrorMessage(`${failureMessage}: ${failed.map(
+          ({ skillRef, reason }) => `${names.get(skillRef) ?? skillRef}: ${reason}`,
+        ).join("; ")}`);
+        toast(deleted.length > 0 ? `${deletedMessage} ${failureMessage}.` : `${failureMessage}.`);
+      } else {
+        toast(deletedMessage);
+      }
+      return deletedRefs;
+    } catch (error) {
+      setActionErrorMessage(error instanceof Error ? error.message : "Unable to delete the selected skills.");
+      return new Set();
+    } finally {
+      setMultiSelectPending(null);
+    }
   }
 
   async function setSkillAllHarnesses(
@@ -619,6 +638,7 @@ const context: SkillsWorkspaceContextValue = {
     onOpenSkill: handleOpenSkill,
     onToggleCell: handleToggleCell,
     onToggleMultiSelect: toggleMultiSelect,
+    onRetainMultiSelect: retainMultiSelect,
     onClearMultiSelect: clearMultiSelect,
     onMultiSelectEnableAll: handleMultiSelectEnableAll,
     onMultiSelectDisableAll: handleMultiSelectDisableAll,

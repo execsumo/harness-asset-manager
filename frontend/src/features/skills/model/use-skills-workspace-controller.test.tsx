@@ -112,6 +112,7 @@ vi.mock("../api/queries", () => ({
   useUpdateSkillMutation: () => ({ mutateAsync: vi.fn() }),
   useUnmanageSkillMutation: () => ({ mutateAsync: vi.fn() }),
   useDeleteSkillMutation: () => ({ mutateAsync: vi.fn() }),
+  useBulkDeleteSkillsMutation: () => ({ mutateAsync: vi.fn() }),
 }));
 
 import { useSkillsWorkspaceController } from "./use-skills-workspace-controller";
