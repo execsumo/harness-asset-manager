@@ -8,6 +8,7 @@ from harness_asset_manager.application.agents.attachments import (
 )
 from harness_asset_manager.application.agents.store import AgentStore
 from tests.support.app_harness import AppTestHarness
+from tests.support.fake_home import FakeHomeSpec, seed_skill_package
 
 
 class TestAgentSkillAttachments(unittest.TestCase):
@@ -101,6 +102,33 @@ class TestAgentSkillAttachments(unittest.TestCase):
                 payload["agentOptions"],
             )
             self.assertTrue(all(not row.get("agents") for row in payload["rows"]))
+
+    def test_skills_list_and_detail_follow_external_agent_edits(self) -> None:
+        def seed(spec: FakeHomeSpec) -> None:
+            seed_skill_package(spec.skills_store_root, "skill-a", "Managed Skill")
+            seed_skill_package(spec.claude_root, "skill-a", "Unrelated Local Skill")
+
+        with AppTestHarness(fixture_factory=seed) as harness:
+            agent = harness.spec.agents_root / "builder.md"
+            empty = "---\nname: Builder\nrole: Engineer\nskills: []\n---\nbody\n"
+            agent.write_text(empty, encoding="utf-8")
+            skill_ref = "shared:skill-a"
+            list_url = "/api/skills?snapshot=true"
+            detail_url = f"/api/skills/{skill_ref}?snapshot=true"
+
+            def assert_attachments(expected: list[dict[str, str]]) -> None:
+                rows = harness.get_json(list_url)["rows"]
+                self.assertEqual({row["slug"] for row in rows}, {"skill-a"})
+                self.assertEqual(len(rows), 2)
+                for row in rows:
+                    self.assertEqual(row["agents"], expected if row["skillRef"] == skill_ref else [])
+                self.assertEqual(harness.get_json(detail_url)["agents"], expected)
+
+            assert_attachments([])
+            agent.write_text(empty.replace("skills: []", "skills:\n  - skill-a\n  - missing"), encoding="utf-8")
+            assert_attachments([{"ref": "builder", "name": "Builder", "role": "Engineer"}])
+            agent.write_text(empty, encoding="utf-8")
+            assert_attachments([])
 
     def test_get_skills_no_write_guarantee(self) -> None:
         with AppTestHarness() as harness:
