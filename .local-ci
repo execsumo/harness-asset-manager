@@ -1,0 +1,211 @@
+#!/bin/sh
+# hq-local-ci v1
+# Standard local CI from ~/projects/hq/ci/local-ci (see hq ci-and-prs.md).
+# Managed file: tools/install-local-ci.sh replaces it when the template changes,
+# so don't edit it here. Put repo-specific checks in .local-ci.d/ instead:
+#   .local-ci.d/<name>      executable scripts, run in name order, each counts as a check
+#   .local-ci.d/no-checks   a file saying why this repo has nothing to check (lets an empty run pass)
+# To customize this file itself, delete the "hq-local-ci" line above and it becomes yours.
+#
+# Exit 0 only if every check passed and at least one real check (build, typecheck, lint, tests) ran.
+# Run it from anywhere: sh .local-ci
+
+set -u
+cd "$(dirname "$0")" || exit 1
+export CI=true
+
+failed=0
+ran=0
+notes=""
+
+has() { command -v "$1" >/dev/null 2>&1; }
+note() { notes="$notes
+  - $1"; }
+
+# step NAME CMD...   run a supporting step (install, scans); failure fails the run
+step() {
+  name=$1
+  shift
+  printf '\n== %s\n' "$name"
+  if "$@"; then
+    printf -- '-- ok: %s\n' "$name"
+  else
+    printf -- '-- FAILED: %s\n' "$name"
+    failed=$((failed + 1))
+  fi
+}
+
+# check NAME CMD...  run a real check (counts toward "something was verified")
+check() {
+  ran=$((ran + 1))
+  step "$@"
+}
+
+# Base of this change, for checks that only look at what the change touched.
+base=""
+for ref in origin/HEAD origin/main origin/master; do
+  if git rev-parse --verify -q "$ref" >/dev/null 2>&1; then
+    base=$(git merge-base HEAD "$ref" 2>/dev/null || true)
+    [ -n "$base" ] && break
+  fi
+done
+
+# On the default branch itself (base is HEAD), "the change" is the latest commit.
+if [ "$base" = "$(git rev-parse HEAD)" ]; then
+  base=$(git rev-parse -q --verify HEAD~1 2>/dev/null || true)
+fi
+
+# Files changed since the base that still exist, matching a pattern (every tracked file if no base).
+changed() {
+  if [ -n "$base" ]; then
+    git diff --name-only --diff-filter=d "$base" HEAD -- "$@"
+  else
+    git ls-files -- "$@"
+  fi
+}
+
+tracked() { [ -n "$(git ls-files -- "$@" | head -n 1)" ]; }
+
+# ---- universal -----------------------------------------------------------
+
+step "no merge-conflict markers" sh -c '! git grep -nE "^(<<<<<<<|>>>>>>>)( |$)" -- . ":(exclude)*.md"'
+
+if has gitleaks; then
+  set -- gitleaks git --redact --no-banner --exit-code 1
+  [ -f .gitleaks.toml ] && set -- "$@" --config .gitleaks.toml
+  if [ -n "$base" ]; then set -- "$@" --log-opts="$base..HEAD"; else set -- "$@" --log-opts="-1"; fi
+  step "secrets (gitleaks)" "$@"
+else
+  note "gitleaks not installed: secret scan skipped"
+fi
+
+# ---- JavaScript / TypeScript --------------------------------------------
+
+if [ -f package.json ] && has node; then
+  if [ -f pnpm-lock.yaml ]; then pm=pnpm; set -- pnpm install --frozen-lockfile
+  elif [ -f bun.lock ] || [ -f bun.lockb ]; then pm=bun; set -- bun install --frozen-lockfile
+  elif [ -f yarn.lock ]; then pm=yarn; set -- yarn install --immutable
+  elif [ -f package-lock.json ]; then pm=npm; set -- npm ci --no-audit --no-fund
+  else pm=npm; set -- npm install --no-audit --no-fund
+  fi
+  if has "$pm"; then
+    step "install ($pm)" "$@"
+    scripts=$(node -e 'const s=require("./package.json").scripts||{};for(const[k,v]of Object.entries(s))if(!/no test specified/.test(v))console.log(k)')
+    script() { printf '%s\n' "$scripts" | grep -qx "$1"; }
+    if script ci; then
+      check "$pm run ci" "$pm" run ci
+    else
+      if script typecheck; then check "$pm run typecheck" "$pm" run typecheck
+      elif script check; then check "$pm run check" "$pm" run check
+      elif [ -f tsconfig.json ] && [ -x node_modules/.bin/tsc ]; then check "tsc --noEmit" node_modules/.bin/tsc --noEmit
+      fi
+      script lint && check "$pm run lint" "$pm" run lint
+      script test && check "$pm run test" "$pm" run test
+      script build && check "$pm run build" "$pm" run build
+    fi
+  else
+    note "$pm not installed: JavaScript checks skipped"
+  fi
+fi
+
+# ---- Python --------------------------------------------------------------
+
+if tracked '*.py'; then
+  py_changed=$(changed '*.py')
+  if [ -z "$py_changed" ]; then
+    # Nothing to lint is a clean lint, not a skipped one.
+    check "ruff check (no Python changes)" true
+  else
+    if has ruff; then ruff="ruff"; elif has uvx; then ruff="uvx ruff"; else ruff=""; fi
+    if [ -n "$ruff" ]; then
+      # Lint only the Python this change touched: new problems fail, old ones don't block.
+      # shellcheck disable=SC2086
+      check "ruff check (changed files)" sh -c "printf '%s\n' \"\$1\" | xargs $ruff check --force-exclude" sh "$py_changed"
+    else
+      note "ruff not installed: Python lint skipped"
+    fi
+  fi
+  if tracked 'test_*.py' '*_test.py' '*/test_*.py' '*/*_test.py' 'tests/*'; then
+    if [ -f uv.lock ] && has uv; then check "pytest (uv)" uv run pytest -q
+    elif has pytest; then check "pytest" pytest -q
+    else note "pytest not installed: Python tests skipped"
+    fi
+  fi
+fi
+
+# ---- Rust ----------------------------------------------------------------
+
+if [ -f Cargo.toml ]; then
+  if has cargo; then
+    step "cargo fmt --check" cargo fmt --all -- --check
+    check "cargo clippy" cargo clippy --all-targets --all-features -- -D warnings
+    check "cargo test" cargo test --all-features
+  else
+    note "cargo not installed: Rust checks skipped"
+  fi
+fi
+
+# ---- Go ------------------------------------------------------------------
+
+if [ -f go.mod ]; then
+  if has go; then
+    step "gofmt" sh -c 'out=$(gofmt -l .); [ -z "$out" ] || { echo "not gofmt-formatted:"; echo "$out"; exit 1; }'
+    check "go vet" go vet ./...
+    check "go test" go test ./...
+  else
+    note "go not installed: Go checks skipped"
+  fi
+fi
+
+# ---- Swift (packages) ----------------------------------------------------
+
+if [ -f Package.swift ]; then
+  if has swift; then
+    check "swift build" swift build
+    tracked 'Tests/*' && check "swift test" swift test
+  else
+    note "swift not installed: Swift checks skipped"
+  fi
+fi
+
+# ---- Shell ---------------------------------------------------------------
+
+sh_changed=$(changed '*.sh')
+if [ -n "$sh_changed" ]; then
+  if has shellcheck; then
+    check "shellcheck (changed files)" sh -c 'printf "%s\n" "$1" | xargs shellcheck -S warning' sh "$sh_changed"
+  else
+    note "shellcheck not installed: shell lint skipped"
+  fi
+fi
+
+# ---- repo-defined targets ------------------------------------------------
+
+if [ -f Makefile ] && grep -qE '^ci:' Makefile && has make; then check "make ci" make ci; fi
+if [ -f justfile ] && grep -qE '^ci:' justfile && has just; then check "just ci" just ci; fi
+
+if [ -d .local-ci.d ]; then
+  for f in .local-ci.d/*; do
+    [ -f "$f" ] && [ -x "$f" ] && check "$f" "./$f"
+  done
+fi
+
+# ---- result --------------------------------------------------------------
+
+if [ "$ran" -eq 0 ]; then
+  if [ -f .local-ci.d/no-checks ]; then
+    printf '\nNo checks to run: %s\n' "$(head -n 1 .local-ci.d/no-checks)"
+  else
+    printf '\nFAILED: no build, typecheck, lint or test ran, so nothing was verified.\n'
+    printf 'Add a check as .local-ci.d/<name>, or explain in .local-ci.d/no-checks.\n'
+    failed=$((failed + 1))
+  fi
+fi
+
+[ -n "$notes" ] && printf '\nNotes:%s\n' "$notes"
+
+if [ "$failed" -gt 0 ]; then
+  printf '\nlocal-ci: %d failed (%d checks ran)\n' "$failed" "$ran"
+  exit 1
+fi
+printf '\nlocal-ci: passed (%d checks ran)\n' "$ran"
