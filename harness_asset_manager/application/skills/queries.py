@@ -17,7 +17,12 @@ from .document_utils import read_skill_document_and_metadata
 from .inventory import InventoryEntry, SkillInventory
 from .package import fingerprint_package
 from .policy import can_stop_managing, can_update, has_local_changes
-from .presenters import skill_detail_payload, skills_page_payload, source_status_payload
+from .presenters import (
+    skill_agent_attachments,
+    skill_detail_payload,
+    skills_page_payload,
+    source_status_payload,
+)
 from .read_models import SkillsReadModelService
 from .source_fetch import SourceFetchService
 
@@ -114,7 +119,7 @@ class SkillsQueryService:
         package_root = self.resolve_detail_package_root(entry)
         document_markdown, metadata = read_skill_document_and_metadata(package_root)
         tags = self.asset_tags.get_tags("skills", entry.skill_ref) if self.asset_tags is not None else []
-        attachments = self._get_agent_attachments().get(skill_ref, ())
+        attachments = skill_agent_attachments(entry, self._get_agent_attachments())
         payload = skill_detail_payload(
             entry,
             columns=inventory.columns,

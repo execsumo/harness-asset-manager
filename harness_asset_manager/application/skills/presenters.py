@@ -20,6 +20,16 @@ from .policy import (
 )
 
 
+def skill_agent_attachments(
+    entry: InventoryEntry, attachments_by_slug: dict[str, tuple[AgentAttachment, ...]],
+) -> tuple[AgentAttachment, ...]:
+    # Agent frontmatter names the managed package folder, not its `shared:` ref
+    # or any unmanaged copy with the same folder name.
+    if entry.kind != "managed" or entry.package_dir is None:
+        return ()
+    return attachments_by_slug.get(entry.package_dir, ())
+
+
 def skills_page_payload(
     inventory: SkillInventory,
     tags: dict[str, list[str]] | None = None,
@@ -41,10 +51,10 @@ def skills_page_payload(
         ],
         "rows": [
             row_payload(
-                entry, 
-                inventory.columns, 
+                entry,
+                inventory.columns,
                 tags=tags_map.get(entry.skill_ref, []),
-                agents=attachments_map.get(entry.skill_ref, ()),
+                agents=skill_agent_attachments(entry, attachments_map),
             )
             for entry in inventory.entries
         ],
