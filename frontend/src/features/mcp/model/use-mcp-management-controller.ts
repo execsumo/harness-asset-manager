@@ -202,6 +202,7 @@ export function useMcpManagementController() {
     async (
       name: string,
       args: { observedHarness?: string | null; harnesses?: string[] } = {},
+      reportError = true,
     ): Promise<void> => {
       const key = args.observedHarness ? `${name}:${args.observedHarness}` : name;
       try {
@@ -209,7 +210,7 @@ export function useMcpManagementController() {
           await adoptMutation.mutateAsync({ name, ...args });
         });
       } catch (error) {
-        setActionErrorMessage(error instanceof Error ? error.message : "Adopt failed");
+        if (reportError) setActionErrorMessage(error instanceof Error ? error.message : "Adopt failed");
         throw error;
       }
     },

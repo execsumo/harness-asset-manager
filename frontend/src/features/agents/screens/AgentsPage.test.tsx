@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -317,14 +317,13 @@ describe("Agents unified inventory", () => {
     const adoptAllButton = screen.getByRole("button", { name: /Adopt all eligible/i });
     fireEvent.click(adoptAllButton);
 
-    await waitFor(() =>
-      expect(
-        screen.getByText(
-          "Skipped claude/conflict-agent: missing required agent fields: description. Open its details, fill them in, save, and try adoption again.",
-        ),
-      ).toBeInTheDocument(),
-    );
-    expect(screen.getByText("Adopted 1 agents.")).toBeInTheDocument();
+    const dialog = within(await screen.findByRole("dialog", { name: "Adopt agents" }));
+    expect(await dialog.findByText("Adopted 1 of 2 agents. 1 could not be adopted.")).toBeVisible();
+    const failures = within(dialog.getByRole("list", { name: "Failed adoptions" }));
+    expect(failures.getByText("claude/conflict-agent")).toBeVisible();
+    expect(failures.getByText(/missing required agent fields: description/)).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(adoptAllButton).toHaveFocus());
   });
 
   it("bulk adopt reports many skips as one bounded summary", async () => {
@@ -357,22 +356,14 @@ describe("Agents unified inventory", () => {
     await waitFor(() => expect(screen.getByText("OK Agent")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: /Adopt all eligible/i }));
 
-    await waitFor(() =>
-      expect(
-        screen.getByText(
-          "Skipped 3 agents. claude/alpha: missing required agent fields: description. Open its details, fill them in, save, and try adoption again. (+2 more)",
-        ),
-      ).toBeInTheDocument(),
-    );
-    expect(screen.getByText("Adopted 1 agents.")).toBeInTheDocument();
-    expect(document.querySelectorAll(".toast")).toHaveLength(2);
-    expect(screen.getByText("claude/beta")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "missing required agent fields: prompt. Open its details, fill them in, save, and try adoption again.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText("claude/gamma")).toBeInTheDocument();
+    const dialog = within(await screen.findByRole("dialog", { name: "Adopt agents" }));
+    expect(await dialog.findByText("Adopted 1 of 4 agents. 3 could not be adopted.")).toHaveFocus();
+    const failures = within(dialog.getByRole("list", { name: "Failed adoptions" }));
+    expect(failures.getAllByRole("listitem")).toHaveLength(3);
+    expect(failures.getByText("claude/beta")).toBeVisible();
+    expect(failures.getByText(/missing required agent fields: prompt/)).toBeVisible();
+    expect(failures.getByText("claude/gamma")).toBeVisible();
+    expect(document.querySelectorAll(".toast")).toHaveLength(0);
   });
 
   it("deep-link status=untracked renders only untracked rows", async () => {

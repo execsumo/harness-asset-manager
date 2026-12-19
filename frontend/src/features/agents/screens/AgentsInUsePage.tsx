@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
+import { useBulkAdoption } from "../../../components/BulkAdoptionDialog";
 import { BulkActionBar, type BulkHarnessState, type MultiSelectAction } from "../../../components/BulkActionBar";
 import { ArchiveBulkAction } from "../../../components/ArchiveBulkAction";
 import { ErrorBanner } from "../../../components/ErrorBanner";
@@ -32,7 +33,7 @@ import { useAgentsController } from "../model/use-agents-controller";
 import { useSetAgentArchivedMutation, useSetAgentTagsMutation } from "../api/queries";
 import { useSkillsListQuery } from "../../skills/public";
 import { ApiError } from "../../../api/http";
-import type { AdoptAllResponse, AgentAdoptConflict } from "../api/types";
+import type { AgentAdoptConflict } from "../api/types";
 import { SelectionMenu } from "../../../components/ui/SelectionMenu";
 
 const STATUS_VALUES: AgentsStatusFilter[] = ["all", "enabled", "all-harnesses", "off", "untracked", "archived"];
@@ -77,14 +78,12 @@ export default function AgentsInUsePage() {
   const [search, setSearch] = useState("");
   const archiveMutation = useSetAgentArchivedMutation();
   const [selectedRefs, setSelectedRefs] = useState<ReadonlySet<string>>(() => new Set());
-  const [adoptingSelected, setAdoptingSelected] = useState(false);
   const [pendingSelectedAction, setPendingSelectedAction] = useState<MultiSelectAction | null>(null);
   const [pendingRef, setPendingRef] = useState<string | null>(null);
   const [conflict, setConflict] = useState<AgentAdoptConflict | null>(null);
   const [conflictPending, setConflictPending] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [detailNotice, setDetailNotice] = useState<string | null>(null);
-  const [adoptionSkips, setAdoptionSkips] = useState<AdoptAllResponse["skipped"]>([]);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [detailRef, setDetailRef] = useState<string | null>(null);
   const common = useCommonCopy();
@@ -245,26 +244,19 @@ export default function AgentsInUsePage() {
     }
   }, [adoptMutation]);
 
-  const handleAdoptSelected = useCallback(async () => {
-    const refs = entries
-      .filter((entry) => entry.kind === "unmanaged" && selectedRefs.has(entry.ref))
-      .map((entry) => entry.ref);
-    if (refs.length === 0) return;
-    setPendingSelectedAction("adopt");
-    try {
-      for (const ref of refs) {
-        try {
-          const result = await adoptMutation.mutateAsync({ ref });
-          if (result && "conflict" in result) toast(`Skipped ${ref}: conflict`);
-        } catch (error) {
-          toast(`Skipped ${ref}: ${error instanceof Error ? error.message : "adoption failed"}`);
-        }
-      }
-      clearSelected();
-    } finally {
-      setPendingSelectedAction(null);
-    }
-  }, [adoptMutation, clearSelected, entries, selectedRefs, toast]);
+  const bulkAdoption = useBulkAdoption("agent", "agents");
+  function removeAdopted(ids: ReadonlySet<string>) {
+    setSelectedRefs((current) => new Set([...current].filter((id) => !ids.has(id))));
+  }
+
+  function handleAdoptSelected(trigger: HTMLElement) {
+    const items = entries.filter((entry) => entry.kind === "unmanaged" && entry.actions.canAdopt && selectedRefs.has(entry.ref))
+      .map((entry) => ({ id: entry.ref, label: entry.name }));
+    void bulkAdoption.start(trigger, items, async ({ id }) => {
+      const result = await adoptMutation.mutateAsync({ ref: id });
+      if (result && "conflict" in result) throw new Error("That name is already in use. Adopt this agent individually to choose which version to keep.");
+    }, removeAdopted);
+  }
 
   const handleDeleteSelected = useCallback(async () => {
     const refs = entries
@@ -288,28 +280,13 @@ export default function AgentsInUsePage() {
     }
   }, [deleteMutation, entries, selectedRefs, toast]);
 
-  const handleAdoptAll = useCallback(async () => {
-    setAdoptingSelected(true);
-    setAdoptionSkips([]);
-    try {
-      const result = await adoptAllMutation.mutateAsync();
-      setAdoptionSkips(result.skipped);
-      if (result.adopted.length > 0) {
-        toast(`Adopted ${result.adopted.length} agents.`);
-      }
-      const [firstSkipped, ...otherSkipped] = result.skipped;
-      if (firstSkipped) {
-        toast(
-          otherSkipped.length > 0
-            ? `Skipped ${result.skipped.length} agents. ${firstSkipped.ref}: ${firstSkipped.reason} (+${otherSkipped.length} more)`
-            : `Skipped ${firstSkipped.ref}: ${firstSkipped.reason}`,
-        );
-      }
-      clearSelected();
-    } finally {
-      setAdoptingSelected(false);
-    }
-  }, [adoptAllMutation, clearSelected, toast]);
+  function handleAdoptAll(trigger: HTMLElement) {
+    void bulkAdoption.startBatch(trigger, async () => {
+      const { adopted, skipped } = await adoptAllMutation.mutateAsync();
+      removeAdopted(new Set(adopted));
+      return { adopted: adopted.length, failures: skipped.map(({ ref, reason }) => ({ id: ref, label: ref, reason })) };
+    });
+  }
 
   const handleResolveConflict = useCallback(async (onConflict: "keep_store" | "replace_store") => {
     if (!conflict) return;
@@ -397,6 +374,7 @@ export default function AgentsInUsePage() {
 
   return (
     <>
+      {bulkAdoption.dialog}
       <div className="page-chrome">
         <PageHeader
           title="Agents"
@@ -411,8 +389,8 @@ export default function AgentsInUsePage() {
                 <button
                   type="button"
                   className="action-pill action-pill--md action-pill--accent"
-                  disabled={adoptingSelected || adoptableCount === 0}
-                  onClick={() => void handleAdoptAll()}
+                  disabled={bulkAdoption.pending || adoptableCount === 0}
+                  onClick={(event) => handleAdoptAll(event.currentTarget)}
                 >
                   <Plus size={16} className="agent-icon-margin" />
                   Adopt all eligible
@@ -472,23 +450,7 @@ export default function AgentsInUsePage() {
       {errorMessage ? <ErrorBanner message={errorMessage} onDismiss={() => setErrorMessage("")} /> : null}
       {!isReviewView && inventoryIssueMessage ? <ErrorBanner message={inventoryIssueMessage} /> : null}
 
-      {adoptionSkips.length > 0 ? (
-        <div className="agent-issues agent-adoption-skips">
-          <details open>
-            <summary className="agent-issues__title">
-              Skipped {adoptionSkips.length} agents; review before retrying
-            </summary>
-            <ul className="agent-issues__list">
-              {adoptionSkips.map((skip) => (
-                <li key={skip.ref} className="agent-issues__item">
-                  <span className="agent-issues__name">{skip.ref}</span>
-                  <p className="agent-issues__reason">{skip.reason}</p>
-                </li>
-              ))}
-            </ul>
-          </details>
-        </div>
-      ) : null}
+
 
       {isReviewView && inventory?.issues?.length ? (
         <div className="agent-issues">
@@ -613,10 +575,10 @@ export default function AgentsInUsePage() {
               <button
                 type="button"
                 className="bulk-bar__action"
-                onClick={() => void handleAdoptSelected()}
-                disabled={pendingSelectedAction !== null}
+                onClick={(event) => handleAdoptSelected(event.currentTarget)}
+                disabled={bulkAdoption.pending || pendingSelectedAction !== null}
               >
-                {pendingSelectedAction === "adopt" ? <LoadingSpinner size="sm" label="Adopting selected agents..." /> : <Plus size={15} />}
+                {bulkAdoption.pending ? <LoadingSpinner size="sm" label="Adopting selected agents..." /> : <Plus size={15} />}
                 {adoptableSelectedCount === selectedCount ? "Adopt selected" : `Adopt selected (${adoptableSelectedCount})`}
               </button>
             ) : null}

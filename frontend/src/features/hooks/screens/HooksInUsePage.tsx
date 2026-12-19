@@ -1,3 +1,4 @@
+import { useBulkAdoption } from "../../../components/BulkAdoptionDialog";
 import { tagIdentity } from "../../../components/tags/tag-identity";
 import { useSharedTagCounts } from "../../../components/tags/useSharedTagCounts";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -70,7 +71,6 @@ export default function HooksInUsePage() {
   const [addPending, setAddPending] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [adoptingSelected, setAdoptingSelected] = useState(false);
   const [pendingSelectedAction, setPendingSelectedAction] = useState<MultiSelectAction | null>(null);
   const setTagsMutation = useSetHookTagsMutation();
   const copy = useHooksCopy();
@@ -236,19 +236,16 @@ export default function HooksInUsePage() {
 
   const clearSelected = useCallback(() => setSelectedIds(new Set()), []);
 
-  const handleAdoptSelected = useCallback(async () => {
-    const ids = entries
-      .filter((entry) => entry.kind === "unmanaged" && selectedIds.has(entry.id))
-      .map((entry) => entry.id);
-    if (ids.length === 0) return;
-    setAdoptingSelected(true);
-    try {
-      for (const id of ids) await handlePromoteHook(id);
-      clearSelected();
-    } finally {
-      setAdoptingSelected(false);
-    }
-  }, [clearSelected, entries, handlePromoteHook, selectedIds]);
+  const bulkAdoption = useBulkAdoption("hook", "hooks");
+  function removeAdopted(ids: ReadonlySet<string>) {
+    setSelectedIds((current) => new Set([...current].filter((id) => !ids.has(id))));
+  }
+
+  function handleAdoptSelected(trigger: HTMLElement) {
+    const items = entries.filter((entry) => entry.kind === "unmanaged" && selectedIds.has(entry.id))
+      .map(({ id }) => ({ id, label: id }));
+    void bulkAdoption.start(trigger, items, ({ id }) => handlePromoteHook(id, null, false), removeAdopted);
+  }
 
   const clearFilters = useCallback(() => {
     setSearch("");
@@ -314,6 +311,7 @@ export default function HooksInUsePage() {
 
   return (
     <>
+      {bulkAdoption.dialog}
       <div className="page-chrome">
         <PageHeader
           title={copy.inUse.title}
@@ -487,10 +485,10 @@ export default function HooksInUsePage() {
               <button
                 type="button"
                 className="bulk-bar__action"
-                onClick={() => void handleAdoptSelected()}
-                disabled={adoptingSelected || pendingSelectedAction !== null}
+                onClick={(event) => handleAdoptSelected(event.currentTarget)}
+                disabled={bulkAdoption.pending || pendingSelectedAction !== null}
               >
-                {adoptingSelected ? (
+                {bulkAdoption.pending ? (
                   <LoadingSpinner size="sm" label={copy.inUse.adoptingSelected} />
                 ) : (
                   <Plus size={15} aria-hidden="true" />

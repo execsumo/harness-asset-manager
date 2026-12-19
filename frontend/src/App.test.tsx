@@ -165,7 +165,7 @@ describe("App shell", () => {
     await waitFor(() => expect(project).toHaveFocus());
   });
 
-  it("counts unlabeled User skills separately and selects project skills only in their own scope", async () => {
+  it("selects all visible skills and keeps the Unlabeled and Project filters scoped", async () => {
     const inventory = projectFixtures.pinnedInventory;
     const asset = inventory.items[0];
     stubSkillWorkspace([
@@ -180,9 +180,9 @@ describe("App shell", () => {
     const projectFilter = screen.getByRole("button", { name: "Project skills" });
     expect(unlabeled).toHaveTextContent("Unlabeled1");
     expect(projectFilter).toHaveTextContent("Project skills1");
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select all visible User skills" }));
-    expect(projectRow).not.toBeChecked();
-    expect(screen.queryByRole("button", { name: /Adopt project assets/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all visible skills" }));
+    expect(projectRow).toBeChecked();
+    expect(screen.getByRole("button", { name: "Adopt project assets (1)" })).toBeVisible();
 
     fireEvent.click(unlabeled);
     expect(screen.getByRole("checkbox", { name: "Deselect demo" })).toBeChecked();

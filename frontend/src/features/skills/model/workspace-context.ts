@@ -1,3 +1,4 @@
+import type { BulkManageResult } from "../api/types";
 import { useOutletContext } from "react-router-dom";
 
 import type { MultiSelectAction } from "../../../components/BulkActionBar";
@@ -30,8 +31,8 @@ export interface SkillsWorkspaceContextValue {
   selectedSkillRef: string | null;
   multiSelectedRefs: ReadonlySet<string>;
   multiSelectPending: MultiSelectAction | null;
-  onManageAll: () => void;
-  onManageSkill: (skillRef: string) => Promise<void>;
+  onManageAll: () => Promise<BulkManageResult>;
+  onManageSkill: (skillRef: string, reportError?: boolean) => Promise<void>;
   onOpenSkill: (skillRef: string) => void;
   onToggleCell: (row: SkillListRow, cell: HarnessCell) => void;
   onToggleMultiSelect: (skillRef: string) => void;

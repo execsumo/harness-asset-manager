@@ -116,7 +116,7 @@ export function ProjectDocumentDetail({ project, locator, relativePath, editable
 
   return (
     <>
-      <EditDestination project={project} relativePath={relativePath} />
+      <span className="project-destination">Project file: <code className="project-path">{project.root}/{relativePath}</code></span>
       {query.isError ? <ProjectEditReadError error={query.error} retry={() => void query.refetch()} />
         : query.isPending ? <RouteLoadingPanel label="Loading project document…" />
           : <DocumentEditor project={project} locator={locator} relativePath={relativePath}
