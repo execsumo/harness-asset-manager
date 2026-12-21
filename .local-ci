@@ -1,5 +1,5 @@
 #!/bin/sh
-# hq-local-ci v1
+# hq-local-ci v2
 # Standard local CI from ~/projects/hq/ci/local-ci (see hq ci-and-prs.md).
 # Managed file: tools/install-local-ci.sh replaces it when the template changes,
 # so don't edit it here. Put repo-specific checks in .local-ci.d/ instead:
@@ -89,7 +89,38 @@ if [ -f package.json ] && has node; then
   else pm=npm; set -- npm install --no-audit --no-fund
   fi
   if has "$pm"; then
-    step "install ($pm)" "$@"
+    shared_linked=0
+    if [ "$pm" = "npm" ] && [ -f package-lock.json ]; then
+      main_root=$(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0, 10); exit}' || true)
+      cur_root=$(git rev-parse --show-toplevel 2>/dev/null || true)
+      if [ -n "$main_root" ] && [ -n "$cur_root" ] && [ "$cur_root" != "$main_root" ] \
+         && [ -f "$main_root/package-lock.json" ] && [ -d "$main_root/node_modules" ] && [ ! -L "$main_root/node_modules" ] \
+         && cmp -s package-lock.json "$main_root/package-lock.json"; then
+        if [ -L node_modules ] && [ "$(readlink node_modules)" = "$main_root/node_modules" ]; then
+          shared_linked=1
+        elif [ -d node_modules ]; then
+          shared_linked=1
+        else
+          tmp_nm="node_modules.shared-tmp.$$"
+          rm -rf "$tmp_nm" node_modules
+          if cp -a --reflink=always "$main_root/node_modules" "$tmp_nm" 2>/dev/null \
+             || { [ "$(uname -s)" = "Darwin" ] && cp -cR "$main_root/node_modules" "$tmp_nm" 2>/dev/null; }; then
+            mv "$tmp_nm" node_modules
+            shared_linked=1
+          else
+            rm -rf "$tmp_nm"
+            ln -sfn "$main_root/node_modules" node_modules
+            shared_linked=1
+          fi
+        fi
+        [ "$shared_linked" -eq 1 ] && note "reused shared node_modules from $main_root (matching package-lock.json)"
+      fi
+    fi
+    if [ "$shared_linked" -eq 0 ]; then
+      # Never let npm ci follow a symlink into the main checkout.
+      [ "$pm" = "npm" ] && [ -L node_modules ] && rm -f node_modules
+      step "install ($pm)" "$@"
+    fi
     scripts=$(node -e 'const s=require("./package.json").scripts||{};for(const[k,v]of Object.entries(s))if(!/no test specified/.test(v))console.log(k)')
     script() { printf '%s\n' "$scripts" | grep -qx "$1"; }
     if script ci; then
