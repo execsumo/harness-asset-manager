@@ -73,8 +73,10 @@ it("deletes only eligible selected skills, reports a conflict, and lets the user
   fireEvent.click(within(screen.getByRole("toolbar", { name: "Bulk actions" })).getByRole("button", { name: "Delete 2 selected" }));
   const retryDialog = screen.getByRole("dialog", { name: "Delete 1 local skill?" });
   fireEvent.click(within(retryDialog).getByRole("button", { name: "Delete" }));
+  // The toast is committed after the mutation settles and the list refetches, so it
+  // can land a tick after the row disappears. Await it instead of racing the render.
+  expect(await screen.findByText("Deleted 1 skill.")).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByText(local.name)).not.toBeInTheDocument());
   expect(attempted).toEqual([managed.skillRef, local.skillRef, local.skillRef]);
-  expect(screen.getByText("Deleted 1 skill.")).toBeInTheDocument();
   expect(screen.queryByText(/Harness copy is not writable/)).not.toBeInTheDocument();
 });
