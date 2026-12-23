@@ -23,6 +23,10 @@ ARTIFACT_SHA="$("$PYTHON_BIN" -c 'from hashlib import sha256; from pathlib impor
 ARTIFACT_URI="$("$PYTHON_BIN" -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve().as_uri())' "$ARTIFACT_PATH")"
 BREW_BIN="${BREW_BIN:-$(command -v brew || true)}"
 
+if [[ -z "$BREW_BIN" && -n "${HOMEBREW_PREFIX:-}" && -x "$HOMEBREW_PREFIX/bin/brew" ]]; then
+  BREW_BIN="$HOMEBREW_PREFIX/bin/brew"
+fi
+
 if [[ -z "$BREW_BIN" && -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
   BREW_BIN=/home/linuxbrew/.linuxbrew/bin/brew
 fi
