@@ -205,16 +205,14 @@ jobs:
         if: matrix.homebrew && runner.os == 'Linux'
         run: |
           if [[ ! -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
-            echo "Homebrew is not available on this runner; skipping the Homebrew smoke."
-            echo "HOMEBREW_AVAILABLE=false" >> "$GITHUB_ENV"
-            exit 0
+            echo "::error::Homebrew is required for the Linux Homebrew smoke but was not found at /home/linuxbrew/.linuxbrew/bin/brew."
+            exit 1
           fi
           eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
-          echo "HOMEBREW_AVAILABLE=true" >> "$GITHUB_ENV"
 
       - name: Validate Homebrew formula install smoke
-        if: matrix.homebrew && (runner.os != 'Linux' || env.HOMEBREW_AVAILABLE == 'true')
+        if: matrix.homebrew
         run: |
           VERSION="$(cat harness_asset_manager/VERSION)"
           ARTIFACT="$(find .artifacts/release -name '*${{ matrix.target }}.tar.gz' -print -quit)"
