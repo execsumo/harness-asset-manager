@@ -157,7 +157,7 @@ if document.get("status") not in {"ready", "unavailable"}:
     raise SystemExit(f"marketplace document response was malformed: {document!r}")
 PY
 
-if [[ "$(uname -s)" == "Darwin" ]]; then
+if [[ "$(uname -s)" == "Darwin" || "$(uname -s)" == "Linux" ]]; then
   FAKE_BIN_DIR="$TMP_DIR/fake-bin"
   mkdir -p "$FAKE_BIN_DIR"
   cat >"$FAKE_BIN_DIR/brew" <<'EOF'

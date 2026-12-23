@@ -46,6 +46,16 @@ function isNonEmptyDirectory(directory) {
   }
 }
 
+function homebrewPrefixes() {
+  if (process.platform === "darwin") {
+    return ["/opt/homebrew", "/usr/local"];
+  }
+  if (process.platform === "linux") {
+    return ["/home/linuxbrew/.linuxbrew"];
+  }
+  return [];
+}
+
 function detectHomebrewInstall() {
   const prefixes = new Set();
   const envPrefix = String(process.env.HOMEBREW_PREFIX || "").trim();
@@ -57,8 +67,9 @@ function detectHomebrewInstall() {
   if (brewPrefix.status === 0 && brewPrefix.stdout.trim()) {
     prefixes.add(brewPrefix.stdout.trim());
   } else {
-    prefixes.add("/opt/homebrew");
-    prefixes.add("/usr/local");
+    for (const prefix of homebrewPrefixes()) {
+      prefixes.add(prefix);
+    }
   }
 
   const brewList = spawnSync("brew", ["list", "--versions", "harness-asset-manager"], { encoding: "utf8" });
@@ -81,7 +92,7 @@ function detectHomebrewInstall() {
 }
 
 function assertNoHomebrewConflict({ globalInstall = false, invocationPath } = {}) {
-  if (process.platform !== "darwin") {
+  if (process.platform !== "darwin" && process.platform !== "linux") {
     return;
   }
   if (isRepoCheckout()) {
