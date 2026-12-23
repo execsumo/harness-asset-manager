@@ -65,7 +65,9 @@ if [[ ! -f "$PACK_FILE" ]]; then
   echo "npm pack did not produce an archive: $PACK_OUTPUT" >&2
   exit 1
 fi
-tar -tzf "$PACK_FILE" | grep -q '^package/LICENSE$'
+TAR_LISTING="$TMP_DIR/pack-listing.txt"
+tar -tzf "$PACK_FILE" >"$TAR_LISTING"
+grep -q '^package/LICENSE$' "$TAR_LISTING"
 tar -xOf "$PACK_FILE" package/LICENSE | cmp -s - "$REPO_ROOT/LICENSE"
 
 "$PYTHON_BIN" "$REPO_ROOT/scripts/serve_marketplace_fixture.py" --manifest "$FIXTURE_MANIFEST" >"$FIXTURE_LOG" 2>&1 &
@@ -251,6 +253,19 @@ EOF
       NO_BREW_PATH="${NO_BREW_PATH:+$NO_BREW_PATH:}$entry"
     fi
   done < <(printf '%s\n' "$PATH" | tr ':' '\n')
+  # When node and brew share a bin directory (Homebrew-installed Node), dropping
+  # every brew directory also drops node. Keep node reachable through a shim
+  # directory that contains no brew, so the no-brew case still exercises the
+  # wrapper's Homebrew conflict check instead of failing on a missing node.
+  NODE_BIN="$(command -v node || true)"
+  if [[ -z "$NODE_BIN" ]]; then
+    echo "Node.js is required to validate the npm wrapper." >&2
+    exit 1
+  fi
+  NO_BREW_NODE_BIN_DIR="$TMP_DIR/no-brew-node-bin"
+  mkdir -p "$NO_BREW_NODE_BIN_DIR"
+  ln -sf "$NODE_BIN" "$NO_BREW_NODE_BIN_DIR/node"
+  NO_BREW_PATH="$NO_BREW_NODE_BIN_DIR${NO_BREW_PATH:+:$NO_BREW_PATH}"
   if PATH="$NO_BREW_PATH" command -v brew >/dev/null 2>&1; then
     echo "Unable to construct a PATH without brew for the no-Homebrew case." >&2
     exit 1
