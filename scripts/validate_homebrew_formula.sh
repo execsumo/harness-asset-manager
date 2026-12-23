@@ -66,7 +66,7 @@ trap cleanup EXIT
   --linux-arm64-sha256 "$ARTIFACT_SHA" \
   --output "$TMP_FORMULA"
 
-ruby -c "$TMP_FORMULA" >/dev/null
+"$BREW_BIN" ruby -- -c "$TMP_FORMULA" >/dev/null
 grep -q 'license "MIT"' "$TMP_FORMULA"
 grep -q 'staged_root = (buildpath/"harness-asset-manager").directory? ? buildpath/"harness-asset-manager" : buildpath' "$TMP_FORMULA"
 grep -q 'bin.install_symlink libexec/"harness-asset-manager" => "ham"' "$TMP_FORMULA"
