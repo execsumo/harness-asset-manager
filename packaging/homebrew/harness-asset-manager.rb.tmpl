@@ -5,14 +5,28 @@ class HarnessAssetManager < Formula
   version "__VERSION__"
   preserve_rpath
 
-  on_arm do
-    url "__ARM64_URL__"
-    sha256 "__ARM64_SHA256__"
+  on_macos do
+    on_arm do
+      url "__DARWIN_ARM64_URL__"
+      sha256 "__DARWIN_ARM64_SHA256__"
+    end
+
+    on_intel do
+      url "__DARWIN_X64_URL__"
+      sha256 "__DARWIN_X64_SHA256__"
+    end
   end
 
-  on_intel do
-    url "__X64_URL__"
-    sha256 "__X64_SHA256__"
+  on_linux do
+    on_arm do
+      url "__LINUX_ARM64_URL__"
+      sha256 "__LINUX_ARM64_SHA256__"
+    end
+
+    on_intel do
+      url "__LINUX_X64_URL__"
+      sha256 "__LINUX_X64_SHA256__"
+    end
   end
 
   def install
@@ -26,7 +40,8 @@ class HarnessAssetManager < Formula
     <<~EOS
       If `ham: command not found`, Homebrew's bin directory isn't on your PATH yet:
         eval "$(brew shellenv)"
-      Add that line to your shell profile (~/.zprofile or ~/.bash_profile) to make it permanent.
+      Add that line to your shell profile to make it permanent
+      (~/.zprofile or ~/.bash_profile on macOS, ~/.bashrc or ~/.profile on Linux).
     EOS
   end
 

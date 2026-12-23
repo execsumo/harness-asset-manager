@@ -116,19 +116,22 @@ jobs:
 
       - name: Render Homebrew formula
         run: |
+          set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          ARM64_ARTIFACT="$(find .artifacts/release -name '*darwin-arm64.tar.gz' -print -quit)"
-          X64_ARTIFACT="$(find .artifacts/release -name '*darwin-x64.tar.gz' -print -quit)"
-          ARM64_SHA="$(cut -d' ' -f1 "${ARM64_ARTIFACT}.sha256")"
-          X64_SHA="$(cut -d' ' -f1 "${X64_ARTIFACT}.sha256")"
-          ARM64_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$ARM64_ARTIFACT")"
-          X64_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$X64_ARTIFACT")"
+          RENDER_ARGS=()
+          for TARGET in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
+            ARTIFACT="$(find .artifacts/release -name "*${TARGET}.tar.gz" -print -quit)"
+            if [[ -z "$ARTIFACT" ]]; then
+              echo "Missing release artifact for $TARGET" >&2
+              exit 1
+            fi
+            SHA="$(cut -d' ' -f1 "${ARTIFACT}.sha256")"
+            URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$ARTIFACT")"
+            RENDER_ARGS+=("--${TARGET}-url" "$URL" "--${TARGET}-sha256" "$SHA")
+          done
           python scripts/render_homebrew_formula.py \
             --version "$VERSION" \
-            --arm64-url "$ARM64_URL" \
-            --arm64-sha256 "$ARM64_SHA" \
-            --x64-url "$X64_URL" \
-            --x64-sha256 "$X64_SHA" \
+            "${RENDER_ARGS[@]}" \
             --output .artifacts/release/harness-asset-manager.rb
 
       - name: Validate rendered Homebrew formula

@@ -21,7 +21,11 @@ fi
 
 ARTIFACT_SHA="$("$PYTHON_BIN" -c 'from hashlib import sha256; from pathlib import Path; import sys; print(sha256(Path(sys.argv[1]).read_bytes()).hexdigest())' "$ARTIFACT_PATH")"
 ARTIFACT_URI="$("$PYTHON_BIN" -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve().as_uri())' "$ARTIFACT_PATH")"
-BREW_BIN="${BREW_BIN:-$(command -v brew)}"
+BREW_BIN="${BREW_BIN:-$(command -v brew || true)}"
+
+if [[ -z "$BREW_BIN" && -x /home/linuxbrew/.linuxbrew/bin/brew ]]; then
+  BREW_BIN=/home/linuxbrew/.linuxbrew/bin/brew
+fi
 
 if [[ -z "$BREW_BIN" ]]; then
   echo "Homebrew is required to validate the formula." >&2
@@ -52,10 +56,14 @@ trap cleanup EXIT
 
 "$PYTHON_BIN" "$REPO_ROOT/scripts/render_homebrew_formula.py" \
   --version "$VERSION" \
-  --arm64-url "$ARTIFACT_URI" \
-  --arm64-sha256 "$ARTIFACT_SHA" \
-  --x64-url "$ARTIFACT_URI" \
-  --x64-sha256 "$ARTIFACT_SHA" \
+  --darwin-arm64-url "$ARTIFACT_URI" \
+  --darwin-arm64-sha256 "$ARTIFACT_SHA" \
+  --darwin-x64-url "$ARTIFACT_URI" \
+  --darwin-x64-sha256 "$ARTIFACT_SHA" \
+  --linux-x64-url "$ARTIFACT_URI" \
+  --linux-x64-sha256 "$ARTIFACT_SHA" \
+  --linux-arm64-url "$ARTIFACT_URI" \
+  --linux-arm64-sha256 "$ARTIFACT_SHA" \
   --output "$TMP_FORMULA"
 
 ruby -c "$TMP_FORMULA" >/dev/null
@@ -73,6 +81,7 @@ rm -rf "$TAP_DIR"
 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 "$BREW_BIN" tap-new --no-git "$TAP_NAME" >/dev/null
 cp "$TMP_FORMULA" "$TAP_DIR/Formula/$FORMULA_NAME.rb"
 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 "$BREW_BIN" install "$TAP_NAME/$FORMULA_NAME"
+HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 "$BREW_BIN" test "$TAP_NAME/$FORMULA_NAME"
 
 BREW_PREFIX="$("$BREW_BIN" --prefix)"
 export PATH="$BREW_PREFIX/bin:$PATH"
