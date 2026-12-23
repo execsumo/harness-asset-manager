@@ -158,17 +158,22 @@ if document.get("status") not in {"ready", "unavailable"}:
 PY
 
 if [[ "$(uname -s)" == "Darwin" || "$(uname -s)" == "Linux" ]]; then
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    FAKE_BREW_PREFIX="/opt/homebrew"
+  else
+    FAKE_BREW_PREFIX="/home/linuxbrew/.linuxbrew"
+  fi
   FAKE_BIN_DIR="$TMP_DIR/fake-bin"
   mkdir -p "$FAKE_BIN_DIR"
   cat >"$FAKE_BIN_DIR/brew" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" == "--prefix" && $# -eq 1 ]]; then
-  printf '/opt/homebrew\n'
+  printf '%s\n' "${HOMEBREW_PREFIX:?HOMEBREW_PREFIX must be set for the fake brew}"
   exit 0
 fi
 if [[ "${1:-}" == "--prefix" && "${2:-}" == "harness-asset-manager" ]]; then
-  printf '/opt/homebrew/opt/harness-asset-manager\n'
+  printf '%s\n' "${HOMEBREW_PREFIX:?}/opt/harness-asset-manager"
   exit 0
 fi
 if [[ "${1:-}" == "list" && "${2:-}" == "--versions" && "${3:-}" == "harness-asset-manager" ]]; then
@@ -181,6 +186,7 @@ EOF
 
   CONFLICT_OUTPUT="$(
     PATH="$FAKE_BIN_DIR:$PATH" \
+    HOMEBREW_PREFIX="$FAKE_BREW_PREFIX" \
     npm install --global --prefix "$TMP_DIR/global-prefix" "./$PACK_FILE" 2>&1 || true
   )"
   if [[ "$CONFLICT_OUTPUT" != *"harness-asset-manager is already installed via Homebrew. Run 'brew uninstall harness-asset-manager' before 'npm install -g @execsumo/harness-asset-manager', or keep using the Homebrew installation."* ]]; then
@@ -192,6 +198,7 @@ EOF
   ln -sf "$TMP_DIR/node_modules/@execsumo/harness-asset-manager/bin/harness-asset-manager.js" "$TMP_DIR/global-harness-asset-manager"
   RUNTIME_CONFLICT_OUTPUT="$(
     PATH="$FAKE_BIN_DIR:$PATH" \
+    HOMEBREW_PREFIX="$FAKE_BREW_PREFIX" \
     "$TMP_DIR/global-harness-asset-manager" --version 2>&1 || true
   )"
   if [[ "$RUNTIME_CONFLICT_OUTPUT" != *"harness-asset-manager is already installed via Homebrew. Run 'brew uninstall harness-asset-manager' before 'npm install -g @execsumo/harness-asset-manager', or keep using the Homebrew installation."* ]]; then
@@ -222,14 +229,58 @@ EOF
   chmod +x "$TAPPED_BIN_DIR/brew"
 
   PATH="$TAPPED_BIN_DIR:$PATH" \
+    HOMEBREW_PREFIX="$TAPPED_BREW_ROOT" \
     npm install --global --prefix "$TMP_DIR/tapped-global-prefix" "./$PACK_FILE" >/dev/null
 
   TAPPED_VERSION_OUTPUT="$(
     PATH="$TAPPED_BIN_DIR:$PATH" \
+    HOMEBREW_PREFIX="$TAPPED_BREW_ROOT" \
     "$TMP_DIR/tapped-global-prefix/bin/ham" --version
   )"
   if [[ ! "$TAPPED_VERSION_OUTPUT" =~ ^harness-asset-manager[[:space:]][0-9]+\.[0-9]+\.[0-9]+ ]]; then
     echo "Tapped-but-uninstalled Homebrew case unexpectedly blocked npm wrapper: $TAPPED_VERSION_OUTPUT" >&2
+    exit 1
+  fi
+
+  # No brew on PATH at all: the wrapper must still run. A real Homebrew
+  # installation of harness-asset-manager in the platform default prefix would
+  # legitimately block, so only build that expectation when one exists.
+  NO_BREW_PATH=""
+  while IFS= read -r entry; do
+    if [[ -n "$entry" && ! -x "$entry/brew" ]]; then
+      NO_BREW_PATH="${NO_BREW_PATH:+$NO_BREW_PATH:}$entry"
+    fi
+  done < <(printf '%s\n' "$PATH" | tr ':' '\n')
+  if PATH="$NO_BREW_PATH" command -v brew >/dev/null 2>&1; then
+    echo "Unable to construct a PATH without brew for the no-Homebrew case." >&2
+    exit 1
+  fi
+
+  NO_BREW_PREFIXES=()
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    NO_BREW_PREFIXES=(/opt/homebrew /usr/local)
+  else
+    NO_BREW_PREFIXES=(/home/linuxbrew/.linuxbrew)
+  fi
+  NO_BREW_EXPECT_CONFLICT=0
+  for prefix in "${NO_BREW_PREFIXES[@]}"; do
+    if [[ -e "$prefix/opt/harness-asset-manager" ]] || [[ -n "$(ls -A "$prefix/Cellar/harness-asset-manager" 2>/dev/null)" ]]; then
+      NO_BREW_EXPECT_CONFLICT=1
+    fi
+  done
+
+  NO_BREW_OUTPUT="$(
+    PATH="$NO_BREW_PATH" \
+    HOMEBREW_PREFIX="$TMP_DIR/no-brew-homebrew" \
+    "$TMP_DIR/tapped-global-prefix/bin/ham" --version 2>&1 || true
+  )"
+  if [[ "$NO_BREW_EXPECT_CONFLICT" == "1" ]]; then
+    if [[ "$NO_BREW_OUTPUT" != *"harness-asset-manager is already installed via Homebrew"* ]]; then
+      echo "No-brew case did not report the existing Homebrew installation: $NO_BREW_OUTPUT" >&2
+      exit 1
+    fi
+  elif [[ ! "$NO_BREW_OUTPUT" =~ ^harness-asset-manager[[:space:]][0-9]+\.[0-9]+\.[0-9]+ ]]; then
+    echo "No-brew-on-PATH case broke the npm wrapper: $NO_BREW_OUTPUT" >&2
     exit 1
   fi
 fi
