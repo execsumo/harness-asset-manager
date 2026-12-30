@@ -28,6 +28,10 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+# libgcc_s comes from the build host. The GitHub Ubuntu runner's copy carries AVX2/BMI2 code that
+# runs at start-up, so the bundle died with SIGILL on older CPUs (0.7.8, Xeon E5-2680 v2). Every
+# glibc system ships libgcc_s.so.1, so the bundle uses the target's own copy instead.
+a.binaries = [entry for entry in a.binaries if not Path(entry[0]).name.startswith("libgcc_s")]
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
