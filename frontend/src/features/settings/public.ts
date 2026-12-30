@@ -1,3 +1,4 @@
+export { StoreSetupBanner } from "./components/StoreSetupBanner";
 export {
   invalidateSettingsQueries,
   settingsKeys,

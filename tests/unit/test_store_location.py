@@ -8,7 +8,10 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from harness_asset_manager.application.bootstrap import BootstrapDismissalStore
-from harness_asset_manager.application.container import build_backend_container
+from harness_asset_manager.application.container import (
+    StoreUnavailableError,
+    build_backend_container,
+)
 from harness_asset_manager.application.hooks.store import HookSpec
 from harness_asset_manager.application.mcp.store import McpServerSpec, McpSource
 from harness_asset_manager.application.permissions.store import PermissionSpec
@@ -141,17 +144,10 @@ class StoreLocationServiceTests(unittest.TestCase):
         container.skills_queries.archive.set_archived("skills", "old:skill", archived=True)
         container.settings_mutations.set_harness_support("agy", False)
 
-        # Device-local / excluded / ephemeral files inside ~/.harnessam
+        # Machine state lives outside the store
         default_dir = container.paths.data_dir
-        (default_dir / "api-token").write_text("secret-token\n", encoding="utf-8")
-        (default_dir / "runtime.json").write_text('{"pid": 999}\n', encoding="utf-8")
-        (default_dir / "server.log").write_text("started\n", encoding="utf-8")
-        (default_dir / "agents-audit.json").write_text("[]\n", encoding="utf-8")
-        (default_dir / "agents" / "conflicts").mkdir(parents=True, exist_ok=True)
-        (default_dir / "agents" / "conflicts" / "auditor.claude.md").write_text("conflict\n", encoding="utf-8")
-        (default_dir / "marketplace").mkdir(parents=True, exist_ok=True)
-        (default_dir / "marketplace" / "cache.json").write_text("{}\n", encoding="utf-8")
-        BootstrapDismissalStore(default_dir).dismiss()
+        (container.paths.state_dir / "api-token").write_text("secret-token\n", encoding="utf-8")
+        BootstrapDismissalStore(container.paths.state_dir).dismiss()
         (default_dir / ".git").mkdir(parents=True, exist_ok=True)
         (default_dir / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
         (default_dir / "custom-notes").mkdir(parents=True, exist_ok=True)
@@ -198,9 +194,14 @@ class StoreLocationServiceTests(unittest.TestCase):
                 self.assertTrue((dest / "settings.json").is_file())
                 self.assertTrue((dest / ".gitignore").is_file())
 
-                # Ephemeral artifacts excluded from copy
-                self.assertFalse((dest / "skills" / "shared-audit" / ".DS_Store").exists())
-                self.assertFalse((dest / "skills" / "shared-audit" / "SKILL.sync-conflict-20260101.md").exists())
+                # Nothing is filtered out: a move takes every file in the store
+                for rel in (
+                    "skills/shared-audit/.DS_Store",
+                    "skills/shared-audit/SKILL.sync-conflict-20260101.md",
+                    ".git/HEAD",
+                    "custom-notes/readme.txt",
+                ):
+                    self.assertTrue((dest / rel).is_file(), rel)
 
                 # Rewritten bindings.json and normalized configs/manifest.json
                 bindings_data = json.loads((dest / "bindings.json").read_text(encoding="utf-8"))
@@ -214,31 +215,10 @@ class StoreLocationServiceTests(unittest.TestCase):
                     "~/.claude/settings.json",
                 )
 
-                # Device-local state stayed in ~/.harnessam and was NOT copied
-                for local_rel in (
-                    "api-token",
-                    "runtime.json",
-                    "server.log",
-                    "audit.log",
-                    "agents-audit.json",
-                    "agents/conflicts/auditor.claude.md",
-                    "marketplace/cache.json",
-                    "bootstrap_dismissal.json",
-                    ".git/HEAD",
-                    "custom-notes/readme.txt",
-                    "store.json",
-                ):
-                    self.assertTrue((default_dir / local_rel).exists(), f"missing local item {local_rel}")
-                    if local_rel != "store.json":
-                        self.assertFalse((dest / local_rel).exists(), f"local item leaked to store: {local_rel}")
-
-                # Old portable items cleaned up from ~/.harnessam
-                self.assertFalse((default_dir / "skills").exists())
-                self.assertFalse((default_dir / "skills-manifest.json").exists())
-                self.assertFalse((default_dir / "bindings.json").exists())
-                self.assertFalse((default_dir / "settings.json").exists())
-                self.assertFalse((default_dir / "agents" / "auditor.md").exists())
-                self.assertFalse((default_dir / "agents" / ".auditor.codex.toml").exists())
+                # Nothing of the user's stays behind, and machine state was never in the store
+                self.assertFalse(default_dir.exists())
+                self.assertFalse((dest / "api-token").exists())
+                self.assertTrue(container.paths.store_config_path.is_file())
 
                 # Live harness symlinks repointed to dest
                 for link in (
@@ -262,7 +242,7 @@ class StoreLocationServiceTests(unittest.TestCase):
                 )
 
                 # Store pointer file recorded
-                pointer = json.loads((default_dir / "store.json").read_text(encoding="utf-8"))
+                pointer = json.loads(container.paths.store_config_path.read_text(encoding="utf-8"))
                 self.assertEqual(pointer, {"version": 1, "storeDir": "~/hq/harness"})
 
                 # Rebuild container and move outside HOME -> uses $STORE in bindings.json and cleans old custom dir
@@ -278,18 +258,89 @@ class StoreLocationServiceTests(unittest.TestCase):
                     "$STORE/agents/auditor.md",
                 )
 
-                # Move back to default ~/.harnessam even though ~/.harnessam holds local files
+                # Move back to the default, which the first move removed
                 reloaded2 = reloaded.rebuild()
                 res3 = reloaded2.store_location.move_store(default_dir)
                 self.assertFalse(res3.is_custom)
                 self.assertEqual(res3.repointed_links, 6)
-                self.assertFalse((default_dir / "store.json").exists())
+                self.assertFalse(container.paths.store_config_path.exists())
                 self.assertFalse(ext_dest.exists())
                 self.assertTrue((default_dir / "skills" / "shared-audit" / "SKILL.md").is_file())
                 self.assertEqual(
                     (home / ".claude" / "agents" / "auditor.md").resolve(),
                     (default_dir / "agents" / "auditor.md").resolve(),
                 )
+
+    def test_move_keeps_files_that_look_like_sync_junk(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            with _patch_clean_env(home, root / "bin"):
+                container = build_backend_container()
+                store = container.paths.data_dir
+                names = (
+                    "skills/merge-conflicts/SKILL.md",
+                    "skills/demo/scripts/resolve-conflict.py",
+                    "skills/demo/scripts/uv.lock",
+                    "skills/demo/notes.bak",
+                    "skills/syncthing-setup/SKILL.md",
+                    "agents/conflict-resolver.md",
+                    "README.md",
+                )
+                for name in names:
+                    (store / name).parent.mkdir(parents=True, exist_ok=True)
+                    (store / name).write_text(name, encoding="utf-8")
+
+                container.store_location.move_store("~/hq")
+
+                for name in names:
+                    self.assertEqual((home / "hq" / name).read_text(encoding="utf-8"), name)
+                self.assertFalse(store.exists())
+
+    def test_missing_custom_store_is_reported_not_recreated(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            with _patch_clean_env(home, root / "bin"):
+                build_backend_container().store_location.use_store("~/hq", create=True)
+                (home / "hq").rename(home / "unmounted")
+
+                with self.assertRaises(StoreUnavailableError):
+                    build_backend_container()
+                self.assertFalse((home / "hq").exists())
+
+                repair = build_backend_container(allow_missing_store=True)
+                self.assertFalse((home / "hq").exists())
+                repair.store_location.use_store(repair.paths.default_data_dir)
+                self.assertEqual(build_backend_container().paths.store_source, "default")
+
+    def test_setup_store_moves_or_adopts(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            with _patch_clean_env(home, root / "bin"):
+                container = build_backend_container()
+                self.assertTrue(container.store_location.needs_setup())
+                self.assertEqual(container.store_location.setup_store("~/fresh").mode, "move")
+
+                synced = home / "synced"
+                (synced / "skills" / "one").mkdir(parents=True)
+                result = container.rebuild().store_location.setup_store(synced)
+                self.assertEqual(result.mode, "use")
+                self.assertFalse(container.rebuild().store_location.needs_setup())
+
+    def test_a_store_holding_only_agents_is_not_empty(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            with _patch_clean_env(home, root / "bin"):
+                container = build_backend_container()
+                (container.paths.agents_root / "a.md").write_text("x", encoding="utf-8")
+                self.assertFalse(container.store_location.needs_setup())
 
     def test_move_store_validation_and_rollback(self) -> None:
         with TemporaryDirectory() as tmp:

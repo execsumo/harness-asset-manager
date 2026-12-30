@@ -67,6 +67,11 @@ def set_display_preference(
     return container.settings_mutations.set_display_preference(key, body.value)
 
 
+@router.post("/store/confirm", status_code=204)
+def confirm_store_location(container: BackendContainer = Depends(get_container)) -> None:
+    container.store_location.confirm_location()
+
+
 @router.put("/store", response_model=RelocateStoreResponse)
 def relocate_store(
     body: RelocateStoreRequest,

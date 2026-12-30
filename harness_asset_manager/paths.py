@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from .env_names import SETTINGS_PATH_ENV, STATE_DIR_ENV, STORE_DIR_ENV, env_get
+from .machine_state import migrate_machine_state, remove_if_vacated
 from .platform_context import PlatformContext, resolve_platform_context
 from .store_config import (
     STORE_CONFIG_FILENAME,
@@ -117,65 +118,45 @@ def _base_dirs(context: PlatformContext) -> tuple[Path, Path, Path, Path, StoreS
         override_dir = Path(state_override)
         return override_dir, override_dir, override_dir, override_dir, "state_dir"
 
-    default_home_store = context.home / f".{APP_NAME}"
+    home_store = context.home / f".{APP_NAME}"
     store_override = (env_get(context.env, STORE_DIR_ENV) or "").strip()
-    if store_override:
-        config_dir = _xdg_dir(context.env, "XDG_CONFIG_HOME", default_home_store)
-        default_data_dir = _xdg_dir(context.env, "XDG_DATA_HOME", default_home_store)
-        state_dir = _xdg_dir(context.env, "XDG_STATE_HOME", default_home_store)
-        data_dir = expand_user_path(store_override, home=context.home, cwd=Path.cwd())
-        return config_dir, data_dir, state_dir, default_data_dir, "env"
 
-    explicit_xdg_config = context.env.get("XDG_CONFIG_HOME")
-    pre_configured = (
-        load_configured_store_dir(
-            Path(explicit_xdg_config) / APP_NAME / STORE_CONFIG_FILENAME,
-            home=context.home,
-        )
-        if explicit_xdg_config
-        else None
+    # The asset store. Legacy locations are only migrated when nothing redirects us.
+    explicit_xdg = any(
+        context.env.get(key)
+        for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
     )
-
-    if pre_configured is not None:
-        config_dir = _xdg_dir(context.env, "XDG_CONFIG_HOME", default_home_store)
-        default_data_dir = _xdg_dir(context.env, "XDG_DATA_HOME", default_home_store)
-        state_dir = _xdg_dir(context.env, "XDG_STATE_HOME", default_home_store)
+    if store_override:
+        legacy_home = home_store
     elif context.platform == "macos":
-        default_macos = _resolve_default_store(
+        legacy_home = _resolve_default_store(
             context.home,
             context.home / "Library" / "Application Support" / LEGACY_APP_NAME,
         )
-        config_dir = _xdg_dir(context.env, "XDG_CONFIG_HOME", default_macos)
-        default_data_dir = _xdg_dir(context.env, "XDG_DATA_HOME", default_macos)
-        state_dir = _xdg_dir(context.env, "XDG_STATE_HOME", default_macos)
+    elif explicit_xdg:
+        legacy_home = home_store
     else:
-        explicit_xdg = any(
-            context.env.get(key)
-            for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
-        )
-        default_linux = (
-            default_home_store
-            if explicit_xdg
-            else _resolve_linux_default_store(context.home, context.xdg_data_home / APP_NAME)
-        )
-        config_dir = _xdg_dir(
-            context.env,
-            "XDG_CONFIG_HOME",
-            default_linux,
-        )
-        default_data_dir = _xdg_dir(
-            context.env,
-            "XDG_DATA_HOME",
-            default_linux,
-        )
-        state_dir = _xdg_dir(
-            context.env,
-            "XDG_STATE_HOME",
-            default_linux,
-        )
+        legacy_home = _resolve_linux_default_store(context.home, context.xdg_data_home / APP_NAME)
+    default_data_dir = _xdg_dir(context.env, "XDG_DATA_HOME", legacy_home)
+
+    # Machine-local state lives apart from the store, in the same place on both platforms.
+    config_dir = _xdg_dir(context.env, "XDG_CONFIG_HOME", context.xdg_config_home / APP_NAME)
+    state_dir = _xdg_dir(context.env, "XDG_STATE_HOME", config_dir)
+    migrate_machine_state(
+        legacy_home,
+        config_dir=config_dir,
+        state_dir=state_dir,
+        move_state=not context.env.get("XDG_STATE_HOME"),
+    )
+
+    if store_override:
+        data_dir = expand_user_path(store_override, home=context.home, cwd=Path.cwd())
+        return config_dir, data_dir, state_dir, default_data_dir, "env"
 
     configured = load_configured_store_dir(config_dir / STORE_CONFIG_FILENAME, home=context.home)
     if configured is not None:
+        if configured.is_dir():
+            remove_if_vacated(default_data_dir, keep=configured)
         return config_dir, configured, state_dir, default_data_dir, "config"
 
     store_source: StoreSource = "xdg" if context.env.get("XDG_DATA_HOME") else "default"

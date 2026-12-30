@@ -165,6 +165,20 @@ class BackendContainer:
         return self._rebuild()
 
 
+class StoreUnavailableError(ValueError):
+    """The configured store folder is gone, for example on an unmounted drive."""
+
+    def __init__(self, store_dir: Path) -> None:
+        super().__init__(
+            f"the configured store folder is missing: {store_dir}. Reconnect it, or run "
+            "'ham store use <dir>' to choose another, or 'ham store reset' for the default."
+        )
+
+
+def store_is_missing(paths: AppPaths) -> bool:
+    return paths.store_source == "config" and not paths.data_dir.is_dir()
+
+
 def _migrate_legacy_layouts(
     data_dir: Path,
     skills_store_root: Path,
@@ -241,12 +255,16 @@ def build_backend_container(
     cli_marketplace_catalog: CliMarketplaceCatalog | None = None,
     source_fetcher: SourceFetchService | None = None,
     mcp_availability_probe: McpAvailabilityProbe | None = None,
+    allow_missing_store: bool = False,
 ) -> BackendContainer:
     active_env = dict(os.environ)
     if env is not None:
         active_env.update(env)
 
     paths = resolve_app_paths(active_env)
+    store_missing = store_is_missing(paths)
+    if store_missing and not allow_missing_store:
+        raise StoreUnavailableError(paths.data_dir)
     app_home = resolve_context(active_env).home
     # Absolute paths persisted in ledgers/sync state count as "local" only when they
     # resolve under HOME, the process XDG roots, or these resolved base dirs; anything
@@ -260,13 +278,14 @@ def build_backend_container(
         paths.state_dir.parent,
     )
     
-    _migrate_legacy_layouts(
-        paths.data_dir,
-        paths.skills_store_root,
-        paths.agents_root,
-        lock_dir=paths.state_dir,
-    )
-    _ensure_default_gitignore(paths.data_dir)
+    if not store_missing:
+        _migrate_legacy_layouts(
+            paths.data_dir,
+            paths.skills_store_root,
+            paths.agents_root,
+            lock_dir=paths.state_dir,
+        )
+        _ensure_default_gitignore(paths.data_dir)
 
     support_store = HarnessSupportStore(paths.settings_path)
     harness_kernel = HarnessKernelService.from_environment(active_env, support_store=support_store)

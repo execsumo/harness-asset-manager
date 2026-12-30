@@ -35,6 +35,14 @@ def register(subparsers, common: argparse.ArgumentParser) -> None:
     add_confirmation_flag(move)
     move.set_defaults(handler=move_store_command)
 
+    setup = group.add_parser(
+        "setup",
+        parents=[common],
+        help="Choose where assets live: move into an empty folder, or adopt an existing store.",
+    )
+    setup.add_argument("path", help="Store directory (for example ~/hq/harness).")
+    setup.set_defaults(handler=setup_store_command)
+
     use = group.add_parser(
         "use",
         parents=[common],
@@ -95,6 +103,11 @@ def move_store_command(container: "BackendContainer", args: argparse.Namespace) 
         )
     confirm(f"move store to {args.path}", assume_yes=bool(getattr(args, "yes", False)))
     result = container.store_location.move_store(args.path, cwd=Path.cwd())
+    return _emit_relocation_result(container, result, json_output=bool(args.json_output))
+
+
+def setup_store_command(container: "BackendContainer", args: argparse.Namespace) -> int:
+    result = container.store_location.setup_store(args.path, cwd=Path.cwd())
     return _emit_relocation_result(container, result, json_output=bool(args.json_output))
 
 

@@ -292,7 +292,10 @@ def run_asset_command(handler: AssetHandler, args: argparse.Namespace) -> int:
 
     try:
         env = runtime_env(getattr(args, "state_dir", None), getattr(args, "store_dir", None))
-        container = build_backend_container(env)
+        # `store` commands are how a missing store gets repaired.
+        container = build_backend_container(
+            env, allow_missing_store=getattr(args, "command", None) == "store"
+        )
     except (CliError, MutationError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
@@ -402,6 +405,14 @@ def start_command(args: argparse.Namespace) -> int:
 
     prior = existing if replacing else None
     paths = resolve_app_paths(env)
+    from harness_asset_manager.application.container import (
+        StoreUnavailableError,
+        store_is_missing,
+    )
+
+    if store_is_missing(paths):
+        print(f"error: {StoreUnavailableError(paths.data_dir)}", file=sys.stderr)
+        return 1
     launch = prior.launch if prior is not None else None
     if launch is None:
         launch = RuntimeLaunchOptions(

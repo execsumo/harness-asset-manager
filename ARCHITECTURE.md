@@ -164,8 +164,13 @@ package layer (the `packages/<name>/` model was retired with the 2026-07-24 agen
 rebuild, and `container.py` migrates any surviving `shared/` or `packages/local/`
 directory into this shape on startup).
 
+Machine-local state (API token, logs, journals, marketplace cache, project records and the
+`store.json` pointer) lives in `~/.config/harnessam/` on macOS and Linux, never in the store.
+`machine_state.py` migrates it out of the store on upgrade. A move takes every file in the
+store and deletes only originals that were copied and are unchanged.
+
 ```
-~/.harnessam/ (macOS and Linux; explicit XDG overrides remain supported)
+~/.harnessam/ (default store; movable, explicit XDG overrides remain supported)
 ├── settings.json                       # Global settings, harness toggles, autoAdopt
 ├── configs/
 │   └── manifest.json                   # Portable harness preferences (synced)
@@ -393,7 +398,7 @@ Harness Asset Manager enforces a multi-layered security model tailored for local
 2. **Remote Access Boundary**:
    - Every other request to `/api/*` (exempting unauthenticated `/api/health`) — including anything arriving through a reverse proxy — must satisfy **at least one** of:
      - **Tailscale Identity Header**: A non-empty `Tailscale-User-Login` header injected by Tailscale Serve (which strips client-provided headers to prevent spoofing).
-     - **API Bearer Token**: An `Authorization: Bearer <token>` header matching the persistent secret stored at `~/.harnessam/api-token` (written with strict `0600` permissions) or overridden by `HARNESSAM_API_TOKEN`.
+     - **API Bearer Token**: An `Authorization: Bearer <token>` header matching the persistent secret stored at `~/.config/harnessam/api-token` (written with strict `0600` permissions) or overridden by `HARNESSAM_API_TOKEN`.
    - Any remote request failing all rules is rejected with `401 Unauthorized` and `WWW-Authenticate: Bearer`.
 
 ### Request Guards (`LoopbackOnlyMiddleware`)

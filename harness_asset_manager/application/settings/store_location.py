@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -24,6 +24,7 @@ from harness_asset_manager.harness import (
     FileTreeBindingProfile,
     HarnessKernelService,
 )
+from harness_asset_manager.machine_state import DEVICE_LOCAL_NAMES
 from harness_asset_manager.paths import AppPaths, StoreSource
 from harness_asset_manager.portable_paths import to_portable_path
 from harness_asset_manager.store_config import (
@@ -32,12 +33,7 @@ from harness_asset_manager.store_config import (
     save_configured_store_dir,
 )
 
-_TOP_LEVEL_PORTABLE_FILES = (
-    "skills-manifest.json",
-    "bindings.json",
-    "asset-tags.json",
-    "asset-archive.json",
-)
+_SETUP_MARKER = "store-setup.json"
 
 _EMPTY_STORE_MARKERS = (
     "skills-manifest.json",
@@ -84,11 +80,8 @@ class StoreRelocationResult:
 
 @dataclass
 class _CopyPlan:
-    created_in_dest: list[Path]
-    source_files: list[Path]
-    source_lock_files: list[Path]
-    source_tree_dirs: list[Path]
-    source_parent_dirs: list[Path]
+    copied: list[tuple[Path, tuple[int, int, int]]] = field(default_factory=list)
+    source_dirs: list[Path] = field(default_factory=list)
 
 
 def store_change_policy(paths: AppPaths) -> tuple[bool, bool, str | None]:
@@ -111,6 +104,15 @@ def store_change_policy(paths: AppPaths) -> tuple[bool, bool, str | None]:
         != paths.default_data_dir.resolve(strict=False)
     )
     return is_custom, can_change, disabled_reason
+
+
+def store_needs_setup(paths: AppPaths) -> bool:
+    """True on a fresh install that has not yet chosen where its assets live."""
+    return (
+        paths.store_source == "default"
+        and not (paths.state_dir / _SETUP_MARKER).exists()
+        and _store_looks_empty(paths.data_dir)
+    )
 
 
 class StoreLocationService:
@@ -180,33 +182,39 @@ class StoreLocationService:
                     status=400,
                     code="invalid_store_path",
                 )
-            if dest.is_dir():
-                if dest_resolved == default_resolved:
-                    if _has_portable_store_content(dest):
-                        raise MutationError(
-                            "destination directory is not empty; choose an empty directory to move, "
-                            "or switch to it as an existing store",
-                            status=409,
-                            code="destination_not_empty",
-                        )
-                elif any(dest.iterdir()):
-                    raise MutationError(
-                        "destination directory is not empty; choose an empty directory to move, "
-                        "or switch to it as an existing store",
-                        status=409,
-                        code="destination_not_empty",
-                    )
+            self._reject_machine_dirs(dest_resolved, default_resolved)
+            if not old_store.is_dir():
+                raise MutationError(
+                    f"the current store is not available: {old_store}",
+                    status=409,
+                    code="store_not_found",
+                )
+            if dest.is_dir() and any(entry.name != ".gitignore" for entry in dest.iterdir()):
+                raise MutationError(
+                    "destination directory is not empty; choose an empty directory to move, "
+                    "or switch to it as an existing store",
+                    status=409,
+                    code="destination_not_empty",
+                )
 
             created_dest = not dest.exists()
-            copy_plan = _CopyPlan(
-                created_in_dest=[],
-                source_files=[],
-                source_lock_files=[],
-                source_tree_dirs=[],
-                source_parent_dirs=[],
+            copy_plan = _CopyPlan()
+            # Under some XDG layouts the store also holds machine state, which stays.
+            shares_state = old_resolved in (
+                self.paths.config_dir.resolve(strict=False),
+                self.paths.state_dir.resolve(strict=False),
             )
             try:
-                self._copy_portable_store(old_store, dest, copy_plan)
+                dest.mkdir(parents=True, exist_ok=True)
+                (dest / ".gitignore").unlink(missing_ok=True)
+                _copy_store(
+                    old_store,
+                    dest,
+                    copy_plan,
+                    skip=DEVICE_LOCAL_NAMES if shares_state else frozenset(),
+                    old_store=old_store,
+                    new_store=dest,
+                )
                 _rewrite_bindings_ledger(
                     dest / "bindings.json",
                     old_store=old_store,
@@ -217,12 +225,7 @@ class StoreLocationService:
                     dest / "configs" / "manifest.json",
                     app_home=self.app_home,
                 )
-                if not (dest / ".gitignore").exists():
-                    ensure_default_gitignore(dest)
-                    if (dest / ".gitignore").exists():
-                        copy_plan.created_in_dest.append(dest / ".gitignore")
-                else:
-                    ensure_default_gitignore(dest)
+                ensure_default_gitignore(dest)
 
                 save_configured_store_dir(
                     self.paths.store_config_path,
@@ -230,7 +233,7 @@ class StoreLocationService:
                     home=self.app_home,
                 )
             except BaseException as error:
-                _rollback_dest(copy_plan.created_in_dest, dest=dest, created_dest=created_dest)
+                _rollback_dest(dest, created_dest=created_dest)
                 if isinstance(error, MutationError):
                     raise
                 raise MutationError(
@@ -242,13 +245,18 @@ class StoreLocationService:
             repointed_links, failed_links = self._repoint_harness_symlinks(old_store, dest)
             warnings: list[str] = []
             if not failed_links:
-                self._cleanup_old_portable_items(old_store, copy_plan)
+                kept = _remove_originals(old_store, copy_plan)
+                if kept:
+                    warnings.append(
+                        f"{len(kept)} file(s) changed during the move and were left in {old_store}."
+                    )
             else:
                 warnings.append(
                     "Some harness symlinks could not be repointed; previous store files were "
                     "kept so existing links remain valid."
                 )
 
+            self.confirm_location()
             self._record_audit(
                 operation="move_store",
                 parameters={
@@ -291,6 +299,10 @@ class StoreLocationService:
             dest_resolved = dest.resolve(strict=False)
             default_resolved = self.paths.default_data_dir.resolve(strict=False)
 
+            self._reject_machine_dirs(dest_resolved, default_resolved)
+            if dest_resolved == default_resolved:
+                create = True
+
             if dest.exists() or dest.is_symlink():
                 if not dest.is_dir():
                     raise MutationError(
@@ -320,6 +332,7 @@ class StoreLocationService:
                 home=self.app_home,
             )
             ensure_default_gitignore(dest)
+            self.confirm_location()
 
             if dest_resolved != old_resolved:
                 BootstrapDismissalStore(self.paths.state_dir).reset()
@@ -349,6 +362,54 @@ class StoreLocationService:
                 warnings=tuple(warnings),
             )
 
+    def setup_store(
+        self,
+        destination: str | Path,
+        *,
+        cwd: Path | None = None,
+    ) -> StoreRelocationResult:
+        """Choose the store location: move into an empty folder, or adopt an existing store."""
+        dest = self._parse_destination(destination, cwd=cwd)
+        if dest.resolve(strict=False) == self.paths.data_dir.resolve(strict=False):
+            self.confirm_location()
+            return StoreRelocationResult(
+                mode="use",
+                previous_store_dir=dest,
+                store_dir=dest,
+                is_custom=self.inspect().is_custom,
+            )
+        if dest.is_dir() and not _store_looks_empty(dest):
+            if self.paths.data_dir.is_dir() and not _store_looks_empty(self.paths.data_dir):
+                raise MutationError(
+                    "both the current store and the chosen folder hold assets; "
+                    "use 'ham store use' to switch without moving",
+                    status=409,
+                    code="destination_not_empty",
+                )
+            return self.use_store(dest)
+        return self.move_store(dest)
+
+    def needs_setup(self) -> bool:
+        return store_needs_setup(self.paths)
+
+    def confirm_location(self) -> None:
+        try:
+            atomic_write_text(self.paths.state_dir / _SETUP_MARKER, '{"version": 1}\n')
+        except OSError:
+            pass  # only means the first-run prompt is offered again
+
+    def _reject_machine_dirs(self, dest: Path, default: Path) -> None:
+        if dest == default:
+            return
+        for machine_dir in (self.paths.config_dir, self.paths.state_dir):
+            resolved = machine_dir.resolve(strict=False)
+            if dest.is_relative_to(resolved) or resolved.is_relative_to(dest):
+                raise MutationError(
+                    f"the store cannot share a folder with this device's data: {machine_dir}",
+                    status=400,
+                    code="invalid_store_path",
+                )
+
     def _parse_destination(self, destination: str | Path, *, cwd: Path | None) -> Path:
         try:
             return expand_user_path(destination, home=self.app_home, cwd=cwd)
@@ -358,63 +419,6 @@ class StoreLocationService:
                 status=400,
                 code="invalid_store_path",
             ) from error
-
-    def _copy_portable_store(self, old_store: Path, dest: Path, plan: _CopyPlan) -> None:
-        dest.mkdir(parents=True, exist_ok=True)
-
-        top_level_files = list(_TOP_LEVEL_PORTABLE_FILES)
-        if (
-            self.paths.settings_path.resolve(strict=False)
-            == (old_store / "settings.json").resolve(strict=False)
-        ):
-            top_level_files.append("settings.json")
-
-        for filename in top_level_files:
-            _copy_file_if_present(old_store / filename, dest / filename, plan)
-
-        _copy_tree_if_present(old_store / "skills", dest / "skills", plan)
-        revisions = old_store / REVISION_DIRECTORY
-        if revisions.is_symlink():
-            raise MutationError("The project revision directory is a symbolic link.", 409, code="invalid_store_path")
-        _copy_tree_if_present(revisions, dest / REVISION_DIRECTORY, plan)
-
-        agents_src = old_store / "agents"
-        if agents_src.is_dir():
-            plan.source_parent_dirs.append(agents_src)
-            agent_files = sorted(entry for entry in agents_src.iterdir() if _is_portable_agent_file(entry))
-            if agent_files:
-                agents_dest = dest / "agents"
-                _ensure_tracked_dir(agents_dest, plan)
-                for entry in agent_files:
-                    dst = agents_dest / entry.name
-                    shutil.copy2(entry, dst)
-                    plan.created_in_dest.append(dst)
-                    plan.source_files.append(entry)
-
-        slash_src = old_store / "slash-commands"
-        if slash_src.is_dir():
-            plan.source_parent_dirs.append(slash_src)
-            _copy_tree_if_present(slash_src / "commands", dest / "slash-commands" / "commands", plan)
-            _copy_file_if_present(slash_src / "sync-state.json", dest / "slash-commands" / "sync-state.json", plan)
-            plan.source_lock_files.append(slash_src / ".lock")
-
-        for family in ("mcp", "hooks"):
-            family_src = old_store / family
-            if family_src.is_dir():
-                plan.source_parent_dirs.append(family_src)
-                _copy_file_if_present(family_src / "manifest.json", dest / family / "manifest.json", plan)
-                _copy_tree_if_present(family_src / "scaffolded", dest / family / "scaffolded", plan)
-
-        perms_src = old_store / "permissions"
-        if perms_src.is_dir():
-            plan.source_parent_dirs.append(perms_src)
-            _copy_file_if_present(perms_src / "manifest.json", dest / "permissions" / "manifest.json", plan)
-            _copy_file_if_present(perms_src / "default-policy.json", dest / "permissions" / "default-policy.json", plan)
-
-        configs_src = old_store / "configs"
-        if configs_src.is_dir():
-            plan.source_parent_dirs.append(configs_src)
-            _copy_file_if_present(configs_src / "manifest.json", dest / "configs" / "manifest.json", plan)
 
     def _repoint_harness_symlinks(
         self,
@@ -485,48 +489,6 @@ class StoreLocationService:
 
         return repointed, failed
 
-    def _cleanup_old_portable_items(self, old_store: Path, plan: _CopyPlan) -> None:
-        for path in plan.source_files:
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        for lock_path in plan.source_lock_files:
-            try:
-                lock_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        for tree in plan.source_tree_dirs:
-            shutil.rmtree(tree, ignore_errors=True)
-        for parent in plan.source_parent_dirs:
-            if parent.is_dir():
-                try:
-                    if not any(parent.iterdir()):
-                        parent.rmdir()
-                except OSError:
-                    pass
-
-        old_resolved = old_store.resolve(strict=False)
-        protected = {
-            self.paths.state_dir.resolve(strict=False),
-            self.paths.config_dir.resolve(strict=False),
-        }
-        if old_resolved not in protected and old_store.is_dir():
-            for stale_lock in (old_store / ".migration.lock", old_store / "auto-adopt.lock"):
-                try:
-                    stale_lock.unlink(missing_ok=True)
-                except OSError:
-                    pass
-            try:
-                remaining = list(old_store.iterdir())
-                if remaining == [old_store / ".gitignore"]:
-                    (old_store / ".gitignore").unlink(missing_ok=True)
-                    remaining = []
-                if not remaining:
-                    old_store.rmdir()
-            except OSError:
-                pass
-
     def _record_audit(
         self,
         *,
@@ -546,62 +508,6 @@ class StoreLocationService:
             pass
 
 
-def _is_ephemeral_artifact(name: str) -> bool:
-    lower = name.lower()
-    if name == ".DS_Store" or name.endswith(
-        (".lock", ".tmp", ".temp", ".bak", ".orig", ".rej", ".swp", ".swo")
-    ):
-        return True
-    if name.endswith("~") or name.startswith(".#") or (name.startswith("#") and name.endswith("#")):
-        return True
-    if ".sync-conflict-" in lower or name.startswith(".sync-conflict-") or ".syncthing." in lower or "syncthing" in lower:
-        return True
-    if "conflict" in lower and ("." in lower or "(" in lower or "-" in lower or "_" in lower):
-        return True
-    return False
-
-
-def _ignore_ephemeral_artifacts(_directory: str, names: list[str]) -> set[str]:
-    return {name for name in names if _is_ephemeral_artifact(name)}
-
-
-def _is_portable_agent_file(entry: Path) -> bool:
-    if not entry.is_file() or entry.is_symlink() or _is_ephemeral_artifact(entry.name):
-        return False
-    if not entry.name.startswith(".") and entry.name.endswith(".md"):
-        return True
-    return entry.name.startswith(".") and entry.name.endswith(
-        (".codex.toml", ".hermes.toml", ".mcp.json")
-    )
-
-
-def _has_portable_store_content(dest: Path) -> bool:
-    revisions = dest / REVISION_DIRECTORY
-    if revisions.exists() or revisions.is_symlink():
-        return True
-    for filename in _TOP_LEVEL_PORTABLE_FILES:
-        if (dest / filename).exists():
-            return True
-    if (dest / "settings.json").exists():
-        return True
-    skills_dir = dest / "skills"
-    if skills_dir.is_dir() and any(skills_dir.iterdir()):
-        return True
-    agents_dir = dest / "agents"
-    if agents_dir.is_dir() and any(_is_portable_agent_file(p) for p in agents_dir.iterdir()):
-        return True
-    if (dest / "slash-commands" / "commands").is_dir() or (dest / "slash-commands" / "sync-state.json").exists():
-        return True
-    for family in ("mcp", "hooks"):
-        if (dest / family / "manifest.json").exists() or (dest / family / "scaffolded").is_dir():
-            return True
-    if (dest / "permissions" / "manifest.json").exists() or (dest / "permissions" / "default-policy.json").exists():
-        return True
-    if (dest / "configs" / "manifest.json").exists():
-        return True
-    return False
-
-
 def _store_looks_empty(dest: Path) -> bool:
     if (dest / REVISION_DIRECTORY).is_dir():
         return False
@@ -611,7 +517,7 @@ def _store_looks_empty(dest: Path) -> bool:
     if skills_dir.is_dir() and any(skills_dir.iterdir()):
         return False
     agents_dir = dest / "agents"
-    if agents_dir.is_dir() and any(_is_portable_agent_file(p) for p in agents_dir.iterdir()):
+    if agents_dir.is_dir() and any(entry.suffix == ".md" for entry in agents_dir.iterdir()):
         return False
     commands_dir = dest / "slash-commands" / "commands"
     if commands_dir.is_dir() and any(commands_dir.iterdir()):
@@ -619,70 +525,77 @@ def _store_looks_empty(dest: Path) -> bool:
     return True
 
 
-def _ensure_tracked_dir(path: Path, plan: _CopyPlan) -> None:
-    missing: list[Path] = []
-    cur = path
-    while not cur.exists():
-        missing.append(cur)
-        cur = cur.parent
-    path.mkdir(parents=True, exist_ok=True)
-    for item in reversed(missing):
-        plan.created_in_dest.append(item)
+Signature = tuple[int, int, int]
 
 
-def _copy_file_if_present(src: Path, dst: Path, plan: _CopyPlan) -> None:
-    if not src.is_file():
-        return
-    _ensure_tracked_dir(dst.parent, plan)
-    shutil.copy2(src, dst)
-    plan.created_in_dest.append(dst)
-    plan.source_files.append(src)
-    plan.source_lock_files.append(src.with_suffix(".lock"))
+def _signature(path: Path) -> Signature:
+    info = path.lstat()
+    return (info.st_ino, info.st_size, info.st_mtime_ns)
 
 
-def _copy_tree_if_present(src: Path, dst: Path, plan: _CopyPlan) -> None:
-    if not src.is_dir():
-        return
-    existed = dst.exists()
-    if existed:
-        before_entries = set(dst.iterdir())
-        _ensure_tracked_dir(dst.parent, plan)
-        shutil.copytree(
-            src,
-            dst,
-            symlinks=True,
-            ignore=_ignore_ephemeral_artifacts,
-            dirs_exist_ok=True,
-        )
-        for item in sorted(set(dst.iterdir()) - before_entries):
-            plan.created_in_dest.append(item)
-    else:
-        _ensure_tracked_dir(dst.parent, plan)
-        shutil.copytree(
-            src,
-            dst,
-            symlinks=True,
-            ignore=_ignore_ephemeral_artifacts,
-        )
-        plan.created_in_dest.append(dst)
-    plan.source_tree_dirs.append(src)
+def _copy_store(
+    source: Path, dest: Path, plan: _CopyPlan, *, skip: frozenset[str], old_store: Path, new_store: Path
+) -> None:
+    """Copy everything under ``source``, recording exactly what was copied."""
+    for entry in sorted(source.iterdir()):
+        if entry.name in skip:
+            continue
+        target = dest / entry.name
+        if entry.is_symlink():
+            link = Path(os.readlink(entry))
+            if link.is_absolute() and link.is_relative_to(old_store):
+                link = new_store / link.relative_to(old_store)
+            signature = _signature(entry)
+            os.symlink(link, target)
+        elif entry.is_dir():
+            target.mkdir()
+            _copy_store(entry, target, plan, skip=frozenset(), old_store=old_store, new_store=new_store)
+            shutil.copystat(entry, target)
+            plan.source_dirs.append(entry)
+            continue
+        elif entry.is_file():
+            signature = _signature(entry)
+            shutil.copy2(entry, target)
+        else:
+            raise MutationError(
+                f"the store contains a file that cannot be copied: {entry}",
+                status=409,
+                code="store_copy_failed",
+            )
+        plan.copied.append((entry, signature))
 
 
-def _rollback_dest(created_paths: list[Path], *, dest: Path, created_dest: bool) -> None:
-    for path in reversed(created_paths):
+def _remove_originals(old_store: Path, plan: _CopyPlan) -> list[Path]:
+    """Delete originals that were copied and have not changed since. Returns the rest."""
+    kept: list[Path] = []
+    for path, signature in plan.copied:
         try:
-            if path.is_symlink() or path.is_file():
-                path.unlink(missing_ok=True)
-            elif path.is_dir():
-                shutil.rmtree(path, ignore_errors=True)
-        except OSError:
+            if _signature(path) != signature:
+                kept.append(path)
+                continue
+            path.unlink()
+        except FileNotFoundError:
             pass
-    if created_dest and dest.is_dir():
+        except OSError:
+            kept.append(path)
+    for directory in (*plan.source_dirs, old_store):
         try:
-            if not any(dest.iterdir()):
-                dest.rmdir()
+            directory.rmdir()
         except OSError:
-            pass
+            pass  # not empty: it holds something we did not copy
+    return kept
+
+
+def _rollback_dest(dest: Path, *, created_dest: bool) -> None:
+    """Undo a failed copy. ``dest`` was empty beforehand, so its contents are ours."""
+    if created_dest:
+        shutil.rmtree(dest, ignore_errors=True)
+        return
+    for entry in dest.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            entry.unlink(missing_ok=True)
 
 
 def _rewrite_bindings_ledger(

@@ -6,7 +6,7 @@ from harness_asset_manager.harness import HarnessStatus
 from harness_asset_manager.paths import AppPaths
 from harness_asset_manager.platform_context import PlatformName
 
-from .store_location import store_change_policy
+from .store_location import store_change_policy, store_needs_setup
 
 
 def settings_payload(
@@ -51,6 +51,7 @@ def storage_payload(paths: AppPaths, *, platform: PlatformName) -> dict[str, obj
         "defaultStoreDir": str(paths.default_data_dir),
         "storeConfigPath": str(paths.store_config_path),
         "storeSource": paths.store_source,
+        "needsStoreSetup": store_needs_setup(paths),
         "isCustomStore": is_custom,
         "canChangeStore": can_change,
         "changeStoreDisabledReason": disabled_reason,

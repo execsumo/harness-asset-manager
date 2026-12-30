@@ -39,25 +39,25 @@ def isolated_env(platform: str):
 
 
 class ResolveAppPathsTests(unittest.TestCase):
-    def test_macos_default_layout_collapses_to_dot_dir(self) -> None:
+    def test_macos_default_layout_separates_store_from_machine_state(self) -> None:
         with isolated_env("darwin"), TemporaryDirectory() as temp:
             home = Path(temp) / "home"
             paths = resolve_app_paths({"HOME": str(home)})
             base = home / f".{APP_NAME}"
-            self.assertEqual(paths.config_dir, base)
+            self.assertEqual(paths.config_dir, home / ".config" / APP_NAME)
             self.assertEqual(paths.data_dir, base)
-            self.assertEqual(paths.state_dir, base)
+            self.assertEqual(paths.state_dir, home / ".config" / APP_NAME)
             self.assertEqual(paths.skills_store_root, base / "skills")
             self.assertEqual(paths.skills_store_manifest, base / "skills-manifest.json")
-            self.assertEqual(paths.marketplace_cache_root, base / "marketplace")
-            self.assertEqual(paths.mutation_audit_path, base / "audit.log")
+            self.assertEqual(paths.marketplace_cache_root, home / ".config" / APP_NAME / "marketplace")
+            self.assertEqual(paths.mutation_audit_path, home / ".config" / APP_NAME / "audit.log")
             self.assertEqual(paths.asset_archive_path, base / "asset-archive.json")
             self.assertEqual(paths.settings_path, base / "settings.json")
             self.assertEqual(paths.slash_command_store_root, base / "slash-commands")
             self.assertEqual(paths.slash_command_commands_dir, base / "slash-commands" / "commands")
             self.assertEqual(paths.slash_command_sync_state_path, base / "slash-commands" / "sync-state.json")
-            self.assertEqual(paths.runtime_state_path, base / "runtime.json")
-            self.assertEqual(paths.server_log_path, base / "server.log")
+            self.assertEqual(paths.runtime_state_path, home / ".config" / APP_NAME / "runtime.json")
+            self.assertEqual(paths.server_log_path, home / ".config" / APP_NAME / "server.log")
 
     def test_macos_default_layout_falls_back_to_legacy_application_support_if_exists(self) -> None:
         with isolated_env("darwin"), TemporaryDirectory() as temp:
@@ -66,9 +66,9 @@ class ResolveAppPathsTests(unittest.TestCase):
             legacy_dir.mkdir(parents=True)
             paths = resolve_app_paths({"HOME": str(home)})
             new_dir = home / f".{APP_NAME}"
-            self.assertEqual(paths.config_dir, new_dir)
+            self.assertEqual(paths.config_dir, home / ".config" / APP_NAME)
             self.assertEqual(paths.data_dir, new_dir)
-            self.assertEqual(paths.state_dir, new_dir)
+            self.assertEqual(paths.state_dir, home / ".config" / APP_NAME)
             self.assertTrue(new_dir.is_dir())
             self.assertTrue(legacy_dir.is_symlink())
             self.assertEqual(legacy_dir.resolve(), new_dir.resolve())
@@ -240,9 +240,9 @@ class ResolveAppPathsTests(unittest.TestCase):
         with isolated_env("linux"), TemporaryDirectory() as temp:
             home = Path(temp) / "home"
             paths = resolve_app_paths({"HOME": str(home)})
-            self.assertEqual(paths.config_dir, home / ".harnessam")
+            self.assertEqual(paths.config_dir, home / ".config" / APP_NAME)
             self.assertEqual(paths.data_dir, home / ".harnessam")
-            self.assertEqual(paths.state_dir, home / ".harnessam")
+            self.assertEqual(paths.state_dir, home / ".config" / APP_NAME)
 
     def test_linux_defaults_migrate_previous_xdg_data_store(self) -> None:
         with isolated_env("linux"), TemporaryDirectory() as temp:
@@ -287,35 +287,36 @@ class ResolveAppPathsTests(unittest.TestCase):
             home = Path(temp) / "home"
             custom = home / "hq" / "harness"
             default_store = home / ".harnessam"
-            save_configured_store_dir(default_store / "store.json", custom, home=home)
+            machine = home / ".config" / APP_NAME
+            save_configured_store_dir(machine / "store.json", custom, home=home)
 
             paths = resolve_app_paths({"HOME": str(home)})
 
             self.assertEqual(paths.store_source, "config")
             self.assertEqual(paths.default_data_dir, default_store)
             self.assertEqual(paths.data_dir, custom)
-            self.assertEqual(paths.config_dir, default_store)
-            self.assertEqual(paths.state_dir, default_store)
+            self.assertEqual(paths.config_dir, machine)
+            self.assertEqual(paths.state_dir, machine)
             self.assertEqual(paths.skills_store_root, custom / "skills")
             self.assertEqual(paths.agents_root, custom / "agents")
             self.assertEqual(paths.bindings_ledger_path, custom / "bindings.json")
             self.assertEqual(paths.settings_path, custom / "settings.json")
-            # Device-local state remains in ~/.harnessam
-            self.assertEqual(paths.store_config_path, default_store / "store.json")
-            self.assertEqual(paths.api_token_path, default_store / "api-token")
-            self.assertEqual(paths.marketplace_cache_root, default_store / "marketplace")
-            self.assertEqual(paths.mutation_audit_path, default_store / "audit.log")
-            self.assertEqual(paths.agents_audit_path, default_store / "agents-audit.json")
-            self.assertEqual(paths.agents_conflicts_root, default_store / "agents" / "conflicts")
-            self.assertEqual(paths.runtime_state_path, default_store / "runtime.json")
-            self.assertEqual(paths.server_log_path, default_store / "server.log")
+            # Device-local state remains on this machine
+            self.assertEqual(paths.store_config_path, machine / "store.json")
+            self.assertEqual(paths.api_token_path, machine / "api-token")
+            self.assertEqual(paths.marketplace_cache_root, machine / "marketplace")
+            self.assertEqual(paths.mutation_audit_path, machine / "audit.log")
+            self.assertEqual(paths.agents_audit_path, machine / "agents-audit.json")
+            self.assertEqual(paths.agents_conflicts_root, machine / "agents" / "conflicts")
+            self.assertEqual(paths.runtime_state_path, machine / "runtime.json")
+            self.assertEqual(paths.server_log_path, machine / "server.log")
 
     def test_store_config_outside_home_and_corrupt_fallback(self) -> None:
         with isolated_env("darwin"), TemporaryDirectory() as temp:
             root = Path(temp)
             home = root / "home"
             outside = root / "external-store"
-            config_path = home / ".harnessam" / "store.json"
+            config_path = home / ".config" / APP_NAME / "store.json"
             save_configured_store_dir(config_path, outside, home=home)
 
             paths = resolve_app_paths({"HOME": str(home)})
@@ -386,6 +387,51 @@ class ResolveAppPathsTests(unittest.TestCase):
             self.assertEqual(paths_state.data_dir, state_dir)
             self.assertEqual(paths_state.config_dir, state_dir)
             self.assertEqual(paths_state.state_dir, state_dir)
+
+    def test_machine_state_migrates_out_of_the_store_without_overwriting(self) -> None:
+        with isolated_env("linux"), TemporaryDirectory() as temp:
+            home = Path(temp) / "home"
+            old = home / ".harnessam"
+            records = home / ".harnessam-local"
+            machine = home / ".config" / APP_NAME
+            for path, text in (
+                (old / "api-token", "token"),
+                (old / "audit.log", "old log"),
+                (old / "marketplace" / "cache.json", "{}"),
+                (old / "agents" / "conflicts" / "a.md", "snapshot"),
+                (old / "agents" / "a.md", "asset"),
+                (records / "project-registry.json", "registry"),
+                (machine / "audit.log", "newer log"),
+            ):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+
+            resolve_app_paths({"HOME": str(home)})
+
+            self.assertEqual((machine / "api-token").read_text(encoding="utf-8"), "token")
+            self.assertEqual((machine / "marketplace" / "cache.json").read_text(encoding="utf-8"), "{}")
+            self.assertEqual((machine / "agents" / "conflicts" / "a.md").read_text(encoding="utf-8"), "snapshot")
+            self.assertEqual((machine / "project-registry.json").read_text(encoding="utf-8"), "registry")
+            self.assertEqual((machine / "audit.log").read_text(encoding="utf-8"), "newer log")
+            self.assertEqual((old / "audit.log").read_text(encoding="utf-8"), "old log")
+            self.assertEqual((old / "agents" / "a.md").read_text(encoding="utf-8"), "asset")
+            self.assertFalse((old / "api-token").exists())
+            self.assertFalse(records.exists())
+
+    def test_custom_store_pointer_migrates_and_vacated_folder_is_removed(self) -> None:
+        with isolated_env("linux"), TemporaryDirectory() as temp:
+            home = Path(temp) / "home"
+            old = home / ".harnessam"
+            custom = home / "hq"
+            custom.mkdir(parents=True)
+            save_configured_store_dir(old / "store.json", custom, home=home)
+            (old / "skills").mkdir()
+            (old / ".gitignore").write_text("*.lock", encoding="utf-8")
+
+            paths = resolve_app_paths({"HOME": str(home)})
+
+            self.assertEqual(paths.data_dir, custom)
+            self.assertFalse(old.exists())
 
 
 if __name__ == "__main__":

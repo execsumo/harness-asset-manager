@@ -870,7 +870,7 @@ Automatic adoption is opt-in per asset family, except for the existing safe Agen
 
 These checks run while reading the relevant inventory or detail view, so a setting change takes effect on the next read; there is no background watcher. Codex rendered-agent adoption remains excluded because its TOML-to-Markdown conversion is not lossless. When the UI is closed, run `ham refresh` for one read and reconciliation pass across all asset families; use `ham refresh --json` for automation.
 
-App-owned files live under `~/.harnessam` on macOS and Linux. Existing XDG `harnessam` and `harness-asset-manager` stores are migrated automatically and retained as compatibility aliases.
+Your assets live in `~/.harnessam` (or a folder you choose); this device's token, logs and caches live in `~/.config/harnessam`. Existing XDG `harnessam` and `harness-asset-manager` stores are migrated automatically and retained as compatibility aliases.
 
 ---
 
@@ -978,6 +978,7 @@ Every command takes `--json`, `--state-dir`, and `--store-dir`. `--harness` name
 | `store show` | Show active portable store directory, pointer config, and source |
 | `store move <path> [--yes]` | Move portable store files to a new directory and repoint live symlinks |
 | `store use <path> [--create]` | Switch to an existing (for example synced) store directory without copying |
+| `store setup <dir>` | Choose the store location: move into an empty folder, or adopt an existing store |
 | `store reset [--move] [--yes]` | Reset the store location pointer back to the default `~/.harnessam` directory |
 | `bootstrap [--dry-run] [-y]` | Bootstrap synced store assets onto this device by creating local bindings |
 | `refresh [--sync-all]` | Run inventory pass; `--sync-all` enables auto-adoption & drift reconciliation across all asset families |
@@ -1022,7 +1023,7 @@ A missing `frontend/dist` is fine — the API serves normally and only the HTML 
 Harness Asset Manager enforces a clear security boundary:
 - **Same-user local access**: A request from a loopback peer *carrying a loopback `Host`* is trusted automatically with zero configuration — same-user local processes already share file and environment access, so defending against them buys nothing. Both halves matter: `tailscale serve` proxies from `127.0.0.1`, so the `Host` header is what separates a local client from forwarded tailnet traffic.
 - **Remote tailnet access (Tailscale Serve)**: Tailscale Serve injects a verified `Tailscale-User-Login` header into proxied requests and strips it from anything a client sends directly, so it cannot be forged from the tailnet — this is what makes remote access paste-free.
-- **API Bearer Token**: Remote scripts or clients that aren't going through Tailscale Serve authenticate with `Authorization: Bearer <token>`. The persistent token is stored in `~/.harnessam/api-token` (mode `0600`) and managed via `ham token [--rotate]`. `HARNESSAM_API_TOKEN` in the environment overrides it.
+- **API Bearer Token**: Remote scripts or clients that aren't going through Tailscale Serve authenticate with `Authorization: Bearer <token>`. The persistent token is stored in `~/.config/harnessam/api-token` (mode `0600`) and managed via `ham token [--rotate]`. `HARNESSAM_API_TOKEN` in the environment overrides it.
 - **Reverse Proxy Support**: `--trusted-host <hostname>` (or `HARNESS_ASSET_MANAGER_TRUSTED_HOSTS`, comma-separated) allows a proxy's `Host` and `Origin` headers while keeping DNS rebinding and CSRF guards fully active. `--allow-remote` is only for binding a non-loopback interface directly, which drops both guards entirely — prefer `--trusted-host` for anything fronted by a proxy.
 
 ### Tailnet Launch
@@ -1054,18 +1055,21 @@ around a hostname mismatch that `--trusted-host` (or auto-detection) solves prec
 
 ## Configuration
 
-On macOS and Linux, Harness Asset Manager defaults to `~/.harnessam` for both device-local state and the portable asset store. Explicit XDG overrides remain supported for isolated/test runs, and existing `harnessam` and `harness-asset-manager` directories are migrated automatically on first use.
+On macOS and Linux, Harness Asset Manager keeps two separate folders:
 
-You can also point Harness Asset Manager at a **user-defined portable store directory** (for example `~/hq/harness`):
+- **Your assets** (the portable store): `~/.harnessam` by default. Move or sync this.
+- **This device's data**: `~/.config/harnessam` (`$XDG_CONFIG_HOME/harnessam` when set). It never moves.
 
-- **UI**: **Settings → Local storage → Portable store location → Change location**
-- **CLI**: `ham store move ~/hq/harness` (moves portable files and repoints live symlinks), `ham store use ~/hq/harness` (connects to an already-synced store on another device), `ham store reset [--move]`
-- **Device-local pointer file**: `~/.harnessam/store.json` (written automatically by `store move` / `store use` / Settings)
+Choose where the store lives during setup or at any time later:
+
+- **During setup**: `install.sh --store ~/hq/harness` (or `HAM_STORE`), `ham store setup ~/hq/harness` after a Homebrew or npm install, or the prompt the web UI shows on a fresh install
+- **UI**: **Settings → Local storage → Harness Assets store → Change location**
+- **CLI**: `ham store move ~/hq/harness` (moves everything in the store and repoints live symlinks), `ham store use ~/hq/harness` (connects to an already-synced store), `ham store reset [--move]`
 - **One-off overrides**: `HARNESS_ASSET_MANAGER_STORE_DIR` or `--store-dir <path>` (takes precedence over `store.json` without rewriting it)
 
-When a custom store directory is active, portable assets and manifests live in the custom store while device-local secrets, logs, caches, and state stay in `~/.harnessam` (`$XDG_STATE_HOME/harnessam` / `$XDG_CONFIG_HOME/harnessam` when XDG overrides are set):
+If a configured store folder is missing (for example an unmounted drive), HAM stops and says so instead of creating an empty one.
 
-- **Portable store** (`~/.harnessam` by default, or your configured store directory such as `~/hq/harness`):
+- **Portable store** contents:
   - `skills/`, `skills-manifest.json`
   - `agents/` (including `.codex.toml`, `.hermes.toml`, `.mcp.json` sidecars)
   - `bindings.json`
@@ -1074,16 +1078,19 @@ When a custom store directory is active, portable assets and manifests live in t
   - `configs/manifest.json`
   - `asset-tags.json`, `asset-archive.json`
   - `settings.json` (unless overridden by `HARNESS_ASSET_MANAGER_SETTINGS_PATH`)
-- **Device-local state** (`~/.harnessam` by default, never moved into the synced store):
+- **Device data** (`~/.config/harnessam`):
   - `store.json` (custom store pointer)
   - `api-token` (device API bearer token)
   - `runtime.json`, `server.log` (daemon PID, port, and server log)
   - `audit.log`, `agents-audit.json` (device-local journals)
   - `agents/conflicts/` (local reconciliation conflict snapshots)
   - `marketplace/` (downloaded marketplace cache)
+  - `project-registry.json` and other project records
   - `bootstrap_dismissal.json` (per-device bootstrap banner dismissal)
 
-Precedence order: `--state-dir` / `HARNESS_ASSET_MANAGER_STATE_DIR` > `--store-dir` / `HARNESS_ASSET_MANAGER_STORE_DIR` > `~/.harnessam/store.json` > `XDG_DATA_HOME` > `~/.harnessam`.
+**Upgrading from 0.7.x or earlier:** device data is moved out of `~/.harnessam` (and `~/.harnessam-local`) on first launch. Restart a running instance after upgrading. An older version will not find the moved token or a custom store pointer.
+
+Precedence order: `--state-dir` / `HARNESS_ASSET_MANAGER_STATE_DIR` > `--store-dir` / `HARNESS_ASSET_MANAGER_STORE_DIR` > `~/.config/harnessam/store.json` > `XDG_DATA_HOME` > `~/.harnessam`.
 
 ### Carrying the store between your own devices
 
@@ -1095,8 +1102,8 @@ The portable store (`~/.harnessam` by default, or a custom directory such as `~/
    ```bash
    ham store move ~/hq/harness
    ```
-   (Or use **Settings → Portable store location → Change location** in the Web UI.)
-2. HAM copies portable assets, manifests, and settings into `~/hq/harness`, updates `~/.harnessam/store.json`, atomically repoints live harness symlinks, and leaves `api-token`, logs, and caches behind in `~/.harnessam`.
+   (Or use **Settings → Harness Assets store → Change location** in the Web UI.)
+2. HAM moves everything in the store into `~/hq/harness` (including files it did not create, such as `.git`), records the location in `~/.config/harnessam/store.json`, and atomically repoints live harness symlinks. Device data stays where it is.
 3. Commit or sync `~/hq/harness` with your other devices.
 
 #### Portable Paths
@@ -1141,7 +1148,7 @@ When you sync `~/hq/harness` onto another device:
    ```bash
    ham store use ~/hq/harness
    ```
-   (Or open **Settings → Portable store location → Change location → Switch to an existing store**.)
+   (Or open **Settings → Harness Assets store → Change location → Switch to an existing store**.)
 2. Harnesses on the new machine initially show up as **disabled** (since symlinks and rendered target files have not been generated on the new machine yet), not in an error state.
 3. Run `ham bootstrap --dry-run` then `ham bootstrap` in your terminal (or click "Review & Bootstrap" on the workspace banner in the web UI) to instantiate the bindings recorded in your synced store on the new device.
 4. Auto-adoption and integrity checks tolerate sync conflict files and unreadable artifacts without crashing or corrupting the store.

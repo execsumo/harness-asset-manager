@@ -11,6 +11,7 @@ import { invalidateSkillsQueries } from "../skills/public";
 import { invalidateSlashCommandQueries } from "../slash-commands/public";
 import {
   fetchSettings,
+  confirmStoreLocation,
   relocateStore,
   updateAutoAdopt,
   updateAutoAdoptHarnesses,
@@ -179,6 +180,15 @@ export function useDisplayPreferenceMutation() {
         queryClient.setQueryData(settingsKeys.detail(), context.previousSettings);
       }
     },
+    onSettled: settleInvalidate(queryClient, invalidateSettingsQueries),
+  });
+}
+
+export function useConfirmStoreLocationMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: confirmStoreLocation,
     onSettled: settleInvalidate(queryClient, invalidateSettingsQueries),
   });
 }

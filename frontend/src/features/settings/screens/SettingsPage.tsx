@@ -1,4 +1,4 @@
-import { Archive, Bot, Database } from "lucide-react";
+import { Archive, Bot, Database, HardDrive } from "lucide-react";
 import { useState } from "react";
 
 import { ErrorBanner } from "../../../components/ErrorBanner";
@@ -82,6 +82,16 @@ export default function SettingsPage() {
                   {copy.storage.changeLocation}
                 </button>
               </div>
+            </div>
+            <div className="settings-row">
+              <span className="settings-row__icon">
+                <HardDrive size={15} />
+              </span>
+              <div className="settings-row__body">
+                <p className="settings-row__title">{copy.storage.deviceTitle}</p>
+                <p className="settings-row__sub">{copy.storage.deviceSubtitle}</p>
+              </div>
+              <span className="settings-path">{formatPath(controller.data.storage.configDir)}</span>
             </div>
             <div className="settings-row">
               <span className="settings-row__icon">

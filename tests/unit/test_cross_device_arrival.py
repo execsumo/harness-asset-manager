@@ -553,7 +553,7 @@ class CrossDeviceArrivalTests(unittest.TestCase):
                 self._populate_all_families(home_a, container_a)
                 default_a = home_a / f".{APP_NAME}"
                 self.assertEqual(container_a.paths.data_dir, default_a)
-                (default_a / "api-token").write_text("device-a-token\n", encoding="utf-8")
+                (container_a.paths.api_token_path).write_text("device-a-token\n", encoding="utf-8")
 
                 move_res = container_a.store_location.move_store("~/hq/harness")
                 hq_a = home_a / "hq" / "harness"
@@ -567,9 +567,9 @@ class CrossDeviceArrivalTests(unittest.TestCase):
                 self.assertEqual(skill_link_a.resolve(), (hq_a / "skills" / "shared-audit").resolve())
                 self.assertEqual(agent_link_a.resolve(), (hq_a / "agents" / "auditor.md").resolve())
 
-                # Device-local artifacts stay in ~/.harnessam and stay out of ~/hq/harness
-                self.assertEqual((default_a / "api-token").read_text(encoding="utf-8"), "device-a-token\n")
-                self.assertTrue((default_a / "audit.log").is_file())
+                # Device-local artifacts stay on the device and out of ~/hq/harness
+                self.assertEqual(container_a.paths.api_token_path.read_text(encoding="utf-8"), "device-a-token\n")
+                self.assertTrue(container_a.paths.mutation_audit_path.is_file())
                 self.assertFalse((hq_a / "api-token").exists())
                 self.assertFalse((hq_a / "audit.log").exists())
                 self.assertFalse((hq_a / "store.json").exists())

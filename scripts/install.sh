@@ -5,18 +5,20 @@ REPO="${HAM_REPO:-execsumo/harness-asset-manager}"
 INSTALL_DIR="${HAM_INSTALL_DIR:-${HOME}/.local/lib/harness-asset-manager}"
 BIN_DIR="${HAM_BIN_DIR:-${HOME}/.local/bin}"
 VERSION_INPUT="${HAM_VERSION:-}"
+STORE_LOCATION="${HAM_STORE:-}"
 
 usage() {
   cat <<'EOF'
 Install Harness Asset Manager (`ham`) standalone release binaries.
 
 Usage:
-  install.sh [--version <version>] [--install-dir <dir>] [--bin-dir <dir>]
+  install.sh [--version <version>] [--install-dir <dir>] [--bin-dir <dir>] [--store <dir>]
 
 Options:
   --version <ver>       Release version to install (e.g. 0.6.0 or v0.6.0). Defaults to latest.
   --install-dir <dir>   Target root for versioned bundles (default: ~/.local/lib/harness-asset-manager).
   --bin-dir <dir>       Directory for ham / harnessam symlinks (default: ~/.local/bin).
+  --store <dir>         Keep assets in <dir> instead of ~/.harnessam (also $HAM_STORE).
   -h, --help            Show this help message.
 EOF
 }
@@ -36,6 +38,11 @@ while [[ $# -gt 0 ]]; do
     --bin-dir)
       [[ $# -ge 2 ]] || { echo "error: --bin-dir requires a value" >&2; exit 1; }
       BIN_DIR="$2"
+      shift 2
+      ;;
+    --store)
+      [[ $# -ge 2 ]] || { echo "error: --store requires a value" >&2; exit 1; }
+      STORE_LOCATION="$2"
       shift 2
       ;;
     -h|--help)
@@ -197,6 +204,12 @@ done
 
 echo "Installed harness-asset-manager ${VERSION} to ${FINAL_DIR}"
 echo "Linked commands in ${BIN_DIR}: ham, harnessam, harness-asset-manager"
+
+if [[ -n "$STORE_LOCATION" ]]; then
+  "$FINAL_BIN" store setup "$STORE_LOCATION"
+else
+  echo "Assets are kept in ~/.harnessam by default. To use another folder: ham store setup <dir>"
+fi
 
 case ":${PATH:-}:" in
   *":${BIN_DIR}:"*) ;;

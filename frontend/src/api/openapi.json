@@ -7670,6 +7670,10 @@
             "title": "Marketplacecachepath",
             "type": "string"
           },
+          "needsStoreSetup": {
+            "title": "Needsstoresetup",
+            "type": "boolean"
+          },
           "platform": {
             "enum": [
               "macos",
@@ -7720,6 +7724,7 @@
           "storeConfigPath",
           "storeSource",
           "isCustomStore",
+          "needsStoreSetup",
           "canChangeStore",
           "skillsStorePath",
           "marketplaceCachePath",
@@ -20257,6 +20262,77 @@
           }
         },
         "summary": "Relocate Store"
+      }
+    },
+    "/api/settings/store/confirm": {
+      "post": {
+        "operationId": "confirm_store_location_api_settings_store_confirm_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Confirm Store Location"
       }
     },
     "/api/skills": {

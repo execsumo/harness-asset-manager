@@ -1,4 +1,4 @@
-import { fetchJson, putJson } from "../../../api/http";
+import { fetchJson, postJson, putJson } from "../../../api/http";
 import type {
   RelocateStoreRequest,
   RelocateStoreResponse,
@@ -49,6 +49,10 @@ export async function updateDisplayPreference(
     `/settings/display/${encodeURIComponent(key)}`,
     { value },
   );
+}
+
+export async function confirmStoreLocation(): Promise<void> {
+  await postJson("/settings/store/confirm");
 }
 
 export async function relocateStore(

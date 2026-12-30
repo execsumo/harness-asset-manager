@@ -15,6 +15,7 @@ class SettingsStorageResponse(BaseModel):
     storeConfigPath: str
     storeSource: Literal["default", "config", "env", "xdg", "state_dir"]
     isCustomStore: bool
+    needsStoreSetup: bool
     canChangeStore: bool
     changeStoreDisabledReason: str | None = None
     skillsStorePath: str
