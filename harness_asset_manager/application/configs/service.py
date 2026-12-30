@@ -23,11 +23,19 @@ from harness_asset_manager.portable_paths import to_portable_path
 from .extraction import extract_preferences
 from .model import ConfigRecord
 from .store import ConfigStore
+from .sync_state import ConfigSyncStateStore
 
 
 class ConfigsService:
-    def __init__(self, store: ConfigStore, kernel: HarnessKernelService, asset_tag_service: AssetTagService) -> None:
+    def __init__(
+        self,
+        store: ConfigStore,
+        kernel: HarnessKernelService,
+        asset_tag_service: AssetTagService,
+        sync_state: ConfigSyncStateStore,
+    ) -> None:
         self.store = store
+        self.sync_state = sync_state
         self.kernel = kernel
         self.asset_tag_service = asset_tag_service
 
@@ -46,45 +54,125 @@ class ConfigsService:
                     return binding.profile
         return None
 
-    def _extract_local(self, harness_name: str) -> dict[str, Any]:
+    def _local_state(self, harness_name: str) -> tuple[dict[str, Any], frozenset[str]]:
+        """The portable preferences on this device, and the keys that cannot travel."""
         profile = self._get_binding_profile(harness_name)
         if not profile:
-            return {}
-        path = profile.resolve_config_path(self.kernel.context)
-        if not path.is_file():
-            return {}
-        doc = _read(path, profile.file_format, harness_name)
-        return extract_preferences(doc, profile.exclusion_keys, str(self.kernel.context.home))
+            return {}, frozenset()
+        doc = _read(profile.resolve_config_path(self.kernel.context), profile.file_format, harness_name)
+        unreadable: set[str] = set()
+        for key, resolver in profile.companion_documents:
+            path = resolver(self.kernel.context)
+            if not path.is_file():
+                continue
+            try:
+                doc[key] = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                unreadable.add(key)
+        preferences = extract_preferences(doc, profile.exclusion_keys, str(self.kernel.context.home))
+        unportable = {str(k) for k in doc if k not in preferences and k not in profile.exclusion_keys}
+        return preferences, frozenset(unportable | unreadable)
+
+    def _extract_local(self, harness_name: str) -> dict[str, Any]:
+        return self._local_state(harness_name)[0]
+
+    def _stored(self, harness: str, record: ConfigRecord) -> dict[str, Any]:
+        """The record's preferences, re-filtered by this version's portability rules."""
+        profile = self._get_binding_profile(harness)
+        if not profile:
+            return dict(record.preferences)
+        return extract_preferences(record.preferences, profile.exclusion_keys, str(self.kernel.context.home))
+
+    def _compare(
+        self, harness: str, record: ConfigRecord
+    ) -> tuple[dict[str, Any], dict[str, Any], frozenset[str]]:
+        """This device and the record, less the keys this device cannot exchange."""
+        local, unportable = self._local_state(harness)
+        stored = {k: v for k, v in record.preferences.items() if k not in unportable}
+        return local, stored, unportable
+
+    def _record(self, harness: str, config_path: Path) -> None:
+        """Snapshot this device into the manifest and remember it as the merge base."""
+        # The same lock restore holds, so a half-restored config is never published.
+        with file_lock(config_path.with_suffix(config_path.suffix + ".lock")):
+            self._record_locked(harness, config_path)
+
+    def _record_locked(self, harness: str, config_path: Path) -> None:
+        local, unportable = self._local_state(harness)
+        existing = self.store.load().configs.get(harness)
+        preferences = dict(local)
+        if existing is not None:
+            # This device cannot speak for a key it cannot carry, so keep what is there.
+            safe = self._stored(harness, existing)
+            preferences.update({k: safe[k] for k in unportable if k in safe})
+        # An unchanged capture writes nothing, so synced stores do not churn on timestamps.
+        if existing is None or existing.preferences != preferences:
+            self.store.write_config(
+                harness,
+                ConfigRecord(
+                    sourceFile=to_portable_path(config_path, home=self._portable_home()),
+                    preferences=preferences,
+                    capturedAt=datetime.now(timezone.utc).isoformat(),
+                    revision=self._hash_prefs(preferences),
+                ),
+            )
+        self.sync_state.set(harness, manifest=self.store.path, local=local, record=preferences)
+
+    def _direction(self, harness: str, local: dict[str, Any], record: ConfigRecord) -> str | None:
+        """Which side moved since this device last synced with the manifest."""
+        _, unportable = self._local_state(harness)
+        stored = {k: v for k, v in record.preferences.items() if k not in unportable}
+        if local == stored:
+            return None
+        base = self.sync_state.get(harness, manifest=self.store.path)
+        if base is None:
+            return "unknown"
+        local_moved = local != {k: v for k, v in base["local"].items() if k not in unportable}
+        store_moved = stored != {k: v for k, v in base["record"].items() if k not in unportable}
+        if store_moved:
+            return "both" if local_moved else "incoming"
+        # Unmoved since the last sync yet different: this device holds the extra.
+        return "outgoing"
 
     def _portable_home(self) -> Path | None:
         home = getattr(getattr(self.kernel, "context", None), "home", None)
         return home if isinstance(home, Path) else None
 
-    def capture(self, explicit: bool = False) -> None:
-        """Capture local preferences to the manifest."""
+    def capture(self, explicit: bool = False, harness: str | None = None) -> list[str]:
+        """Capture local preferences to the manifest, for one harness or every managed one.
+
+        Returns the drifted harnesses a bulk explicit capture deliberately left alone.
+        """
+        skipped: list[str] = []
+        if harness is not None and self._get_binding_profile(harness) is None:
+            raise MutationError(
+                f"{harness} is not a harness with a config binding.",
+                status=404,
+                code="unknown_harness",
+            )
         manifest = self.store.load()
-        portable_home = self._portable_home()
         for binding in self.kernel.bindings_for_family("configs"):
-            harness = binding.definition.harness
-            record = manifest.configs.get(harness)
-            
+            name = binding.definition.harness
+            if harness is not None and name != harness:
+                continue
+            record = manifest.configs.get(name)
             config_path = binding.profile.resolve_config_path(self.kernel.context)
             if not record or not config_path.is_file():
                 continue
-                
-            local_prefs = self._extract_local(harness)
-            local_hash = self._hash_prefs(local_prefs)
 
-            if not explicit and record.preferences != local_prefs:
+            local, stored, _ = self._compare(name, record)
+            if local != stored:
+                if not explicit:
+                    continue
+                # A bulk capture only publishes changes known to be this device's own,
+                # so it cannot revert another device's. Naming the harness can.
+                if harness is None and self._direction(name, local, record) != "outgoing":
+                    skipped.append(name)
+                    continue
+            elif harness is None and record.preferences != local:
                 continue
-
-            new_record = ConfigRecord(
-                sourceFile=to_portable_path(config_path, home=portable_home),
-                preferences=local_prefs,
-                capturedAt=datetime.now(timezone.utc).isoformat(),
-                revision=local_hash,
-            )
-            self.store.write_config(harness, new_record)
+            self._record(name, config_path)
+        return skipped
 
     def enable(self, harness: str) -> None:
         """Enable managing a harness's config by capturing it."""
@@ -95,7 +183,7 @@ class ConfigsService:
                 status=404,
                 code="unknown_harness",
             )
-            
+
         config_path = binding.resolve_config_path(self.kernel.context)
         if not config_path.is_file():
             raise MutationError(
@@ -103,16 +191,7 @@ class ConfigsService:
                 status=409,
                 code="missing_config_file",
             )
-        
-        local_prefs = self._extract_local(harness)
-        local_hash = self._hash_prefs(local_prefs)
-        new_record = ConfigRecord(
-            sourceFile=to_portable_path(config_path, home=self._portable_home()),
-            preferences=local_prefs,
-            capturedAt=datetime.now(timezone.utc).isoformat(),
-            revision=local_hash,
-        )
-        self.store.write_config(harness, new_record)
+        self._record(harness, config_path)
 
     def disable(self, harness: str) -> None:
         """Disable managing a harness's config by removing it from the manifest."""
@@ -123,6 +202,7 @@ class ConfigsService:
                 code="unknown_harness",
             )
         self.store.remove_config(harness)
+        self.sync_state.forget(harness)
 
     def restore(self, harness: str) -> None:
         """Restore preferences from manifest to the local file."""
@@ -148,15 +228,44 @@ class ConfigsService:
         lock_path = path.with_suffix(path.suffix + ".lock")
         with file_lock(lock_path):
             doc = _read(path, profile.file_format, harness)
-            preferences = extract_preferences(
-                record.preferences, profile.exclusion_keys, str(self.kernel.context.home)
-            )
+            local, unportable = self._local_state(harness)
+            preferences = self._stored(harness, record)
+            companions = {key: resolver(self.kernel.context) for key, resolver in profile.companion_documents}
             for key, value in preferences.items():
-                doc[key] = value
+                # A local value holding paths or secrets was never ours to replace.
+                if key in unportable:
+                    continue
+                if key not in companions:
+                    doc[key] = value
+                elif local.get(key) != value:
+                    atomic_write_text(
+                        companions[key], json.dumps(value, indent=2) + "\n", follow_symlinks=True
+                    )
+            # Drop what another device removed: a key this device and the manifest
+            # agreed on at the last sync and the manifest no longer has. This is how a
+            # preference reset to its default propagates. Restoring takes the shared
+            # side, so a local edit to such a key goes too; unsynced keys stay.
+            base = self.sync_state.get(harness, manifest=self.store.path)
+            if base is not None:
+                for key, synced in base["local"].items():
+                    if base["record"].get(key) != synced or key in record.preferences:
+                        continue
+                    if key in unportable or key in profile.exclusion_keys:
+                        continue
+                    if key in companions:
+                        companions[key].unlink(missing_ok=True)
+                    else:
+                        doc.pop(key, None)
             atomic_write_text(
                 path,
                 dump_config_document(doc, file_format=profile.file_format),
                 follow_symlinks=True,
+            )
+            self.sync_state.set(
+                harness,
+                manifest=self.store.path,
+                local=self._extract_local(harness),
+                record=record.preferences,
             )
 
     def list(self) -> dict[str, Any]:
@@ -174,6 +283,8 @@ class ConfigsService:
                     "hasRecord": record is not None,
                     "keyCount": 0,
                     "driftState": "—",
+                    "direction": None,
+                    "withheld": [],
                     "sourceFile": str(config_path),
                     "capturedAt": None,
                     "preferences": {},
@@ -181,16 +292,22 @@ class ConfigsService:
                 }
             else:
                 key_count = len(record.preferences)
-                if local_prefs == record.preferences:
+                local, stored, unportable = self._compare(harness, record)
+                if local == stored:
                     drift_state = "—"
+                    self.sync_state.set(
+                        harness, manifest=self.store.path, local=local_prefs, record=record.preferences
+                    )
                 else:
                     drift_state = "drifted"
-                    
+
                 result[harness] = {
                     "managed": True,
                     "hasRecord": True,
                     "keyCount": key_count,
                     "driftState": drift_state,
+                    "direction": self._direction(harness, local_prefs, record),
+                    "withheld": sorted(unportable),
                     "sourceFile": str(config_path),
                     "capturedAt": record.capturedAt,
                     "preferences": record.preferences,
@@ -215,19 +332,21 @@ class ConfigsService:
         if not record or not config_path.is_file():
             return {"state": "unmanaged", "missing": [], "extra": [], "changed": []}
 
-        if local_prefs == record.preferences:
+        _, stored, _ = self._compare(harness, record)
+        if local_prefs == stored:
             return {"state": "managed", "missing": [], "extra": [], "changed": []}
 
-        missing = sorted(set(record.preferences) - set(local_prefs))
-        extra = sorted(set(local_prefs) - set(record.preferences))
+        missing = sorted(set(stored) - set(local_prefs))
+        extra = sorted(set(local_prefs) - set(stored))
         changed = sorted(
             k
-            for k in set(record.preferences) & set(local_prefs)
-            if record.preferences[k] != local_prefs[k]
+            for k in set(stored) & set(local_prefs)
+            if stored[k] != local_prefs[k]
         )
 
         return {
             "state": "drifted",
+            "direction": self._direction(harness, local_prefs, record),
             "missing": missing,
             "extra": extra,
             "changed": changed,

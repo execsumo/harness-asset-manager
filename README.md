@@ -64,7 +64,7 @@ unadopted alike — with a status filter to narrow the view:
 
 ## Supported Harnesses
 
-Harness Asset Manager supports **9 AI agent harnesses** across **7 asset families**:
+Harness Asset Manager supports **10 AI agent harnesses** across **7 asset families**:
 
 <table align="center">
   <tr>
@@ -107,6 +107,10 @@ Harness Asset Manager supports **9 AI agent harnesses** across **7 asset familie
       <a href="https://docs.factory.ai/droid-cli/overview">Docs</a>
     </td>
     <td align="center" valign="middle">
+      <strong>T3 Code</strong><br />
+      <a href="https://github.com/pingdotgg/t3code">Docs</a>
+    </td>
+    <td align="center" valign="middle">
       <img src="assets/harness-logos/hermes-logo.svg" alt="Hermes Agent" height="56" /><br />
       <strong>Hermes Agent</strong><br />
       <a href="https://hermes-agent.nousresearch.com/docs">Docs</a>
@@ -128,6 +132,7 @@ Harnesses appear in this canonical order everywhere in the app—Settings and ev
 | **OpenCode** | Yes | Yes | Yes | Yes | Partial | No |
 | **fx** | Yes | Yes (profiles) | Yes | No (use Skills) | Yes (opt-in) | Partial (Denylist) |
 | **Factory Droid** | Yes | Yes | Yes | Yes | Not Yet | No |
+| **T3 Code** | No | No | Yes | No | No | No |
 | **Hermes Agent** | Yes (per-Bot¹) | Yes (Bots/Profiles¹) | Yes | Yes² (Provisional) | Not Yet | No |
 
 <small>
@@ -139,6 +144,9 @@ Factory Droid hooks and permissions are not currently mapped because its hook sc
 Factory Droid support is currently best-effort and targets the personal/global
 configuration under `~/.factory`. See [Factory Droid support](docs/factory-droid.md)
 for the supported asset paths, project-scope boundaries, and documentation basis.
+
+T3 Code support is best-effort and covers its settings, keybindings and MCP servers. See
+[T3 Code support](docs/t3-code.md), including how to keep them in step across devices.
 
 fx support is best-effort and targets the personal profile under `~/.fx` or `$FX_HOME`.
 See [fx support](docs/fx.md) for compatible skill roots, native asset paths, and limitations.
@@ -812,6 +820,15 @@ every other key in the file survives untouched — comments and formatting inclu
 supported format — and restoring an unchanged capture leaves the file byte-for-byte
 identical.
 
+The one removal restore makes: a key this device had already synced, has not changed since,
+and another device has since removed. That is how a preference reset to its default travels.
+
+HAM also remembers, per device, what it last had in common with the manifest, so drift says
+which side moved: **incoming** (the manifest changed: restore), **outgoing** (this device
+changed: capture), or **both**. A capture of every harness only publishes harnesses that are
+**outgoing**, so it cannot revert another device's change; capturing one harness by name
+(`ham configs capture <harness> --explicit`) publishes it whatever the direction.
+
 Automatic capture is deliberately conservative: because the manifest travels between
 machines, a local file that has diverged from the manifest is left for you to resolve
 explicitly rather than being captured over the top of another machine's edit.
@@ -828,6 +845,7 @@ Every supported harness has an entry, read from its user-level config:
 | **OpenCode** | `~/.opencode/opencode.jsonc` |
 | **Hermes Agent** | `~/.hermes/config.yaml` (or `$HERMES_HOME/config.yaml`) |
 | **Factory Droid** | `~/.factory/settings.json` |
+| **T3 Code** | `~/.t3/userdata/settings.json` and `keybindings.json` (or under `$T3CODE_HOME`) |
 | **fx** | `~/.fx/settings.json` (or `$FX_HOME/settings.json`) |
 
 Where a harness keeps several families in one document, the other families' keys are

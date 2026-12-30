@@ -13,7 +13,6 @@ from .contracts import (
     FileTreeBindingProfile,
     HarnessDefinition,
     HarnessStatus,
-    is_cli_available,
 )
 from .resolution import ResolutionContext, resolve_context
 from .support_store import HarnessSupportStore
@@ -106,7 +105,7 @@ class HarnessKernelService:
     ) -> bool:
         if not definition.supports_context(self.context):
             return False
-        if is_cli_available(definition.install_probe, path=self.context.env.get("PATH")):
+        if definition.is_installed(self.context):
             return True
         if not isinstance(skills_binding, FileTreeBindingProfile):
             return False

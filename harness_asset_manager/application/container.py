@@ -7,7 +7,11 @@ from pathlib import Path
 from typing import Callable
 
 from harness_asset_manager.atomic_files import file_lock
-from harness_asset_manager.harness import HarnessKernelService, HarnessSupportStore
+from harness_asset_manager.harness import (
+    ConfigSubtreeBindingProfile,
+    HarnessKernelService,
+    HarnessSupportStore,
+)
 from harness_asset_manager.harness.catalog import _hermes_root
 from harness_asset_manager.harness.resolution import resolve_context
 from harness_asset_manager.hashing import hash_file
@@ -40,6 +44,7 @@ from .configs.mutations import ConfigsMutationService
 from .configs.query import ConfigsQueryService
 from .configs.service import ConfigsService
 from .configs.store import ConfigStore
+from .configs.sync_state import ConfigSyncStateStore
 from .hooks import (
     HooksMutationService,
     HooksQueryService,
@@ -695,7 +700,12 @@ def build_backend_container(
         archive=asset_archive,
     )
     configs_store = ConfigStore(paths.configs_dir / "manifest.json")
-    configs_service = ConfigsService(configs_store, harness_kernel, asset_tags)
+    configs_service = ConfigsService(
+        configs_store,
+        harness_kernel,
+        asset_tags,
+        ConfigSyncStateStore(paths.state_dir / "configs-sync.json"),
+    )
     configs_queries = ConfigsQueryService(configs_service)
     configs_mutations_raw = ConfigsMutationService(configs_service)
     configs_tracker = MutationPathTracker(
@@ -704,6 +714,12 @@ def build_backend_container(
             *(
                 (binding.profile.resolve_config_path(harness_kernel.context), False)
                 for binding in harness_kernel.bindings_for_family("configs")
+            ),
+            *(
+                (resolver(harness_kernel.context), False)
+                for binding in harness_kernel.bindings_for_family("configs")
+                if isinstance(binding.profile, ConfigSubtreeBindingProfile)
+                for _, resolver in binding.profile.companion_documents
             ),
         )
     )

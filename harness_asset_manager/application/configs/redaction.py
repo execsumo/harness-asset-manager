@@ -8,7 +8,7 @@ SECRET_KEY_PATTERN = re.compile(
 )
 
 API_KEY_PREFIX_PATTERN = re.compile(
-    r'\b(sk-[a-zA-Z0-9]{20,}|ghp_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{30,})\b'
+    r'\b(sk-[a-zA-Z0-9_-]{20,}|gh[pousr]_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{30,}|AKIA[0-9A-Z]{16})\b'
 )
 
 

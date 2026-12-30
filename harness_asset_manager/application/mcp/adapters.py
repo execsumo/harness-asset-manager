@@ -21,7 +21,6 @@ from harness_asset_manager.harness import (
     ResolutionContext,
     SubtreePath,
 )
-from harness_asset_manager.harness.contracts import is_cli_available
 
 from .contracts import (
     McpHarnessAdapter,
@@ -54,8 +53,8 @@ class FileBackedMcpAdapter(McpHarnessAdapter):
         self.logo_key = definition.logo_key
         self.config_path = profile.resolve_config_path(context)
         self._discovery_config_paths = profile.resolve_discovery_config_paths(context)
-        self._install_probe = definition.install_probe
-        self._path_env = context.env.get("PATH")
+        self._definition = definition
+        self._context = context
         self._file_format = profile.file_format
         self._write_subtree_path = profile.subtree_path
         self._read_subtree_paths = profile.resolve_discovery_subtree_paths(context)
@@ -129,7 +128,19 @@ class FileBackedMcpAdapter(McpHarnessAdapter):
                 )
                 continue
 
-            expected = _normalize_payload(self._mapper.spec_to_dict(managed_spec))
+            try:
+                expected = _normalize_payload(self._mapper.spec_to_dict(managed_spec))
+            except MutationError as error:
+                entries.append(
+                    McpObservedEntry(
+                        name=raw.name,
+                        state="drifted",
+                        raw_payload=dict(raw.payload),
+                        parsed_spec=parsed_spec,
+                        drift_detail=str(error),
+                    )
+                )
+                continue
             actual = _normalize_payload(dict(raw.payload))
             if expected == actual:
                 entries.append(
@@ -183,6 +194,7 @@ class FileBackedMcpAdapter(McpHarnessAdapter):
         with file_lock(self._lock_path(self.config_path)):
             document = self._load_document(self.config_path)
             subtree = self._ensure_subtree(document, self._write_subtree_path)
+            self._guard_entry(subtree, spec.name)
             subtree[spec.name] = self._mapper.spec_to_dict(spec)
             for subtree_path in self._read_subtree_paths:
                 if subtree_path != self._write_subtree_path:
@@ -191,7 +203,6 @@ class FileBackedMcpAdapter(McpHarnessAdapter):
         self._remove_from_noncanonical_config_paths(spec.name)
 
     def verify_archive_binding(self, spec: McpServerSpec) -> None:
-        expected = _normalize_payload(self._mapper.spec_to_dict(spec))
         occurrences = 0
         for config_path in self._discovery_config_paths:
             if not config_path.is_file():
@@ -203,6 +214,9 @@ class FileBackedMcpAdapter(McpHarnessAdapter):
                     continue
                 occurrences += 1
                 payload = subtree[spec.name]
+                # Built only for an entry that exists: a harness that cannot express
+                # this server must not block archiving it.
+                expected = _normalize_payload(self._mapper.spec_to_dict(spec))
                 if not isinstance(payload, dict) or _normalize_payload(dict(payload)) != expected:
                     raise MutationError(f"cannot safely remove unverified server: {self.harness}", status=409)
         if occurrences > 1:
@@ -216,10 +230,17 @@ class FileBackedMcpAdapter(McpHarnessAdapter):
                 document = self._load_document(config_path)
                 removed = False
                 for subtree_path in self._read_subtree_paths:
+                    self._guard_entry(self._read_subtree(document, subtree_path), name)
                     removed = self._remove_from_subtree(document, subtree_path, name) or removed
                 if not removed:
                     continue
                 atomic_write_text(config_path, self._dump_document(document), follow_symlinks=True)
+
+    def _guard_entry(self, subtree: Mapping[str, object], name: str) -> None:
+        """Let a mapper refuse to replace or remove an entry it cannot restore."""
+        guard = getattr(self._mapper, "guard_overwrite", None)
+        if guard is not None and name in subtree:
+            guard(name, subtree[name])
 
     def _remove_from_noncanonical_config_paths(self, name: str) -> None:
         for config_path in self._discovery_config_paths:
@@ -256,7 +277,7 @@ class FileBackedMcpAdapter(McpHarnessAdapter):
         return config_path.with_suffix(config_path.suffix + ".lock")
 
     def _is_installed(self) -> bool:
-        return is_cli_available(self._install_probe, path=self._path_env)
+        return self._definition.is_installed(self._context)
 
     def _read_entries(self) -> tuple[_RawEntry, ...]:
         entries: list[_RawEntry] = []
@@ -387,7 +408,11 @@ def _is_semantic_default(key: str, value: object) -> bool:
         return True
     if key == "transport" and value == "stdio":
         return True
-    if key in {"headers", "env", "environment", "http_headers"} and value == {}:
+    if key in {"headers", "env", "environment", "http_headers"} and value in ({}, []):
+        return True
+    if key == "args" and value == []:
+        return True
+    if key == "sensitive" and value is False:
         return True
     return False
 

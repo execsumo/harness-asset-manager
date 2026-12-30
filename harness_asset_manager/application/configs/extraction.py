@@ -6,13 +6,21 @@ from typing import Any
 
 from .redaction import API_KEY_PREFIX_PATTERN
 
+#: Environment-style names (``SERVICE_KEY``, ``GITHUB_PAT``). Upper case only, so an
+#: ordinary ``key`` or ``primaryKey`` preference is not mistaken for a credential.
+_SECRET_VARIABLE_NAME = re.compile(r"^[A-Z0-9_]*_(KEY|KEY_ID|PAT|PASS|PWD)$")
+#: A credential passed inline as a flag, as in ``--password=hunter2``.
+_SECRET_FLAG = re.compile(r"(?i)(^|\s)--?[\w-]*(api[_-]?key|secret|token|password)[\w-]*[= ]\S")
+
 
 def is_secret_key(key: str) -> bool:
+    if _SECRET_VARIABLE_NAME.match(key):
+        return True
     pattern = re.compile(r'(?i)([a-z0-9_-]*(?:api[_-]?key|secret|token|bearer|password|credentials|auth|private[_-]?key))')
     return bool(pattern.search(key))
 
 def contains_secret_value(value: str) -> bool:
-    return bool(API_KEY_PREFIX_PATTERN.search(value))
+    return bool(API_KEY_PREFIX_PATTERN.search(value) or _SECRET_FLAG.search(value))
 
 def contains_absolute_path(value: str, home_dir: str) -> bool:
     if home_dir in value:
@@ -21,8 +29,18 @@ def contains_absolute_path(value: str, home_dir: str) -> bool:
         return True
     return False
 
+def _is_secret_variable(data: Mapping[str, Any]) -> bool:
+    """A ``{name, value}`` variable entry that is flagged or named as a secret."""
+    if data.get("sensitive") or data.get("valueRedacted"):
+        return True
+    name = data.get("name")
+    return isinstance(name, str) and bool(data.get("value")) and is_secret_key(name)
+
+
 def _extract_recursive(data: Any, home_dir: str) -> Any:
     if isinstance(data, dict):
+        if _is_secret_variable(data):
+            return None
         result = {}
         for k, v in data.items():
             if is_secret_key(str(k)):

@@ -20,9 +20,13 @@ def get_diff(harness: str, container: BackendContainer = Depends(get_user_read_c
     return container.configs_queries.get_diff(harness)
 
 @router.post("/capture")
-def capture_configs(explicit: bool = False, container: BackendContainer = Depends(get_container)) -> dict:
-    container.configs_mutations.capture(explicit=explicit)
-    return {"status": "ok"}
+def capture_configs(
+    explicit: bool = False,
+    harness: str | None = None,
+    container: BackendContainer = Depends(get_container),
+) -> dict:
+    skipped = container.configs_mutations.capture(explicit=explicit, harness=harness)
+    return {"status": "ok", "skipped": skipped}
 
 @router.post("/{harness}/restore")
 def restore_config(harness: str, container: GuardedUserWrite) -> dict:

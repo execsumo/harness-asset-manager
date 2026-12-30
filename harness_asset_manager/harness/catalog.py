@@ -150,6 +150,50 @@ def _fx_skill_roots(context) -> tuple[FileTreeDiscoveryRoot, ...]:
     )
 
 
+def _t3_userdata(context) -> Path:
+    # T3CODE_HOME is T3 Code's own base-directory override.
+    override = context.env.get("T3CODE_HOME")
+    return (Path(override) if override else context.home / ".t3") / "userdata"
+
+
+def _t3_settings(context) -> Path:
+    return _t3_userdata(context) / "settings.json"
+
+
+def _t3_keybindings(context) -> Path:
+    return _t3_userdata(context) / "keybindings.json"
+
+
+# Keys in T3's settings.json that describe this device rather than a preference.
+_T3_DEVICE_KEYS = frozenset(
+    [
+        # Owned by the mcp family.
+        "mcpServers",
+        # Keyed by this device's project ids.
+        "projectSettingsOverrides",
+        "projectScriptOverrides",
+        "projectAutoPullOverrides",
+        "projectAgentBrowserAccessOverrides",
+        "codexMcpToolApprovals",
+        # This device's identity, paths and SSH hosts.
+        "environmentName",
+        "environmentIcon",
+        "addProjectBaseDirectory",
+        "worktreesDirectory",
+        "previousWorktreesDirectories",
+        "deviceHosts",
+        "easDeviceHosts",
+        "simlockDeviceHosts",
+        # One-time migration and onboarding flags: carrying them would skip
+        # the step on a device that has not run it.
+        "projectSettingsFolded",
+        "providerDisplayNamesMigrated",
+        "deviceOnboardingCompleted",
+        "githubStarPromptDismissed",
+    ]
+)
+
+
 def supported_harness_definitions() -> tuple[HarnessDefinition, ...]:
     return SUPPORTED_HARNESS_DEFINITIONS
 
@@ -727,6 +771,29 @@ SUPPORTED_HARNESS_DEFINITIONS: tuple[HarnessDefinition, ...] = (
                 docs_url="https://docs.factory.ai/harness/custom-slash-commands.md",
                 file_glob="*.md",
                 supports_frontmatter=True,
+            ),
+        },
+    ),
+    HarnessDefinition(
+        harness="t3",
+        label="T3 Code",
+        logo_key=None,
+        install_probe="t3",
+        install_path_resolvers=(_t3_userdata,),
+        support_tier="best_effort",
+        bindings={
+            "configs": ConfigSubtreeBindingProfile(
+                config_path_resolver=_t3_settings,
+                file_format="json",
+                subtree_path=(),
+                exclusion_keys=_T3_DEVICE_KEYS,
+                companion_documents=(("keybindings.json", _t3_keybindings),),
+            ),
+            "mcp": ConfigSubtreeBindingProfile(
+                config_path_resolver=_t3_settings,
+                file_format="json",
+                subtree_path=("mcpServers",),
+                codec="t3",
             ),
         },
     ),

@@ -149,7 +149,10 @@ export default function ConfigsPage() {
                 className="action-pill action-pill--md action-pill--accent"
                 onClick={() =>
                   void singleFlight("capture", () =>
-                    reportFailure(reportActionError, copy.errors.capture, () => capture.mutateAsync(true)),
+                    reportFailure(reportActionError, copy.errors.capture, async () => {
+                      const skipped = (await capture.mutateAsync({ explicit: true }))?.skipped ?? [];
+                      if (skipped.length > 0) reportActionError(copy.captureSkipped(skipped.join(", ")));
+                    }),
                   )
                 }
                 disabled={capture.isPending}

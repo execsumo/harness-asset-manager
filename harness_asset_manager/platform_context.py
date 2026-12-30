@@ -90,6 +90,7 @@ def _isolate_state_dir_environment(env: dict[str, str], state_dir: str) -> dict[
         HERMES_ROOT_ENV,
         HERMES_HOME_ENV,
         "HERMES_HOME",
+        "T3CODE_HOME",
     ):
         isolated.pop(name, None)
         isolated.pop(legacy_name(name), None)

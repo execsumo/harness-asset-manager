@@ -13,6 +13,8 @@ export interface ConfigsPayload {
 
 export interface ConfigDiff {
   state: "managed" | "unmanaged" | "drifted";
+  /** Which side changed since this device last matched the snapshot. */
+  direction?: "incoming" | "outgoing" | "both" | "unknown";
   missing: string[];
   extra: string[];
   changed: string[];

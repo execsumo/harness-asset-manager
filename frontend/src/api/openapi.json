@@ -11464,6 +11464,22 @@
               "title": "Explicit",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "harness",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Harness"
+            }
           }
         ],
         "responses": {

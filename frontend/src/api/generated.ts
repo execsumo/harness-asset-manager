@@ -7001,6 +7001,7 @@ export interface operations {
         parameters: {
             query?: {
                 explicit?: boolean;
+                harness?: string | null;
             };
             header?: never;
             path?: never;

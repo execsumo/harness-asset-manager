@@ -13,6 +13,17 @@ class DummyAssetTagService:
     def get_tags(self, family, harness):
         return []
 
+class NoSyncState:
+    def get(self, harness, *, manifest):
+        return None
+
+    def set(self, harness, *, manifest, local, record):
+        pass
+
+    def forget(self, harness):
+        pass
+
+
 class ConfigsTests(unittest.TestCase):
     def test_extraction_filters(self):
         doc = {
@@ -80,7 +91,7 @@ class ConfigsTests(unittest.TestCase):
             man.configs = {"dummy": ConfigRecord("f", {"pref1": 3, "newpref": 4}, "t", "rev")}
             store.load.return_value = man
             
-            s = ConfigsService(store, kernel, DummyAssetTagService())
+            s = ConfigsService(store, kernel, DummyAssetTagService(), NoSyncState())
             s._get_binding_profile = lambda h: prof
             s.restore("dummy")
             
@@ -102,7 +113,7 @@ class ConfigsTests(unittest.TestCase):
         b.definition.harness = "dummy"
         kernel.bindings_for_family.return_value = [b]
         
-        s = ConfigsService(store, kernel, DummyAssetTagService())
+        s = ConfigsService(store, kernel, DummyAssetTagService(), NoSyncState())
         s._extract_local = lambda h: {"pref": 2}
         
         s.capture(explicit=False)
@@ -121,7 +132,7 @@ class ConfigsTests(unittest.TestCase):
             prof.file_format = "json"
             
             store = MagicMock()
-            s = ConfigsService(store, kernel, DummyAssetTagService())
+            s = ConfigsService(store, kernel, DummyAssetTagService(), NoSyncState())
             s._get_binding_profile = lambda h: prof
             
             s.disable("dummy")
@@ -142,7 +153,7 @@ class ConfigsTests(unittest.TestCase):
             
             store = MagicMock()
             
-            s = ConfigsService(store, kernel, DummyAssetTagService())
+            s = ConfigsService(store, kernel, DummyAssetTagService(), NoSyncState())
             s._get_binding_profile = lambda h: prof
             s._extract_local = lambda h: {"pref1": 2}
             
@@ -170,7 +181,7 @@ class ConfigsTests(unittest.TestCase):
             b.profile.resolve_config_path.return_value = p
             kernel.bindings_for_family.return_value = [b]
             
-            s = ConfigsService(store, kernel, DummyAssetTagService())
+            s = ConfigsService(store, kernel, DummyAssetTagService(), NoSyncState())
             s.capture(explicit=True)
             store.write_config.assert_not_called()
 
@@ -204,7 +215,7 @@ class ConfigsTests(unittest.TestCase):
             b.profile.resolve_config_path.return_value = p
             kernel.bindings_for_family.return_value = [b]
             
-            s = ConfigsService(store, kernel, DummyAssetTagService())
+            s = ConfigsService(store, kernel, DummyAssetTagService(), NoSyncState())
             s.capture(explicit=False)
             
             # The risk of silently deleting another machine's managed state means we leave it alone.
@@ -227,7 +238,7 @@ class ConfigsTests(unittest.TestCase):
             b.profile.resolve_config_path.return_value = p
             kernel.bindings_for_family.return_value = [b]
             
-            s = ConfigsService(store, kernel, DummyAssetTagService())
+            s = ConfigsService(store, kernel, DummyAssetTagService(), NoSyncState())
             res = s.list()
             
             self.assertEqual(res["dummy"]["managed"], False)

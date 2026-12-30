@@ -71,6 +71,7 @@ Harness Asset Manager manages six core extension families:
   - **Codex**: TOML tables under `[mcp_servers]`.
   - **Hermes**: YAML under `mcp_servers` in `~/.hermes/config.yaml`.
   - **Factory Droid**: JSON under `mcpServers` in `~/.factory/mcp.json`.
+  - **T3 Code**: JSON under `mcpServers` in `~/.t3/userdata/settings.json`, nested `transport` shape.
     HAM manages the personal/global file only; project `.factory/mcp.json` and
     plugin-provided MCP configurations are outside its boundary.
   - **OpenCode**: Typed local/remote MCP definitions in `opencode.jsonc`.
@@ -131,7 +132,8 @@ Harness definitions are declared centrally in `harness_asset_manager/harness/cat
 | 6 | OpenCode | `opencode` | best effort |
 | 7 | fx | `fx` | best effort |
 | 8 | Factory Droid | `droid` | best effort |
-| 9 | Hermes Agent | `hermes` | best effort |
+| 9 | T3 Code | `t3` | best effort |
+| 10 | Hermes Agent | `hermes` | best effort |
 
 Every resource family resolves enabled harnesses dynamically from `catalog.py` and `settings.json`. Disabling a harness in Settings drops its column across all family matrices without requiring an app restart.
 

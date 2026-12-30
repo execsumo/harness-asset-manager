@@ -96,6 +96,9 @@ class ConfigSubtreeBindingProfile:
     exclusion_keys: frozenset[str] = frozenset()
     discovery_subtree_path_resolvers: tuple[SubtreePathResolver, ...] = ()
     codec: str = "default"
+    #: ``configs`` only: further JSON documents that hold preferences beside the main
+    #: config file, as ``(preference key, path)``. Each travels whole under its key.
+    companion_documents: tuple[tuple[str, PathResolver], ...] = ()
     capability_probe: str | None = None
     capability_unavailable_reason: str | None = None
 
@@ -234,6 +237,14 @@ class HarnessDefinition:
     # does not exist.
     mcp_agent_binding: Literal["inline", "unsupported"] = "unsupported"
     context_supported: Callable[[ResolutionContext], bool] | None = None
+    # Files whose presence also proves an install, for a harness that can run without
+    # its CLI on PATH (a desktop app).
+    install_path_resolvers: tuple[PathResolver, ...] = ()
+
+    def is_installed(self, context: ResolutionContext) -> bool:
+        if is_cli_available(self.install_probe, path=context.env.get("PATH")):
+            return True
+        return any(resolver(context).exists() for resolver in self.install_path_resolvers)
 
     def supports_context(self, context: ResolutionContext) -> bool:
         return self.context_supported is None or self.context_supported(context)

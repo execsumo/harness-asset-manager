@@ -91,6 +91,7 @@ class FakeHomeSpec:
     def env(self) -> dict[str, str]:
         return {
             "HOME": str(self.home),
+            "T3CODE_HOME": str(self.home / ".t3"),
             "XDG_CONFIG_HOME": str(self.xdg_config_home),
             "XDG_DATA_HOME": str(self.xdg_data_home),
             "XDG_STATE_HOME": str(self.xdg_state_home),

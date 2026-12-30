@@ -56,7 +56,8 @@ export function useRestoreConfigMutation() {
 export function useCaptureConfigsMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (explicit: boolean) => postJson(`/configs/capture?explicit=${explicit}`),
+    mutationFn: async ({ explicit, harness }: { explicit: boolean; harness?: string }) =>
+      postJson<{ skipped: string[] }>(`/configs/capture?explicit=${explicit}${harness ? `&harness=${encodeURIComponent(harness)}` : ""}`),
     onSettled: settleInvalidate(queryClient, invalidateConfigsQueries),
   });
 }

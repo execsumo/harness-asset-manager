@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -23,10 +24,14 @@ def register(subparsers, common: argparse.ArgumentParser) -> None:
         parents=[common],
         help="Extract preferences from every harness config into the manifest.",
     )
+    capture.add_argument("harness", nargs="?", help="Capture only this harness.")
     capture.add_argument(
         "--explicit",
         action="store_true",
-        help="Capture even where the local config has diverged from the manifest.",
+        help=(
+            "Also capture diverged configs. Without a harness name, only those whose "
+            "changes are this device's own."
+        ),
     )
     capture.set_defaults(handler=capture_configs)
 
@@ -77,7 +82,12 @@ def list_configs(container: BackendContainer, args: argparse.Namespace) -> int:
 
 
 def capture_configs(container: BackendContainer, args: argparse.Namespace) -> int:
-    container.configs_mutations.capture(explicit=args.explicit)
+    skipped = container.configs_mutations.capture(explicit=args.explicit, harness=args.harness)
+    for name in skipped:
+        print(
+            f"Skipped {name}: run `ham configs diff {name}`, then capture or restore it by name.",
+            file=sys.stderr,
+        )
     payload = container.configs_queries.list_configs()
     if args.json_output:
         print_json(payload)
@@ -134,6 +144,7 @@ def diff_config(container: BackendContainer, args: argparse.Namespace) -> int:
     print_fields(
         (
             ("state", payload["state"]),
+            ("direction", payload.get("direction") or ""),
             ("missing", ", ".join(payload["missing"])),
             ("extra", ", ".join(payload["extra"])),
             ("changed", ", ".join(payload["changed"])),

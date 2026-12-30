@@ -192,6 +192,18 @@ function ConfigsDrawerBody({
               <DetailNote
                 title={copy.detail.orphanTitle}
                 actions={
+                  <>
+                  <button
+                    type="button"
+                    className="action-pill"
+                    onClick={() => void runAction("restore", copy.errors.restore(row.label), () => restore.mutateAsync(row.harness), true)}
+                    disabled={restore.isPending}
+                    data-pending={restore.isPending || undefined}
+                    title={copy.detail.restoreHint}
+                  >
+                    <Download size={14} aria-hidden="true" />
+                    {copy.actions.restore}
+                  </button>
                   <button
                     type="button"
                     className="action-pill action-pill--danger"
@@ -202,6 +214,7 @@ function ConfigsDrawerBody({
                     <PowerOff size={14} aria-hidden="true" />
                     {copy.actions.removeRecord}
                   </button>
+                  </>
                 }
               >
                 <p>{copy.detail.orphanBody}</p>
@@ -230,7 +243,7 @@ function ConfigsDrawerBody({
                 <button
                   type="button"
                   className="action-pill action-pill--accent"
-                  onClick={() => void runAction("capture", copy.errors.captureHarness(row.label), () => capture.mutateAsync(true), true)}
+                  onClick={() => void runAction("capture", copy.errors.captureHarness(row.label), () => capture.mutateAsync({ explicit: true, harness: row.harness }), true)}
                   disabled={capture.isPending}
                   data-pending={capture.isPending || undefined}
                   title={copy.detail.captureHint}
@@ -244,6 +257,7 @@ function ConfigsDrawerBody({
                 <p className="muted-text">{copy.detail.analyzing}</p>
               ) : hasDrift ? (
                 <DetailNote title={copy.detail.driftDetected}>
+                  <p>{copy.detail.direction[drift.direction ?? "unknown"]}</p>
                   <dl className="configs-detail__drift">
                     <DriftGroup label={copy.detail.missing} keys={drift.missing} />
                     <DriftGroup label={copy.detail.extra} keys={drift.extra} />

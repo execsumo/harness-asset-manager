@@ -8,7 +8,9 @@ const englishConfigsCopy = {
   unableToLoad: "Unable to load configs.",
   captureAll: "Capture all",
   capturing: "Capturing",
-  captureAllHint: "Re-read every managed config file and overwrite the stored snapshot.",
+  captureAllHint: "Publish this device's own changes from every managed config file into the stored snapshots.",
+  captureSkipped: (harnesses: string) =>
+    `Not captured: ${harnesses}. The stored snapshot may hold changes from another device. Open each one to capture or restore it.`,
   filters: {
     all: "All",
     managed: "Managed",
@@ -76,9 +78,15 @@ const englishConfigsCopy = {
     missing: "Missing in file",
     extra: "Extra in file",
     changed: "Changed values",
+    direction: {
+      incoming: "The snapshot changed on another device. Restore to apply it here.",
+      outgoing: "This device changed since the last sync. Capture to share it.",
+      both: "This device and the snapshot both changed. Restore or capture to choose a side.",
+      unknown: "This device has not synced with this snapshot yet. Restore to apply it, or capture to replace it.",
+    },
     orphanTitle: "Record without a local file",
     orphanBody:
-      "A snapshot exists for this harness, but its config file is absent on this machine. If the harness is managed on another machine, leave this alone.",
+      "A snapshot exists for this harness, but its config file is absent on this machine. Restore to create it here. If the harness is only managed on another machine, leave this alone.",
     unmanagedBody:
       "Capture this harness's preferences to keep a restorable snapshot of its settings.",
     restoreHint: "Write the captured preferences back into the config file.",
