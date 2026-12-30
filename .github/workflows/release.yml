@@ -56,9 +56,9 @@ jobs:
           set -euo pipefail
           python -m pip install --quiet "uv==${UV_VERSION}"
           uv python install 3.11
-          bin_dir="$(dirname "$(uv python find --managed-python 3.11)")"
-          ln -sf python3.11 "$bin_dir/python"
-          echo "$bin_dir" >> "$GITHUB_PATH"
+          # uv's CPython is marked externally managed (PEP 668), so build in a venv on it.
+          uv venv --quiet --seed --python "$(uv python find --managed-python 3.11)" "$RUNNER_TEMP/baseline-venv"
+          echo "$RUNNER_TEMP/baseline-venv/bin" >> "$GITHUB_PATH"
 
       - name: Install build dependencies
         run: |
