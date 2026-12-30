@@ -20,12 +20,15 @@ jobs:
           - target: darwin-arm64
             runner: macos-15
             homebrew: true
+          # x86-64 bundles use a baseline Python (no AVX2): see the "Use a baseline Python" step.
           - target: darwin-x64
             runner: macos-15-intel
             homebrew: true
+            baseline: true
           - target: linux-x64
             runner: ubuntu-latest
             homebrew: false
+            baseline: true
           - target: linux-arm64
             runner: ubuntu-24.04-arm
             homebrew: false
@@ -42,11 +45,29 @@ jobs:
           node-version: "22"
           cache: "npm"
 
+      # setup-python's 3.11 is compiled with -march=x86-64-v3, so its bundles need AVX2 and die
+      # with SIGILL on older CPUs (0.7.x, reported on a Xeon E5-2680 v2). x86-64 targets build
+      # with uv's baseline CPython 3.11 instead, which runs first on PATH for the rest of the job.
+      - name: Use a baseline Python (x86-64 targets)
+        if: matrix.baseline
+        env:
+          UV_VERSION: "0.14.0"
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet "uv==${UV_VERSION}"
+          uv python install 3.11
+          bin_dir="$(dirname "$(uv python find --managed-python 3.11)")"
+          ln -sf python3.11 "$bin_dir/python"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+
       - name: Install build dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt .[build]
           npm ci
+
+      - name: Check build interpreter is baseline x86-64
+        run: python scripts/check_release_baseline.py
 
       - name: Check version sync
         run: python scripts/sync_version.py --check

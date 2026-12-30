@@ -18,6 +18,12 @@ ARTIFACTS_DIR = REPO_ROOT / ".artifacts" / "release"
 LICENSE_FILE = REPO_ROOT / "LICENSE"
 
 
+# Release bundles must run on any x86-64 CPU. Build x86-64 release artifacts with a baseline
+# CPython (uv python install 3.11), never a Python compiled for x86-64-v3: that interpreter
+# puts AVX2 instructions in the bundle and it dies with SIGILL on older CPUs. The release
+# workflow runs scripts/check_release_baseline.py before this script for that reason.
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Build a release artifact for harness-asset-manager.")
     parser.add_argument("--skip-frontend-build", action="store_true")
